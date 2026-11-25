@@ -2,8 +2,8 @@
 
 Implementation notes for the okf-god pi extension: how the pieces fit, what each module owns, and
 the decisions behind the shape. The user-facing surface is documented in the
-[README](../README.md); this document verifies the design against the code (`src/`, 9 modules,
-~1,700 lines).
+[README](../README.md); this document verifies the design against the code (`src/`, 11 modules,
+~2900 lines).
 
 ## Design principles
 
@@ -54,6 +54,8 @@ flowchart TB
         rd["reader.ts"]
         gr["graph.ts"]
         us["usage.ts"]
+        bu["bundle.ts"]
+        po["policy.ts"]
     end
 
     fs[("Filesystem: OKF markdown files")]
@@ -67,6 +69,7 @@ flowchart TB
     factory --> ru
     ec --> ro
     ec --> cat
+    ec --> bu
     cat --> fm
     cat --> tr
     cat --> fs
@@ -75,6 +78,7 @@ flowchart TB
     eg --> gr
     tools --> se
     tools --> rd
+    tools --> po
     rd --> fs
     gr --> fs
     ru --> us
@@ -91,12 +95,14 @@ All export names below are verified against `grep '^export' src/*.ts`.
 | Module | Exports | Role |
 | --- | --- | --- |
 | `frontmatter.ts` | `parseFrontmatter`, `FrontmatterResult` | Parses a leading `---` YAML block. Result is `{ ok: true, data, body }` or `{ ok: false, error }` — it **never throws**. Handles a leading BOM, CRLF delimiters, and empty blocks (→ `{}`); non-map roots are an error result, per §11. |
-| `trust.ts` | `deriveTrustTier`, `isStale`, `normalizeStatus`, `normalizeVerifiedList`, `TrustTier` | OKF §5 trust & lifecycle. `deriveTrustTier`: absent/unusable → `unverified`; any `human:<id>` verifier → `human-reviewed`; else any verifier → `machine-confirmed`; a bare `{ by, at }` mapping is normalized to a one-element list (§5.2). `isStale`: `now >= stale_after`, unparseable values never stale. `normalizeStatus`: absent/empty → `stable`, producer strings kept as-is. |
-| `catalog.ts` | `scanCatalog`, `CatalogCache`, `buildEntry`, `entryIsStale`, `readString`, `readMap`, `readTags`, `CATALOG_KINDS`, `EXCLUDED_SEGMENTS`, `RESERVED_FILENAMES`, types `CatalogEntry`, `CatalogKind`, `CatalogRoots`, `ScanOptions`, `CatalogCacheStat`, `TrustTier` | Recursive per-kind walk. Skips hidden dirs, `node_modules/`, `99-archive/`, config `exclude` segments, and reserved `index.md`/`log.md` (§3.1); only `.md` files; skills only `SKILL.md`. Name resolution: skill → frontmatter `name` else directory name (degenerate root-level `SKILL.md` → root basename); agent → `name` else filename slug; doc → filename slug. Duplicates keyed `kind:name`, **first wins**. Extracts `okfType` (`type`), `resource`, `staleAfter`, `generatedAt` (`generated.at`), `trustTier` (`verified`), `section`, `root`. `CatalogEntry.status`/`trustTier` are optional **only at the type level** (so hand-built test/tooling entries type-check); `scanCatalog` always populates them via `buildEntry`. `CatalogCache` reuses parsed entries while `{mtimeMs, size}` is unchanged. |
+| `trust.ts` | `deriveTrustTier`, `isStale`, `stalenessState`, `normalizeStatus`, `isCurrentStatus`, `isCurrent`, `normalizeVerifiedList`, `parseInstant`, `isAbsentValue`, types `TrustTier`, `StalenessState` | OKF §5 trust & lifecycle per v0.3. `deriveTrustTier(verified, generatedAt)`: only events at or after `generated.at` count, and every event needs `by` and a parseable `at`; any current `human:` verifier ⇒ `human-reviewed`, else any current verifier ⇒ `machine-confirmed`, otherwise `unverified`. A bare `{ by, at }` mapping is one event (§5.2). `stalenessState`: `none` / `fresh` / `stale` (`now >= stale_after`) / `malformed` (present but unparseable: never fresh, §5.5). `isCurrent`: `stable` or `draft` only (§5.4). Timestamps are RFC 3339: a date-only value is the start of that day in UTC; a date-time without an offset is invalid. |
+| `catalog.ts` | `scanCatalog`, `CatalogCache`, `buildEntry`, `entryIsStale`, `readString`, `readMap`, `readTags`, `CATALOG_KINDS`, `EXCLUDED_SEGMENTS`, `RESERVED_FILENAMES`, types `CatalogEntry`, `CatalogKind`, `CatalogRoots`, `ScanOptions`, `CatalogCacheStat`, `TrustTier` | Recursive per-kind walk. Skips hidden dirs, `node_modules/`, `99-archive/`, config `exclude` segments, and reserved `index.md`/`log.md` (§3.1); only `.md` files; skills only `SKILL.md`. Name resolution: skill → frontmatter `name` else directory name (degenerate root-level `SKILL.md` → root basename); agent → `name` else filename slug; doc → filename slug. Duplicates keyed `kind:name`, **first wins**. Extracts `okfType` (`type`), `resource`, `staleAfter`, `generatedAt` (`generated.at`), `trustTier` (`verified`, current events only), `supersededBy` (`superseded_by`), `section`, `root`. A scalar list value (`tags: sales`) is one item (§11.2). `CatalogEntry.status`/`trustTier` are optional **only at the type level** (so hand-built test/tooling entries type-check); `scanCatalog` always populates them via `buildEntry`. `CatalogCache` reuses parsed entries while `{mtimeMs, size}` is unchanged. |
 | `roots.ts` | `defaultRoots`, `resolveRoots`, `loadConfig`, `configExclude`, `OkfConfig` | Default roots mirror pi's discovery: skill `<cwd>/.pi/skills`, `<cwd>/.agents/skills`, `~/.pi/agent/skills`, `~/.agents/skills`; doc `<cwd>/docs`; agent `<cwd>/.pi/agents`, `~/.pi/agent/agents`, `~/.agents` (project pi-native first, Agent Skills/agents spec locations last). `loadConfig` reads `<cwd>/.pi/okf.json` then `~/.pi/agent/okf.json` (first existing wins); `resolveRoots` overrides a kind only when its array is non-empty, expands `~`, and resolves relative paths against cwd. Missing/malformed config is ignored. |
 | `search.ts` | `searchEntries`, `tokenize`, `DEFAULT_SEARCH_LIMIT`, `SearchMatch`, `SearchOptions` | Weighted ranking: tags ×3, name ×2.5 (whole-token exact), title ×2, description/section ×1 (token prefix), summed per query token. Predicate split: **identity fields (tags/name) own exact words**; prose fields contribute prefix (inflection) hits, and an exact-word prose hit is suppressed when an identity field already claimed that token. This set is contract-derived and documented in the `src/search.ts` doc comment. Zero-token queries match nothing; results sort by score desc, capped at 8. |
 | `reader.ts` | `readResource`, `DEFAULT_MAX_CHARS`, `ReadResult` | Reads a body, truncating to `maxChars` (default 20000). Truncated output ends with an explicit marker naming the file path: `[... truncated N of M characters. The full file is at <path> — read it from there for the rest.]` |
-| `graph.ts` | `extractLinks`, `LinkGraph`, `buildLinkGraph`, `LinkEdge`, `GraphStats`, `BuildGraphOptions` | OKF §6 directed link graph (see [Link graph](#link-graph)). `extractLinks` takes `.md` targets only (no URI schemes, no pure anchors), deduped in first-seen order. Broken edges are kept with `broken: true`. `toMermaid` renders a bounded `flowchart LR`. |
+| `graph.ts` | `extractLinkOccurrences`, `extractLinks`, `extractHtmlLinkOccurrences`, `extractHtmlLinks`, `extractPathFields`, `maskCode`, `LinkGraph`, `buildLinkGraph`, `LinkEdge`, `LinkOccurrence`, `HtmlLinkOccurrence`, `PathFieldSeed`, `GraphStats`, `BuildGraphOptions`, `TargetState`, `EdgeCarrier` | OKF §6 directed graph per v0.3 (see [Link graph](#link-graph)): CommonMark-shaped concept links (inline + reference style; code and images excluded), OKF-HTML `<a href>` with `rel`, and §6.4 path-field edges. Occurrences are preserved; unresolved targets are kept as `missing` or `non-concept`. `toMermaid` renders a bounded `flowchart LR`. |
+| `bundle.ts` | `readBundleMeta`, `readBundleMetaAll`, `bundleAllowsRootFallback`, `versionAtLeast`, types `BundleMeta`, `BundleMetaOptions` | OKF v0.3 §8.1 bundle metadata: the frontmatter of a scan root's `index.md` (or the `okf:` metas of `index.html`), never indexed as a concept. `okf_version` gates the §6.2/§12.1 bundle-root fallback for path fields. Missing, unreadable, or frontmatter-less indexes yield `undefined`; never throws. |
+| `policy.ts` | `isCurrent`, `isCurrentStatus`, `replacementFor`, type `Replacement` | OKF v0.3 §5.4 lifecycle policy: which concepts are current (`stable`, `draft`) and what replaces a retired one (`replacementFor` resolves `superseded_by` against the catalog without a graph build). Nothing is excluded here; callers decide. |
 | `usage.ts` | `UsageRegistry`, `isUsageEvent`, `UsageEvent`, `UsageSource`, `UsageCounts` | Session usage tracking. Events are kept newest-first; `counts()` is **distinct resources per kind** (set of `kind:name`). Sources: `okf_read`, `skill_read`, `agent_read`, `agent_spawn`. `isUsageEvent` is the defensive guard shared by deserialization and session replay; invalid payloads degrade to an empty registry. |
 | `index.ts` | default `okfGodExtension` | The factory: registers the four tools, five commands, and three event handlers; owns memoized state, entry resolution, native activity detection, and the usage widget. |
 
@@ -110,7 +116,7 @@ sequenceDiagram
     participant F as Filesystem
     participant S as Session (entries + widget)
 
-    M->>X: okf_search { query, kind? }
+    M->>X: okf_search { query, kind?, current? }
     Note over X: first use: ensureCatalog()<br/>loadConfig → resolveRoots → scanCatalog (frontmatter only)
     X-->>M: ranked entries (score · status · trust)
 
@@ -122,11 +128,11 @@ sequenceDiagram
         X->>X: ensureGraph()
     end
     X->>S: recordUsage(okf_read) → appendEntry + widget
-    X-->>M: OKF summary (type/status/trust/stale/sources)<br/>+ Links: →out / ←back + body
+    X-->>M: OKF summary (type/status/trust/Replaced by/stale/sources)<br/>+ Links: →out / ←back + body
 
     M->>X: okf_links { path | name, direction?, max? }
     X->>X: ensureGraph()
-    X-->>M: resolved neighbors; broken links marked "(broken)"
+    X-->>M: every edge with its predicate; unresolved targets marked<br/>"(broken)" (missing) or "(not a concept)"
 ```
 
 Details worth noting:
@@ -142,31 +148,54 @@ Details worth noting:
 
 ```mermaid
 flowchart TD
-    A["markdown link target<br/>[…](target) in body"] --> B{"target is a<br/>.md concept link?"}
-    B -- "no: URI scheme or pure anchor" --> Z["skipped (not a graph edge)"]
-    B -- "yes" --> C{"starts with '/'?"}
-    C -- "bundle-relative (§6.1)" --> D["candidates: entry root first,<br/>then each root of the entry's kind"]
-    D --> E{"candidate exists<br/>in catalog?"}
-    E -- "yes" --> R["resolved edge { entry }"]
-    E -- "no" --> Bk["broken edge kept<br/>{ broken: true, targetPath = first candidate }"]
-    C -- "relative" --> H["join(dirname(entry.path), target)<br/>(anchor fragment stripped)"]
-    H --> I{"in catalog?"}
-    I -- "yes" --> R
-    I -- "no" --> Bk
+    S["file text"] --> F{"frontmatter<br/>(parsed once per read)"}
+    F -- "§6.2 path fields" --> PF["superseded_by · resource · computation ·<br/>executor.resource · attester.resource · sources[].resource"]
+    PF --> PR{"resolves to a<br/>catalog concept?"}
+    PR -- "yes" --> PE["path-field edge<br/>{ carrier: path-field, kind, field }"]
+    PR -- "no: URL, scope, dangling" --> X["not an edge (§6.4)"]
+    S --> B["body after maskCode()<br/>(fenced + inline code blanked)"]
+    B --> L["inline [t](x.md title) · reference links<br/>through their definitions · images skipped"]
+    L --> C{"target is a<br/>.md concept link?"}
+    C -- "no: URI scheme or pure anchor" --> Z["skipped (not a graph edge)"]
+    C -- "yes" --> D{"starts with '/'?"}
+    D -- "bundle-relative (§6.1)" --> R0["candidates: entry root first,<br/>then each root of the entry's kind"]
+    R0 --> E{"in catalog?"}
+    D -- "relative" --> H["join(dirname(entry.path), decode(target))<br/>(fragment and angle brackets stripped)"]
+    H --> E
+    E -- "yes" --> R["resolved edge<br/>{ entry, targetState: resolved }"]
+    E -- "no" --> ST{"file exists?"}
+    ST -- "yes" --> NC["non-concept<br/>{ broken: true, targetState: non-concept }"]
+    ST -- "no" --> Bk["missing<br/>{ broken: true, targetState: missing }"]
 ```
 
-- **Bundle-relative** `/x.md` targets are tried against the entry's own scan root first, then the
-  configured roots of the entry's kind; the candidate that actually exists in the catalog wins,
-  otherwise the first candidate is kept as a broken target path.
-- **Relative** targets resolve against the source file's directory (`dirname(entry.path)`).
-- **Broken links are data, not errors** (§6.1): they stay in `outgoing()` with `broken: true` and
-  are surfaced as `(broken)` in `okf_read` and `okf_links`.
+- **Occurrence-preserving.** Every concept-link occurrence is an edge: two links to the same
+  target are two edges, each with its carrier (`link`, `html`, `path-field`), the markdown title or
+  HTML `rel` tokens, and a file-relative line. `extractLinks` / `extractHtmlLinks` remain the
+  deduplicated first-seen views the renderers use.
+- **Only CommonMark links.** `maskCode` blanks fenced blocks (backtick or tilde; an unclosed fence
+  runs to the end of the file) and inline code before scanning, so documentation that *shows* link
+  syntax adds no phantom edges; images are not links. Reference definitions are collected first
+  (labels match case-insensitively), then full, collapsed and shortcut references resolve through
+  them.
+- **Path fields are edges only when they resolve (§6.4).** They are read from the frontmatter of
+  the same file read that supplies the body, are listed before body links, and carry a predicate by
+  definition (`superseded_by`, `source`, `resource`, `computation`, `executor`, `attester`). A
+  URL, a scope descriptor (`all queries in project X`), or a dangling path is not an edge.
+- **Resolution follows §6**: scheme means external; `/` resolves from the bundle root (the entry's
+  own scan root, then each root of its kind); anything else from the source file's directory.
+  Targets are URI references: percent-escapes are decoded and `<angle>` destinations unwrapped;
+  extension-less values probe `.html` then `.md` (OKF-HTML rule 6).
+- **The v0.2 fallback is version-gated (§6.2, §12.1).** A path field that misses from its own
+  directory is retried from the bundle root only when the bundle's root `index.md` declares
+  `okf_version` 0.2 or earlier, or no version.
+- **Broken links are data, not errors** (§6.1): an unresolved target stays with `broken: true`, and
+  `targetState` tells `missing` (knowledge not yet written) from `non-concept` (a file exists but
+  is not a catalog concept: an asset, a reserved `index.md`, a file outside every root).
 - `LinkGraph.rebuild` mirrors `CatalogCache` invalidation: per-file `{mtimeMs, size}` fingerprints
-  skip unchanged bodies, and cache entries for vanished files are dropped. `/okf-reload`
-  invalidates both memoized promises and rebuilds catalog + graph from disk.
-- `toMermaid` ranks nodes by degree (highest first, ties broken by path for stable output), caps
-  nodes at 40 (the command passes 40; default is 40), draws only edges between selected nodes, and
-  caps drawn edges at 120. Labels are sanitized for Mermaid quoting.
+  skip unchanged files, and cache entries for vanished files are dropped. `/okf-reload` invalidates
+  both memoized promises and rebuilds catalog + graph from disk.
+- `toMermaid` ranks nodes by degree (highest first, ties broken by path), caps nodes at 40, draws
+  each distinct edge once and only between selected nodes, and caps drawn edges at 120.
 
 ## Usage tracking and persistence
 
@@ -211,6 +240,10 @@ flowchart TB
 | Reserved filenames skipped everywhere | OKF §3.1 `index.md`/`log.md` are navigational, not concepts; skipping them at the walker keeps them out of every kind uniformly. |
 | Memoized promises reset on rejection | A transient scan failure does not poison the session; the next tool call retries from scratch. |
 | Reviewer model selection | User-owned host-side configuration with no ambient fallback — a process concern, not this repository's concern; noted here only to record the boundary. |
+| Type-less markdown stays indexed | OKF v0.3 §3.2 lets a consumer skip a `.md` without `type`; pi skills and agents never carry `type`, so okf-god indexes them as generic concepts and shows `type: unknown`. A strict mode can follow if a bundle needs it. |
+| Malformed `stale_after` is not fresh | v0.2 read an unparseable value as never stale; v0.3 §5.5 says a consumer MUST NOT treat it as fresh. The summary says `malformed` so the model knows why. |
+| Unresolved targets are classified | §6.1 tolerates unresolved links; `missing` (not yet written) and `non-concept` (exists but not indexed) get different labels so the model does not chase a README as a missing concept. |
+| Trust tiers can only go down | Counting only verifications at or after `generated.at` (§5.3) means an agent edit after a human sign-off lowers the tier to at most `machine-confirmed`, the safe direction; no fallback is needed. |
 
 ## pi API notes (v1.2.0, verified against the installed `.d.ts`)
 
@@ -236,7 +269,7 @@ flowchart TB
 - **Wiring** (`tests/wiring.test.ts`) installs the factory against a mock `ExtensionAPI`
   (captured tools, commands, event handlers, `appendEntry` calls, and UI calls) and drives tools,
   commands, and events end-to-end.
-- Current state: **58/58 tests green across 9 files** (`npm test`), and `npm run typecheck`
+- Current state: **210 tests green across 23 files** (`npm test`), and `npm run typecheck`
   (`tsc --noEmit`, strict) is clean.
 - Known non-blocking advisories from the approved native review — all informational, tracked as
   follow-up hygiene (line numbers as of this revision):

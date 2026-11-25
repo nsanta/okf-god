@@ -1,7 +1,7 @@
 # okf-god
 
 A [pi](https://github.com/earendil-works/pi-coding-agent) extension that indexes skills, docs, and
-agents written in the **Open Knowledge Format v0.2** (OKF,
+agents written in the **Open Knowledge Format v0.3** (OKF,
 [GoogleCloudPlatform/knowledge-catalog](https://github.com/GoogleCloudPlatform/knowledge-catalog/tree/main/okf)),
 loads them on demand (requirement-based lazy loading), lets the model **navigate the bundle link
 graph**, tracks which resources the agent actually used, and displays that usage in the TUI.
@@ -9,7 +9,7 @@ graph**, tracks which resources the agent actually used, and displays that usage
 - **Frontmatter-only indexing** at scan time; bodies are read strictly on demand.
 - **Graph navigation** (OKF §6): markdown links between concepts are directed edges; the model can
   walk outgoing links and backlinks, and you can render the bundle as bounded Mermaid.
-- **OKF v0.2 trust & lifecycle surfaced**: `type`, `resource`, `status`, `stale_after`,
+- **OKF v0.3 trust & lifecycle surfaced**: `type`, `resource`, `status`, `stale_after`,
   `generated.at`, and derived trust tiers (`unverified` / `machine-confirmed` / `human-reviewed`).
 - **Permissive conformance** (OKF §11): unknown fields, unknown types, missing frontmatter, and
   broken links are tolerated — never rejected.
@@ -70,13 +70,18 @@ Relative paths resolve against cwd; `~` is expanded; missing roots are skipped s
 
 | Tool         | Parameters                                        | What it does                                                                                         |
 | ------------ | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `okf_search` | `query`, `kind?`                                  | Weighted ranking (tags ×3, name ×2.5, title ×2, description/section ×1), top 8, with trust/status.   |
+| `okf_search` | `query`, `kind?`, `current?` | Weighted ranking (tags ×3, name ×2.5, title ×2, description/section ×1), top 8, with trust/status.   |
 | `okf_read`   | `path`, `maxChars?` (default 20000)               | Resolves entry by exact path or unique name; returns content + OKF summary (type/status/trust/stale/sources) + `Links:` section; records usage. |
-| `okf_links`  | `path?`/`name?`, `direction?` (`out`\|`back`\|`both`), `max?` (10) | Graph navigation: resolved related entries; broken links marked.                     |
+| `okf_links`  | `path?`/`name?`, `direction?` (`out`\|`back`\|`both`), `max?` (10) | Graph navigation: every edge with its predicate (path fields); `broken` and `not a concept` targets marked.                     |
 | `okf_list`   | `kind?`                                           | Compact table: name / kind / description (80 chars) / status.                                        |
 
 `okf_read` truncates long files and appends an explicit marker naming the file path so the model can
 read the rest itself.
+
+Lifecycle (OKF v0.3): `okf_read` names the replacement of a deprecated concept (`Replaced by:`),
+marks a status outside `stable`/`draft` as `(not current)`, and treats a `stale_after` it cannot
+parse as not fresh (`malformed`). `okf_search` with `current: true` leaves deprecated and unknown
+statuses out.
 
 ## Commands
 
@@ -98,24 +103,32 @@ Usage sources: `okf_read` (tool), `skill_read` / `agent_read` (native read-shape
 path matches a cataloged `SKILL.md` / agent file), and `agent_spawn` (subagent-style tool calls
 naming a cataloged agent). Detection is defensive: unknown event shapes never throw.
 
-## OKF v0.2 alignment
+## OKF v0.3 alignment
 
-| Spec                              | Where in okf-god                                                     |
-| --------------------------------- | -------------------------------------------------------------------- |
-| §4.1 frontmatter fields           | `CatalogEntry.okfType/resource/staleAfter/generatedAt/trustTier`     |
-| §5.2–5.3 trust tiers              | `src/trust.ts` — `deriveTrustTier` (bare `verified` mapping normalized per §5.2) |
-| §5.4–5.5 status & staleness       | `normalizeStatus` (absent ⇒ `stable`), `isStale` (`now >= stale_after`) |
-| §6 cross-linking / graph          | `src/graph.ts` — extraction, `/abs` + relative resolution, broken links tolerated |
-| §3.1 reserved filenames           | `index.md` / `log.md` / `index.html` / `log.html` skipped at scan    |
+okf-god reads OKF v0.3 and keeps v0.2 bundles working through the §12.1 fallbacks.
+
+| Spec                              | Where in okf-god                                                                                                                                            |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| §4.1 frontmatter fields           | `CatalogEntry.okfType/resource/staleAfter/generatedAt/supersededBy/trustTier`                                                                               |
+| §5.2–5.3 trust tiers              | `src/trust.ts`: `deriveTrustTier` counts only verifications at or after `generated.at`; every `verified` entry needs `by` and `at`; `team:` is non-human   |
+| §5.4 status & `superseded_by`     | `src/trust.ts` (`isCurrent`: `stable` and `draft` only), `src/policy.ts` (`replacementFor`); `okf_read` prints `Replaced by:` and marks other statuses `(not current)` |
+| §5.5 staleness                    | `stalenessState`: `none`, `fresh`, `stale`, or `malformed` (a present value that does not parse is never fresh)                                              |
+| §6 links and paths                | `src/graph.ts`: inline, full/collapsed/shortcut reference links, `<angle>` destinations, percent-decoding; fenced code, inline code and images hold no links |
+| §6.2, §6.4 path fields            | `superseded_by`, `resource`, `computation`, `executor.resource`, `attester.resource`, `sources[].resource` become edges when they resolve; v0.2 bundles may fall back to the bundle root |
+| §3.1 reserved filenames           | `index.md` / `log.md` / `index.html` / `log.html` skipped at scan; a root `index.md` frontmatter is read as bundle metadata (§8.1)                           |
+| §8.1 bundle metadata              | `src/bundle.ts`: `okf_version`, `title`, `description`, `license` and extension keys of each scan root's `index.md` (or OKF-HTML `index.html`)             |
 | OKF-HTML v0.1 profile             | `src/htmlmeta.ts` (never-throw parser); `.html` scanning in `src/catalog.ts` (incl. `headings`); anchor-link graph + format-agnostic `/name` resolution in `src/graph.ts`; readable-text `okf_read` in `src/reader.ts`; heading search terms in `src/search.ts` ([docs/okf-html.html](docs/okf-html.html)) |
-| §11 permissive conformance        | no document is ever rejected; unknown keys/types ignored             |
+| §11 permissive conformance        | no document is ever rejected; unknown keys/types ignored; a scalar list value is one item                                                                   |
+
+One deliberate deviation: a `.md` file without `type` is still indexed as a generic concept. OKF §3.2
+lets a consumer skip such files, but pi skills and agents never carry `type`, so okf-god keeps them
+and shows `type: unknown`.
 
 `sources` (§5.1) are not retained in the catalog (size); `okf_read` summarizes their count.
-
 ## Development
 
 ```bash
-npm test          # vitest — 161 tests, 20 files
+npm test          # vitest — 210 tests, 23 files
 npm run typecheck # tsc --noEmit (strict)
 ```
 
