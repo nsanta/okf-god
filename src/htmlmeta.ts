@@ -57,7 +57,7 @@ function collectMetas(text: string): Record<string, unknown> {
   let descriptionAlias: string | undefined;
 
   for (const tag of text.matchAll(/<meta\b[^>]*>/gi)) {
-    const attrs = parseAttributes(tag[0]);
+    const attrs = parseTagAttributes(tag[0]);
     const name = attrs.get("name");
     if (name === undefined) continue;
     const content = attrs.get("content");
@@ -90,7 +90,7 @@ function collectMetas(text: string): Record<string, unknown> {
 }
 
 /** Attribute map of one tag string; attribute names are lowercased. */
-function parseAttributes(tag: string): Map<string, string> {
+export function parseTagAttributes(tag: string): Map<string, string> {
   const attrs = new Map<string, string>();
   for (const attr of tag.matchAll(
     /\s([a-zA-Z_:][a-zA-Z0-9_.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))/g,
