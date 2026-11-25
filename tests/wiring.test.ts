@@ -459,4 +459,106 @@ describe("okf-god wiring", () => {
     // The fixture workspace always has the deploy ──▶ runbook link.
     expect(text).toContain("──▶");
   });
+
+  // --- OKF v0.3 conformance surfacing (fixtures live after the reload-count test) ---
+
+  it("okf_read names the replacement of a deprecated concept and flags a malformed stale_after", async () => {
+    const { tools } = await setup();
+    write(
+      "docs/old-policy.md",
+      "---\ntype: Policy\ntitle: Old policy\nstatus: deprecated\nsuperseded_by: /policy.md\nstale_after: not-a-date\n---\nOld.\n",
+    );
+    write("docs/policy.md", "---\ntype: Policy\ntitle: Policy\n---\nNew.\n");
+
+    const result = await tools
+      .get("okf_read")
+      .execute("id", { name: "old-policy" }, undefined, undefined, mockCtx());
+    const text = result.content[0].text as string;
+    expect(text).toContain("status: deprecated");
+    expect(text).toContain("Replaced by: doc/policy");
+    expect(text).toMatch(/STALE: stale_after is malformed/);
+    expect(text).toContain("not-a-date");
+  });
+
+  it("okf_read reads a fresh stale_after as fresh and a declared-but-missing replacement as unresolved", async () => {
+    write(
+      "docs/fresh.md",
+      "---\ntype: Reference\nstale_after: 2999-01-01T00:00:00Z\n---\nFresh.\n",
+    );
+    write(
+      "docs/orphan.md",
+      "---\ntype: Reference\nstatus: deprecated\nsuperseded_by: /nowhere.md\n---\nOrphan.\n",
+    );
+    const { tools } = await setup();
+    const fresh = await tools
+      .get("okf_read")
+      .execute("id", { name: "fresh" }, undefined, undefined, mockCtx());
+    expect(fresh.content[0].text).toMatch(/stale: no \(stale_after 2999-01-01T00:00:00Z\)/);
+    const orphan = await tools
+      .get("okf_read")
+      .execute("id", { name: "orphan" }, undefined, undefined, mockCtx());
+    expect(orphan.content[0].text).toContain("Replaced by: /nowhere.md (not found in the catalog)");
+  });
+
+  it("okf_read marks a status outside the vocabulary as not current and applies trust currency", async () => {
+    const { tools } = await setup();
+    write(
+      "docs/beta.md",
+      [
+        "---",
+        "type: Reference",
+        "status: beta",
+        "generated: { by: agent/x, at: 2026-06-22T00:00:00Z }",
+        "verified:",
+        "  - { by: human:amy, at: 2026-01-01T00:00:00Z }",
+        "  - { by: process:ci, at: 2026-06-23T00:00:00Z }",
+        "---",
+        "Beta.",
+      ].join("\n"),
+    );
+    const result = await tools
+      .get("okf_read")
+      .execute("id", { name: "beta" }, undefined, undefined, mockCtx());
+    const text = result.content[0].text as string;
+    expect(text).toContain("status: beta (not current)");
+    // The human sign-off predates the last change, so only the CI check is
+    // current: the tier went down to machine-confirmed, the safe direction.
+    expect(text).toContain("trust: machine-confirmed");
+  });
+
+  it("okf_links names the predicate of path-field edges and tells non-concept targets from missing ones", async () => {
+    const { tools } = await setup();
+    write("README.md", "# project readme outside the docs root\n");
+    write(
+      "docs/linker.md",
+      "---\ntype: Reference\nsuperseded_by: /old-policy.md\n---\nSee [readme](../README.md) and [ghost](./ghost.md).\n",
+    );
+    const result = await tools
+      .get("okf_links")
+      .execute("id", { name: "linker" }, undefined, undefined, mockCtx());
+    const text = result.content[0].text as string;
+    expect(text).toContain("→ doc/old-policy · deprecated · superseded_by");
+    expect(text).toContain("→ (not a concept) ../README.md");
+    expect(text).toContain("→ (broken) ./ghost.md");
+    expect(result.details.links).toBe(3);
+  });
+
+  it("okf_search filters to current knowledge on request (v0.3 §5.4)", async () => {
+    const { tools } = await setup();
+    write(
+      "docs/deploy-guide.md",
+      "---\ntype: Guide\ntitle: Deploy guide\ndescription: Deploys things the old way.\nstatus: deprecated\n---\nOld.\n",
+    );
+    const all = await tools
+      .get("okf_search")
+      .execute("id", { query: "deploy" }, undefined, undefined, mockCtx());
+    const names = all.details.results.map((r: any) => r.name);
+    expect(names).toContain("deploy");
+    expect(names).toContain("deploy-guide");
+
+    const current = await tools
+      .get("okf_search")
+      .execute("id", { query: "deploy", current: true }, undefined, undefined, mockCtx());
+    expect(current.details.results.map((r: any) => r.name)).toEqual(["deploy"]);
+  });
 });

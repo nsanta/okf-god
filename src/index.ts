@@ -17,6 +17,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { extractCatalogPaths } from "./bash-paths.ts";
+import { readBundleMetaAll, type BundleMeta } from "./bundle.ts";
 import {
   CatalogCache,
   scanCatalog,
@@ -26,14 +27,15 @@ import {
   CATALOG_KINDS,
 } from "./catalog.ts";
 import { toAsciiGraph } from "./graph-ascii.ts";
-import { buildLinkGraph, type LinkGraph } from "./graph.ts";
+import { buildLinkGraph, type LinkEdge, type LinkGraph } from "./graph.ts";
 import { GraphPopupComponent } from "./graph-popup.ts";
 import { parseFrontmatter } from "./frontmatter.ts";
 import { readResource } from "./reader.ts";
+import { isCurrent, replacementFor } from "./policy.ts";
 import { configExclude, loadConfig, resolveRoots } from "./roots.ts";
 import { resolveCatalogEntry } from "./resolve.ts";
 import { searchEntries } from "./search.ts";
-import { isStale } from "./trust.ts";
+import { stalenessState } from "./trust.ts";
 import { buildUsageRows, UsagePopupComponent } from "./usage-popup.ts";
 import { isUsageEvent, UsageRegistry, type UsageEvent, type UsageSource } from "./usage.ts";
 
@@ -47,6 +49,8 @@ interface CatalogState {
   entries: CatalogEntry[];
   roots: CatalogRoots;
   cache: CatalogCache;
+  /** Bundle-root metadata (OKF v0.3 §8.1), one per root that declares it. */
+  bundles: BundleMeta[];
 }
 
 /** Default export: the extension factory (sync, no heavy work). */
@@ -68,7 +72,9 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
         const roots = resolveRoots(cwd, config);
         const cache = new CatalogCache();
         const entries = await scanCatalog(roots, { cache, exclude: configExclude(config) });
-        return { entries, roots, cache };
+        const allRoots = [...new Set([...roots.skill, ...roots.doc, ...roots.agent])];
+        const bundles = await readBundleMetaAll(allRoots);
+        return { entries, roots, cache, bundles };
       })();
       // On failure, allow a later retry instead of caching the rejection.
       catalogPromise = state.catch((error) => {
@@ -82,7 +88,7 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
   function ensureGraph(): Promise<LinkGraph> {
     if (!graphPromise) {
       const graph = ensureCatalog().then((state) =>
-        buildLinkGraph(state.entries, { roots: state.roots }),
+        buildLinkGraph(state.entries, { roots: state.roots, bundles: state.bundles }),
       );
       graphPromise = graph.catch((error) => {
         graphPromise = null;
@@ -169,6 +175,17 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     return `${entry.kind}/${entry.name} · ${signals.join(" · ")}`;
   }
 
+  /** One graph edge, compact: `kind/name · status · predicate` or the unresolved target. */
+  function describeEdge(edge: LinkEdge): string {
+    if (!edge.entry) {
+      const state = edge.targetState === "non-concept" ? "(not a concept)" : "(broken)";
+      return `→ ${state} ${edge.rawTarget}`;
+    }
+    const parts = [`${edge.entry.kind}/${edge.entry.name}`, edge.entry.status ?? "stable"];
+    if (edge.kind) parts.push(edge.kind);
+    return `→ ${parts.join(" · ")}`;
+  }
+
   function truncate(text: string, width: number): string {
     const clean = text.replace(/\s+/g, " ").trim();
     return clean.length > width ? `${clean.slice(0, width - 1)}…` : clean;
@@ -188,11 +205,18 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     parameters: Type.Object({
       query: Type.String({ description: "Keywords to search for (e.g. 'deploy bigquery')" }),
       kind: Type.Optional(kindSchema),
+      current: Type.Optional(
+        Type.Boolean({
+          description:
+            "Only current knowledge: status stable or draft (OKF v0.3 §5.4). Deprecated and unknown statuses are left out.",
+        }),
+      ),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       try {
         const state = await ensureCatalog();
-        const matches = searchEntries(state.entries, params.query, { kind: params.kind });
+        const pool = params.current ? state.entries.filter(isCurrent) : state.entries;
+        const matches = searchEntries(pool, params.query, { kind: params.kind });
         if (matches.length === 0) {
           return textResult(`No OKF resources match "${params.query}".`, { results: [] });
         }
@@ -202,7 +226,7 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
             : "";
           return `${index + 1}. ${describeEntry(match.entry)} · score ${match.score.toFixed(1)}${desc}`;
         });
-        const header = `OKF search "${params.query}"${params.kind ? ` (${params.kind}s only)` : ""} — ${matches.length} match${matches.length === 1 ? "" : "es"}:`;
+        const header = `OKF search "${params.query}"${params.kind ? ` (${params.kind}s only)` : ""}${params.current ? " (current only)" : ""} — ${matches.length} match${matches.length === 1 ? "" : "es"}:`;
         return textResult([header, ...lines].join("\n"), {
           results: matches.map((match) => ({
             kind: match.entry.kind,
@@ -246,10 +270,10 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
           return textResult(resolved, { error: resolved });
         }
         const entry = resolved;
-
-        const [read, graph] = await Promise.all([
+        const [read, graph, state] = await Promise.all([
           readResource(entry, params.maxChars ?? undefined),
           ensureGraph().catch(() => undefined),
+          ensureCatalog(),
         ]);
 
         recordUsage(
@@ -270,17 +294,23 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
         const data = parsed.ok ? parsed.data : {};
         const sourcesCount = countSources(data["sources"]);
 
+        const status = `${entry.status ?? "stable"}${isCurrent(entry) ? "" : " (not current)"}`;
         const summary: string[] = [
           `# ${entry.name} (${entry.kind})`,
-          `type: ${entry.okfType ?? "unknown"} · status: ${entry.status ?? "stable"} · trust: ${entry.trustTier ?? "unverified"}`,
+          `type: ${entry.okfType ?? "unknown"} · status: ${status} · trust: ${entry.trustTier ?? "unverified"}`,
         ];
         if (entry.resource) summary.push(`resource: ${entry.resource}`);
         if (entry.generatedAt) summary.push(`generated: ${entry.generatedAt}`);
-        summary.push(
-          isStale(entry.staleAfter)
-            ? `STALE: content is past its stale_after (${entry.staleAfter}) — verify before relying on it`
-            : `stale: no${entry.staleAfter ? ` (stale_after ${entry.staleAfter})` : ""}`,
-        );
+        // OKF v0.3 §5.4: name the replacement of a retired concept when one is declared.
+        const replacement = replacementFor(entry, state.entries);
+        if (replacement) {
+          summary.push(
+            replacement.entry
+              ? `Replaced by: ${replacement.entry.kind}/${replacement.entry.name}`
+              : `Replaced by: ${replacement.declared} (not found in the catalog)`,
+          );
+        }
+        summary.push(stalenessLine(entry.staleAfter));
         summary.push(`sources: ${sourcesCount}`);
 
         const lines = [...summary];
@@ -305,11 +335,34 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
   });
 
   function linksSection(entry: CatalogEntry, graph: LinkGraph): string {
-    const outgoing = graph.outgoing(entry.path);
-    const backlinks = graph.backlinks(entry.path);
-    const outgoingNames = outgoing.filter((edge) => edge.entry).map((edge) => edge.entry!.name);
+    // Distinct (target, predicate) pairs in first-seen order: repeated links
+    // to the same target are one line here, okf_links lists every edge.
+    const distinct = (edges: LinkEdge[], key: (edge: LinkEdge) => string): LinkEdge[] => {
+      const seen = new Set<string>();
+      return edges.filter((edge) => {
+        const id = key(edge);
+        if (seen.has(id)) return false;
+        seen.add(id);
+        return true;
+      });
+    };
+    const outgoing = distinct(
+      graph.outgoing(entry.path),
+      (edge) => `${edge.entry?.path ?? edge.rawTarget}|${edge.kind ?? ""}`,
+    );
+    const backlinks = distinct(
+      graph.backlinks(entry.path),
+      (edge) => `${edge.sourcePath}|${edge.kind ?? ""}`,
+    );
+    const outgoingNames = outgoing
+      .filter((edge) => edge.entry)
+      .map((edge) => (edge.kind ? `${edge.entry!.name} (${edge.kind})` : edge.entry!.name));
     const backlinkNames = backlinks
-      .map((edge) => graph.entryAt(edge.sourcePath)?.name)
+      .map((edge) => {
+        const source = graph.entryAt(edge.sourcePath);
+        if (!source) return undefined;
+        return edge.kind ? `${source.name} (${edge.kind})` : source.name;
+      })
       .filter((name): name is string => name !== undefined);
     const parts: string[] = [];
     parts.push(
@@ -362,34 +415,41 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
         const cap = params.max ?? 10;
 
         const lines: string[] = [`Links for ${entry.kind}/${entry.name} (${direction}):`];
-        let total = 0;
+        const listed: LinkEdge[] = [];
         if (direction !== "back") {
           for (const edge of graph.outgoing(entry.path).slice(0, cap)) {
-            total += 1;
-            lines.push(
-              edge.entry
-                ? `→ ${edge.entry.kind}/${edge.entry.name} · ${edge.entry.status ?? "stable"}`
-                : `→ (broken) ${edge.rawTarget}`,
-            );
+            listed.push(edge);
+            lines.push(describeEdge(edge));
           }
         }
         if (direction !== "out") {
           for (const edge of graph.backlinks(entry.path).slice(0, cap)) {
-            total += 1;
+            listed.push(edge);
             const source = graph.entryAt(edge.sourcePath);
             lines.push(
               source
-                ? `← ${source.kind}/${source.name} · ${source.status ?? "stable"}`
+                ? `← ${source.kind}/${source.name} · ${source.status ?? "stable"}${edge.kind ? ` · ${edge.kind}` : ""}`
                 : `← (unknown source) ${edge.sourcePath}`,
             );
           }
         }
+        const total = listed.length;
         if (total === 0) lines.push("(no links in this direction)");
         return textResult(lines.join("\n"), {
           kind: entry.kind,
           name: entry.name,
           path: entry.path,
           links: total,
+          edges: listed.map((edge) => ({
+            direction: edge.sourcePath === entry.path ? "out" : "back",
+            carrier: edge.carrier,
+            kind: edge.kind,
+            field: edge.field,
+            target: edge.entry?.path,
+            rawTarget: edge.rawTarget,
+            line: edge.line,
+            targetState: edge.targetState,
+          })),
         });
       } catch (error) {
         warn(ctx, error);
@@ -500,14 +560,12 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
         }
         const entry = matches[0]!;
         const graph = await ensureGraph();
-        const out = graph
-          .outgoing(entry.path)
-          .map((edge) =>
-            edge.entry ? `→ ${edge.entry.kind}/${edge.entry.name}` : `→ (broken) ${edge.rawTarget}`,
-          );
+        const out = graph.outgoing(entry.path).map(describeEdge);
         const back = graph.backlinks(entry.path).map((edge) => {
           const source = graph.entryAt(edge.sourcePath);
-          return source ? `← ${source.kind}/${source.name}` : `← (unknown) ${edge.sourcePath}`;
+          return source
+            ? `← ${source.kind}/${source.name}${edge.kind ? ` · ${edge.kind}` : ""}`
+            : `← (unknown) ${edge.sourcePath}`;
         });
         const lines = [`${entry.kind}/${entry.name}:`, ...out, ...back];
         ctx.ui.notify(boundText(lines.join("\n")), "info");
@@ -759,6 +817,20 @@ function countSources(value: unknown): number {
   if (Array.isArray(value)) return value.length;
   if (typeof value === "object" && value !== null) return 1;
   return 0;
+}
+
+/** The staleness line of an okf_read summary (OKF v0.3 §5.5). */
+function stalenessLine(staleAfter: string | undefined, now: Date = new Date()): string {
+  switch (stalenessState(staleAfter, now)) {
+    case "none":
+      return "stale: no";
+    case "fresh":
+      return `stale: no (stale_after ${staleAfter})`;
+    case "stale":
+      return `STALE: content is past its stale_after (${staleAfter}); verify before relying on it`;
+    default:
+      return `STALE: stale_after is malformed ("${staleAfter}"); treated as not fresh (OKF v0.3 §5.5)`;
+  }
 }
 
 function countByKind(entries: CatalogEntry[]): Record<CatalogKind, number> {
