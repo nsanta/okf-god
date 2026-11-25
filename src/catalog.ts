@@ -1,4 +1,4 @@
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readFile, readdir, stat } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { parseFrontmatter } from "./frontmatter.ts";
 import { extractHtmlHeadings, isHtmlPath, parseHtmlMeta } from "./htmlmeta.ts";
@@ -32,8 +32,10 @@ export interface CatalogEntry {
   staleAfter?: string;
   /** OKF §5.2 content generation instant (`generated.at`). */
   generatedAt?: string;
-  /** OKF §5.3 trust tier derived from `verified`. */
+  /** OKF §5.3 trust tier derived from `verified` (current events only, v0.3). */
   trustTier?: TrustTier;
+  /** OKF v0.3 §5.4 path to the concept that replaces this one (meaningful with `status: deprecated`). */
+  supersededBy?: string;
   /** OKF-HTML only: h1–h6 text in document order (duplicates kept); markdown entries are undefined. */
   headings?: string[];
   /** Root the entry was scanned from (used for bundle-relative link resolution). */
@@ -250,7 +252,9 @@ export function buildEntry(
     resource: readString(data["resource"]),
     staleAfter: readString(data["stale_after"]),
     generatedAt,
-    trustTier: deriveTrustTier(data["verified"]),
+    // v0.3 §5.3: only verifications at or after generated.at count.
+    trustTier: deriveTrustTier(data["verified"], generatedAt),
+    supersededBy: readString(data["superseded_by"]),
     root,
   };
 }
@@ -274,12 +278,18 @@ export function readMap(value: unknown): Record<string, unknown> | undefined {
   return value as Record<string, unknown>;
 }
 
+/**
+ * Read a list-valued frontmatter field. v0.3 §11.2 rule 2: a single item
+ * is accepted as a list with one item (a scalar `tags` value is one tag);
+ * the scalar is never split at commas.
+ */
 export function readTags(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
+  const items = Array.isArray(value) ? value : [value];
   const tags: string[] = [];
-  for (const item of value) {
-    if (typeof item !== "string") continue;
-    const trimmed = item.trim();
+  for (const item of items) {
+    if (item === null || item === undefined) continue;
+    if (typeof item !== "string" && typeof item !== "number") continue;
+    const trimmed = String(item).trim();
     if (trimmed.length > 0) tags.push(trimmed);
   }
   return tags;

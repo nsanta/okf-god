@@ -103,4 +103,57 @@ describe("OKF v0.2 field extraction at scan time", () => {
     const anchored = entries.find((entry) => entry.name === "anchored");
     expect(anchored?.root).toBe(join(FIXTURES, "docs"));
   });
+
+  it("records superseded_by and applies trust currency at scan time (OKF v0.3 §5.3, §5.4)", async () => {
+    write(
+      "docs/old-margin.md",
+      [
+        "---",
+        "type: Metric",
+        "title: Gross margin (before FY2026)",
+        "status: deprecated",
+        "superseded_by: /gross-margin.md",
+        "---",
+        "Replaced.",
+      ].join("\n"),
+    );
+    write(
+      "docs/gross-margin.md",
+      [
+        "---",
+        "type: Metric",
+        "generated: { by: reference_agent/example, at: 2026-06-22T00:00:00Z }",
+        "verified:",
+        "  - { by: human:analyst, at: 2026-06-21T09:00:00Z }",
+        "  - { by: process:nightly, at: 2026-06-23T02:00:00Z }",
+        "---",
+        "Current.",
+      ].join("\n"),
+    );
+
+    const entries = await scanCatalog(fixtureRoots());
+    const old = entries.find((entry) => entry.name === "old-margin");
+    expect(old?.supersededBy).toBe("/gross-margin.md");
+    expect(old?.status).toBe("deprecated");
+
+    // The human sign-off predates the last meaningful change, so only the
+    // process verification is current: the tier went down, the safe direction.
+    const current = entries.find((entry) => entry.name === "gross-margin");
+    expect(current?.generatedAt).toBe("2026-06-22T00:00:00Z");
+    expect(current?.trustTier).toBe("machine-confirmed");
+  });
+
+  it("reads a scalar list value as one item (v0.3 §11.2 rule 2)", async () => {
+    write("docs/scalar-tags.md", "---\ntype: Reference\ntags: sales\n---\n");
+    const entries = await scanCatalog(fixtureRoots());
+    expect(entries.find((entry) => entry.name === "scalar-tags")?.tags).toEqual(["sales"]);
+  });
+
+  it("leaves superseded_by undefined when absent, empty, or not a string", async () => {
+    write("docs/no-supersede.md", "---\ntype: Reference\nsuperseded_by:\n---\n");
+    write("docs/bad-supersede.md", "---\ntype: Reference\nsuperseded_by: [a, b]\n---\n");
+    const entries = await scanCatalog(fixtureRoots());
+    expect(entries.find((entry) => entry.name === "no-supersede")?.supersededBy).toBeUndefined();
+    expect(entries.find((entry) => entry.name === "bad-supersede")?.supersededBy).toBeUndefined();
+  });
 });
