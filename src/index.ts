@@ -657,7 +657,7 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     description:
       "Query the OKF knowledge graph without reading bodies: what a concept reaches through one predicate " +
       "(`from` + `via`, e.g. depends_on, superseded_by, references; \"link\" for untyped links; \"tree\" for the directory " +
-      `hierarchy around it), the shortest chains between two concepts (\`between\`), or what points at a concept (` +
+      `hierarchy around it), the shortest chains between two concepts (\`from\` + \`to\`), or what points at a concept (` +
       "`impact`). Results carry the predicate, its carrier, and the asserting line.",
     promptSnippet: "Traverse OKF concept relations by predicate instead of reading bodies",
     parameters: Type.Object({
@@ -683,9 +683,9 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
         Type.Array(Type.String(), { description: "Keep only concepts whose OKF type is listed" }),
       ),
       max: Type.Optional(Type.Number({ description: "Maximum results (default 20)" })),
-      between: Type.Optional(
-        Type.Tuple([Type.String(), Type.String()], {
-          description: "Two concepts (path or name): the shortest chains between them",
+      to: Type.Optional(
+        Type.String({
+          description: "Second concept (path or name): with `from`, the shortest chains between them",
         }),
       ),
       impact: Type.Optional(
@@ -706,11 +706,16 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
           max: params.max,
         };
 
-        if (params.between) {
-          const [fromQuery, toQuery] = params.between;
-          const from = await resolveQuery(fromQuery ?? "");
+        if (params.to) {
+          // Two concepts: the shortest chains between them.
+          if (!params.from) {
+            return textResult("`to` needs `from`: pass both concepts to find the chains between them.", {
+              error: "to requires from.",
+            });
+          }
+          const from = await resolveQuery(params.from);
           if (typeof from === "string") return textResult(from, { error: from });
-          const to = await resolveQuery(toQuery ?? "");
+          const to = await resolveQuery(params.to);
           if (typeof to === "string") return textResult(to, { error: to });
           const paths = shortestPaths(graph, from, to, traverse);
           if (paths.length === 0) {
@@ -752,8 +757,8 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
 
         if (!params.from) {
           return textResult(
-            "Provide one of: `from` (a concept to start from), `between` (two concepts), or `impact` (a concept).",
-            { error: "Provide from, between, or impact." },
+            "Provide one of: `from` (a concept to start from, optionally with `to` for the chains between two), or `impact` (a concept).",
+            { error: "Provide from (with optional to) or impact." },
           );
         }
         const from = await resolveQuery(params.from);

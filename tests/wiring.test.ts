@@ -648,7 +648,7 @@ describe("okf-god wiring", () => {
 
     const path = await tools
       .get("okf_query")
-      .execute("id", { between: ["deploy", "runbook"] }, undefined, undefined, mockCtx());
+      .execute("id", { from: "deploy", to: "runbook" }, undefined, undefined, mockCtx());
     expect(path.content[0].text).toContain("skill/deploy");
     expect(path.content[0].text).toContain("doc/runbook");
     expect(path.details.paths[0]?.nodes.map((n: any) => n.name)).toEqual(["deploy", "runbook"]);
@@ -673,7 +673,12 @@ describe("okf-god wiring", () => {
     const missing = await tools
       .get("okf_query")
       .execute("id", {}, undefined, undefined, mockCtx());
-    expect(missing.details.error).toMatch(/from, between, or impact/);
+    expect(missing.details.error).toMatch(/from .* or impact/);
+
+    const half = await tools
+      .get("okf_query")
+      .execute("id", { to: "runbook" }, undefined, undefined, mockCtx());
+    expect(half.details.error).toMatch(/to requires from/);
   });
 
   it("okf_links filters by predicate and lists every matching edge with its line", async () => {

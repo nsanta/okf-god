@@ -82,7 +82,7 @@ Relative paths resolve against cwd; `~` is expanded; missing roots are skipped s
 | `okf_links`  | `path?`/`name?`, `direction?`, `type?` (predicate or `link`), `max?` (10) | Graph navigation: every edge with its predicate (path fields); `broken` and `not a concept` targets marked.                     |
 | `okf_list`   | `kind?`                                           | Compact table: name / kind / description (80 chars) / status.                                        |
 | `okf_schema` | `type?`, `diagnostics?` | The map before searching: concept types with counts, predicates with carriers and observed from → to types, hubs, orphans, section tree. |
-| `okf_query`  | `from?`, `via?`, `direction?`, `depth?`, `current?`, `types?`, `max?`, `between?`, `impact?` | Traversal without reading bodies: a predicate-filtered neighborhood, the shortest chains between two concepts, what points at a concept, or the directory tree around it. |
+| `okf_query`  | `from?`, `via?`, `direction?`, `depth?`, `current?`, `types?`, `max?`, `to?`, `impact?` | Traversal without reading bodies: a predicate-filtered neighborhood, the shortest chains between two concepts, what points at a concept, or the directory tree around it. |
 
 `okf_read` truncates long files and appends an explicit marker naming the file path so the model can
 read the rest itself.
@@ -130,7 +130,7 @@ rationale is in [docs/research/knowledge-graph-ontology-layer.md](docs/research/
   carriers and observed from → to types, hubs, orphans, and the section tree (the only hierarchy
   OKF defines). Nothing in it is authored; it is discovered from the graph on every build.
 - `okf_query` traverses without reading bodies: a predicate-filtered neighborhood (`from` + `via`,
-  1–3 hops), the shortest chains between two concepts (`between`), what points at a concept
+  1–3 hops), the shortest chains between two concepts (`from` + `to`), what points at a concept
   (`impact`), or the directory tree around it (`via: "tree"`). Deprecated concepts are traversed
   through but left out of the results unless `current: false`.
 - `/okf-graph --mermaid` labels typed edges (`A -- depends_on --> B`); `/okf-types` prints the schema.

@@ -31,6 +31,7 @@ All notable changes to this project are documented in this file. The format is b
 - `/okf-export`: JSON, typed Mermaid, JSON-LD (inline context, predicates grounded to IRIs), RDF N-Triples and an ArcadeDB SQL script (`src/export.ts`).
 - `/okf-sync`: opt-in ArcadeDB projection over HTTP/JSON (`graph.backend` in `.pi/okf.json`; secrets from the environment), replacing the projection on every sync; `scripts/arcadedb-smoke.ts` verifies the round trip against a live server.
 - `okf_links` details report `kindSource`.
+- `okf_query` takes `from` + `to` for the chains between two concepts instead of a tuple parameter: OpenAI-compatible providers reject JSON-Schema tuple `items` (observed as a 400 from the model API under the real pi host).
 
 
 ## [0.1.1] - 2026-11-24
