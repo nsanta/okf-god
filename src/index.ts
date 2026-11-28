@@ -7,7 +7,8 @@
  * event handlers only; the catalog and link graph are built on first use or
  * after session_start, never in the factory body.
  */
-import { isAbsolute, resolve } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import type {
   ExtensionAPI,
   ExtensionContext,
@@ -17,6 +18,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { extractCatalogPaths } from "./bash-paths.ts";
+import { readArcadeConfig, syncToArcade } from "./arcadedb.ts";
 import { readBundleMetaAll, type BundleMeta } from "./bundle.ts";
 import {
   CatalogCache,
@@ -28,12 +30,19 @@ import {
 } from "./catalog.ts";
 import { toAsciiGraph } from "./graph-ascii.ts";
 import { buildLinkGraph, type LinkEdge, type LinkGraph } from "./graph.ts";
-import { describeOntology, discoverOntology, type Ontology } from "./ontology.ts";
+import {
+  describeDiagnostics,
+  describeOntology,
+  diagnose,
+  discoverOntology,
+  type Ontology,
+} from "./ontology.ts";
 import { GraphPopupComponent } from "./graph-popup.ts";
 import { parseFrontmatter } from "./frontmatter.ts";
 import { readResource } from "./reader.ts";
+import { EXPORT_FILE_NAMES, EXPORT_FORMATS, exportGraph, type ExportFormat, type ExportInput } from "./export.ts";
 import { isCurrent, replacementFor } from "./policy.ts";
-import { configExclude, loadConfig, resolveRoots } from "./roots.ts";
+import { configExclude, loadConfig, resolveRoots, type OkfConfig } from "./roots.ts";
 import { resolveCatalogEntry } from "./resolve.ts";
 import { searchEntries } from "./search.ts";
 import {
@@ -44,7 +53,7 @@ import {
   treeAround,
   type TraverseOptions,
 } from "./traverse.ts";
-import { normalizePredicate } from "./vocabulary.ts";
+import { loadVocabulary, normalizePredicate, type Vocabulary } from "./vocabulary.ts";
 import { stalenessState } from "./trust.ts";
 import { buildUsageRows, UsagePopupComponent } from "./usage-popup.ts";
 import { isUsageEvent, UsageRegistry, type UsageEvent, type UsageSource } from "./usage.ts";
@@ -61,6 +70,8 @@ interface CatalogState {
   cache: CatalogCache;
   /** Bundle-root metadata (OKF v0.3 §8.1), one per root that declares it. */
   bundles: BundleMeta[];
+  /** The loaded okf.json, for settings that are not roots (the graph backend). */
+  config: OkfConfig | undefined;
 }
 
 /** Default export: the extension factory (sync, no heavy work). */
@@ -69,6 +80,7 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
   let catalogPromise: Promise<CatalogState> | null = null;
   let graphPromise: Promise<LinkGraph> | null = null;
   let ontologyPromise: Promise<Ontology> | null = null;
+  let vocabularyPromise: Promise<Vocabulary> | null = null;
   const usage = new UsageRegistry();
   // Native tool detection stashes catalog matches per tool call; `via` keeps
   // the detection route so tool_result maps the right UsageSource per entry.
@@ -85,7 +97,7 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
         const entries = await scanCatalog(roots, { cache, exclude: configExclude(config) });
         const allRoots = [...new Set([...roots.skill, ...roots.doc, ...roots.agent])];
         const bundles = await readBundleMetaAll(allRoots);
-        return { entries, roots, cache, bundles };
+        return { entries, roots, cache, bundles, config };
       })();
       // On failure, allow a later retry instead of caching the rejection.
       catalogPromise = state.catch((error) => {
@@ -96,10 +108,23 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     return catalogPromise;
   }
 
+  function ensureVocabulary(): Promise<Vocabulary> {
+    if (!vocabularyPromise) {
+      const vocabulary = ensureCatalog().then((state) =>
+        loadVocabulary(state.entries, state.bundles),
+      );
+      vocabularyPromise = vocabulary.catch((error) => {
+        vocabularyPromise = null;
+        throw error;
+      });
+    }
+    return vocabularyPromise;
+  }
+
   function ensureGraph(): Promise<LinkGraph> {
     if (!graphPromise) {
-      const graph = ensureCatalog().then((state) =>
-        buildLinkGraph(state.entries, { roots: state.roots, bundles: state.bundles }),
+      const graph = Promise.all([ensureCatalog(), ensureVocabulary()]).then(([state, vocabulary]) =>
+        buildLinkGraph(state.entries, { roots: state.roots, bundles: state.bundles, vocabulary }),
       );
       graphPromise = graph.catch((error) => {
         graphPromise = null;
@@ -111,8 +136,9 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
 
   function ensureOntology(): Promise<Ontology> {
     if (!ontologyPromise) {
-      const ontology = Promise.all([ensureCatalog(), ensureGraph()]).then(([state, graph]) =>
-        discoverOntology(state.entries, graph, { bundles: state.bundles }),
+      const ontology = Promise.all([ensureCatalog(), ensureGraph(), ensureVocabulary()]).then(
+        ([state, graph, vocabulary]) =>
+          discoverOntology(state.entries, graph, { bundles: state.bundles, vocabulary }),
       );
       ontologyPromise = ontology.catch((error) => {
         ontologyPromise = null;
@@ -126,6 +152,7 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     catalogPromise = null;
     graphPromise = null;
     ontologyPromise = null;
+    vocabularyPromise = null;
   }
 
   // --- usage tracking and widget -----------------------------------------
@@ -492,6 +519,7 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
             direction: edge.sourcePath === entry.path ? "out" : "back",
             carrier: edge.carrier,
             kind: edge.kind,
+            kindSource: edge.kindSource,
             field: edge.field,
             target: edge.entry?.path,
             rawTarget: edge.rawTarget,
@@ -568,6 +596,12 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
       type: Type.Optional(
         Type.String({ description: "Name of one OKF type or predicate to describe; omit for the overview" }),
       ),
+      diagnostics: Type.Optional(
+        Type.Boolean({
+          description:
+            "Also list advisory diagnostics: predicates in use that nothing declares, edges that violate a declared from/to type",
+        }),
+      ),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       try {
@@ -576,7 +610,15 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
         if (params.type) {
           return textResult(text, { type: params.type });
         }
-        return textResult(text, {
+        let diagnostics = undefined;
+        let fullText = text;
+        if (params.diagnostics) {
+          diagnostics = diagnose({ vocabulary: ontology.vocabulary, ontology });
+          const section = describeDiagnostics(diagnostics);
+          fullText = section ? `${text}\n${section}` : `${text}\nDiagnostics: none.`;
+        }
+        return textResult(fullText, {
+          diagnostics,
           concepts: ontology.stats.nodes,
           classes: [...ontology.classes.values()].map((info) => ({
             name: info.name,
@@ -653,8 +695,10 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       try {
         const graph = await ensureGraph();
+        const vocabulary = await ensureVocabulary();
         const traverse: TraverseOptions = {
           via: params.via,
+          vocabulary,
           direction: params.direction,
           depth: params.depth,
           current: params.current,
@@ -947,11 +991,76 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
   });
 
   pi.registerCommand("okf-types", {
-    description: "Show the OKF schema (types, predicates, hubs); /okf-types <name> describes one",
+    description: "Show the OKF schema (types, predicates, hubs); /okf-types <name> describes one; --check adds diagnostics",
     handler: async (args, ctx) => {
       try {
         const ontology = await ensureOntology();
-        ctx.ui.notify(boundText(describeOntology(ontology, { type: args.trim() || undefined })), "info");
+        const trimmed = args.trim();
+        if (trimmed === "--check") {
+          const diagnostics = diagnose({ vocabulary: ontology.vocabulary, ontology });
+          const section = describeDiagnostics(diagnostics);
+          ctx.ui.notify(boundText(section || "OKF diagnostics: none."), section ? "warning" : "info");
+          return;
+        }
+        ctx.ui.notify(boundText(describeOntology(ontology, { type: trimmed || undefined })), "info");
+      } catch (error) {
+        warn(ctx, error);
+      }
+    },
+  });
+
+  pi.registerCommand("okf-export", {
+    description: "Write the knowledge graph to a file: /okf-export [json|mermaid|jsonld|ntriples|arcadedb] [file]",
+    handler: async (args, ctx) => {
+      try {
+        const [formatArg, ...rest] = args.trim().split(/\s+/);
+        const format = (formatArg || "json") as ExportFormat;
+        if (!EXPORT_FORMATS.includes(format)) {
+          ctx.ui.notify(
+            `Unknown export format "${format}". Known: ${EXPORT_FORMATS.join(", ")}.`,
+            "warning",
+          );
+          return;
+        }
+        const state = await ensureCatalog();
+        const ontology = await ensureOntology();
+        const input: ExportInput = { graph: await ensureGraph(), ontology };
+        const target = rest.length > 0 ? rest.join(" ") : join(cwd, EXPORT_FILE_NAMES[format]);
+        const file = isAbsolute(target) ? target : resolve(cwd, target);
+        await mkdir(dirname(file), { recursive: true });
+        await writeFile(file, exportGraph(input, format), "utf8");
+        ctx.ui.notify(
+          `Exported ${format} to ${file} (${state.entries.length} concepts, ${input.graph.graphStats().edges} edges).`,
+          "info",
+        );
+      } catch (error) {
+        warn(ctx, error);
+      }
+    },
+  });
+
+  pi.registerCommand("okf-sync", {
+    description: "Project the knowledge graph into the configured ArcadeDB server (.pi/okf.json graph.backend)",
+    handler: async (_args, ctx) => {
+      try {
+        const [state, ontology, graph] = await Promise.all([
+          ensureCatalog(),
+          ensureOntology(),
+          ensureGraph(),
+        ]);
+        const arcade = readArcadeConfig(state.config);
+        if (!arcade) {
+          ctx.ui.notify(
+            "No ArcadeDB backend configured: set graph.backend to \"arcadedb\" in .pi/okf.json, e.g. {\"graph\": {\"backend\": \"arcadedb\", \"url\": \"http://localhost:2480\", \"database\": \"okf\"}} (API token via OKF_ARCADEDB_TOKEN).",
+            "warning",
+          );
+          return;
+        }
+        const result = await syncToArcade({ graph, ontology }, arcade);
+        ctx.ui.notify(
+          `ArcadeDB "${result.database}": ${result.vertices} concepts, ${result.edges} edges projected${result.created ? " (database created)" : ""}.`,
+          "info",
+        );
       } catch (error) {
         warn(ctx, error);
       }

@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -110,6 +110,8 @@ describe("okf-god wiring", () => {
       "okf-usage",
       "okf-reload",
       "okf-types",
+      "okf-export",
+      "okf-sync",
     ]) {
       expect(commands.get(name)?.handler).toBeTypeOf("function");
     }
@@ -718,5 +720,121 @@ describe("okf-god wiring", () => {
 
     await commands.get("okf-types")!.handler("depends_on", ctx);
     expect(ctx.ui.notify.mock.calls[2][0]).toContain("needs the target");
+  });
+
+  // --- declared vocabulary (schema concepts) ---
+
+  it("declared predicates drive token titles and flat keys, and diagnostics are advisory", async () => {
+    write(
+      "docs/ontology/feeds-into.md",
+      "---\ntype: Edge Type\ntitle: Feeds into\ndescription: Output of this concept flows into the target.\nfrom: [Playbook]\nto: [Guide]\n---\n",
+    );
+    write(
+      "docs/pipeline.md",
+      "---\ntype: Playbook\nfeeds_into: [/guides/nested.md]\n---\nFeeds [the guide](/guides/nested.md \"feeds-into: hourly\").\n",
+    );
+    write("docs/violating.md", "---\ntype: Guide\nfeeds_into: [/guides/nested.md]\n---\n");
+    const { tools, commands } = await setup();
+
+    // Both carriers of the declared predicate are edges.
+    const links = await tools
+      .get("okf_links")
+      .execute("id", { name: "pipeline", type: "feeds_into" }, undefined, undefined, mockCtx());
+    expect(links.details.links).toBe(2);
+    expect(links.details.edges.map((e: any) => e.kindSource)).toEqual(["entry", "title"]);
+
+    // The predicate is described from its schema concept.
+    const one = await tools
+      .get("okf_schema")
+      .execute("id", { type: "feeds_into" }, undefined, undefined, mockCtx());
+    expect(one.content[0].text).toContain("Output of this concept flows into the target.");
+    expect(one.content[0].text).toContain("[declared]");
+
+    // Diagnostics are advice: Guide → Guide violates the declared from-types, and nothing is removed.
+    const checked = await tools
+      .get("okf_schema")
+      .execute("id", { diagnostics: true }, undefined, undefined, mockCtx());
+    const text = checked.content[0].text as string;
+    expect(text).toContain("Diagnostics (");
+    expect(text).toContain("[direction-violation]");
+    expect(text).toContain('type "Guide"');
+    expect(checked.details.diagnostics[0]).toMatchObject({ code: "direction-violation", count: 1 });
+    const violating = await tools
+      .get("okf_links")
+      .execute("id", { name: "violating" }, undefined, undefined, mockCtx());
+    expect(violating.details.links).toBe(1);
+
+    const ctx = mockCtx();
+    await commands.get("okf-types")!.handler("--check", ctx);
+    expect(ctx.ui.notify.mock.calls[0][0]).toContain("[direction-violation]");
+  });
+
+  // --- export and projection ---
+
+  it("/okf-export writes a file and names it; /okf-sync explains itself without a backend", async () => {
+    const { commands } = await setup();
+    const out = join(CWD, "exports", "graph.json");
+    const ctx = mockCtx();
+    await commands.get("okf-export")!.handler(`json ${out}`, ctx);
+    const doc = JSON.parse(readFileSync(out, "utf8"));
+    expect(doc.nodes.some((n: any) => n.name === "runbook")).toBe(true);
+    expect(ctx.ui.notify).toHaveBeenCalledWith(expect.stringContaining(out), "info");
+
+    const ctx2 = mockCtx();
+    await commands.get("okf-export")!.handler("mermaid", ctx2);
+    expect(existsSync(join(CWD, "okf-graph.mmd"))).toBe(true);
+
+    const ctx3 = mockCtx();
+    await commands.get("okf-export")!.handler("yaml", ctx3);
+    expect(ctx3.ui.notify).toHaveBeenCalledWith(
+      expect.stringMatching(/Unknown export format/),
+      "warning",
+    );
+
+    const ctx4 = mockCtx();
+    await commands.get("okf-sync")!.handler("", ctx4);
+    expect(ctx4.ui.notify).toHaveBeenCalledWith(
+      expect.stringMatching(/graph\.backend/),
+      "warning",
+    );
+  });
+
+  it("/okf-sync projects the graph to a configured ArcadeDB server", async () => {
+    write(
+      ".pi/okf.json",
+      JSON.stringify({
+        skills: ["skills"],
+        docs: ["docs"],
+        agents: ["agents"],
+        graph: { backend: "arcadedb", url: "http://localhost:2480/", database: "okf" },
+      }),
+    );
+    const calls: Array<{ url: string; init: any }> = [];
+    const fetchMock = vi.fn(async (url: string, init: any) => {
+      calls.push({ url, init });
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify(url.includes("/exists/") ? { result: true } : { result: "ok" }),
+      } as unknown as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const { commands } = await setup();
+      const ctx = mockCtx();
+      await commands.get("okf-sync")!.handler("", ctx);
+      expect(calls.map((c) => `${c.init.method} ${c.url}`)).toEqual([
+        "GET http://localhost:2480/api/v1/exists/okf",
+        "POST http://localhost:2480/api/v1/command/okf",
+        "POST http://localhost:2480/api/v1/command/okf",
+        "POST http://localhost:2480/api/v1/batch/okf",
+      ]);
+      expect(ctx.ui.notify).toHaveBeenCalledWith(
+        expect.stringMatching(/ArcadeDB "okf": \d+ concepts, \d+ edges/),
+        "info",
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
