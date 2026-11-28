@@ -17,7 +17,13 @@
 import type { BundleMeta } from "./bundle.ts";
 import type { CatalogEntry } from "./catalog.ts";
 import type { EdgeCarrier, GraphStats, LinkGraph } from "./graph.ts";
-import { defaultVocabulary, lookupPredicate, type PredicateDef, type Vocabulary } from "./vocabulary.ts";
+import {
+  defaultVocabulary,
+  lookupPredicate,
+  type PredicateDef,
+  type Vocabulary,
+  type VocabularyDiagnostic,
+} from "./vocabulary.ts";
 
 /** Class name used for concepts without an OKF `type`. */
 export const UNKNOWN_TYPE = "(unknown)";
@@ -333,4 +339,81 @@ function describeOne(ontology: Ontology, name: string): string {
     return lines.join("\n");
   }
   return `Unknown type or predicate "${name}". Use okf_schema without arguments for the overview.`;
+}
+
+// --- diagnostics (advisory) ---------------------------------------------------
+
+/** A diagnostic over a built graph: advice for the bundle's author, never a rejection. */
+export interface Diagnostic {
+  code: "unknown-predicate" | "direction-violation" | VocabularyDiagnostic["code"];
+  message: string;
+  /** Edges or declarations the diagnostic refers to. */
+  count: number;
+  path?: string;
+}
+
+export interface DiagnoseOptions {
+  vocabulary: Vocabulary;
+  ontology: Ontology;
+}
+
+/**
+ * Compare what the bundle asserts with what it declares:
+ *
+ * - `unknown-predicate`: an edge carries a predicate nothing declares (the
+ *   starter vocabulary, an Edge Type concept, or a path field);
+ * - `direction-violation`: an edge leaves or arrives at a concept whose OKF
+ *   type the declared Edge Type does not allow (`from` / `to`);
+ * - plus the vocabulary's own `duplicate-declaration` and `inverse-unknown`.
+ *
+ * Nothing here removes a node or an edge; the graph stays as authored.
+ */
+export function diagnose(opts: DiagnoseOptions): Diagnostic[] {
+  const result: Diagnostic[] = opts.vocabulary.diagnostics.map((diagnostic) => ({
+    ...diagnostic,
+    count: 1,
+  }));
+  for (const info of opts.ontology.edgeTypes.values()) {
+    if (info.count === 0) continue;
+    const def: PredicateDef | undefined = opts.vocabulary.predicates.get(info.name);
+    if (!def) {
+      result.push({
+        code: "unknown-predicate",
+        message: `Predicate "${info.name}" is carried by ${info.count} edge${info.count === 1 ? "" : "s"} but nothing declares it: add an Edge Type concept or use a starter predicate.`,
+        count: info.count,
+      });
+      continue;
+    }
+    if (def.from && def.from.length > 0) {
+      for (const [type, count] of Object.entries(info.fromTypes)) {
+        if (def.from.includes(type)) continue;
+        result.push({
+          code: "direction-violation",
+          message: `${info.name}: ${count} edge${count === 1 ? "" : "s"} leave${count === 1 ? "s" : ""} a concept of type "${type}", but its declared from-types are ${def.from.join(", ")}.`,
+          count,
+        });
+      }
+    }
+    if (def.to && def.to.length > 0) {
+      for (const [type, count] of Object.entries(info.toTypes)) {
+        if (def.to.includes(type)) continue;
+        result.push({
+          code: "direction-violation",
+          message: `${info.name}: ${count} edge${count === 1 ? "" : "s"} arrive${count === 1 ? "s" : ""} at a concept of type "${type}", but its declared to-types are ${def.to.join(", ")}.`,
+          count,
+        });
+      }
+    }
+  }
+  return result;
+}
+
+/** The diagnostics section of a schema overview; empty text when all is well. */
+export function describeDiagnostics(diagnostics: readonly Diagnostic[]): string {
+  if (diagnostics.length === 0) return "";
+  const lines = [`Diagnostics (${diagnostics.length}):`];
+  for (const diagnostic of diagnostics) {
+    lines.push(`- [${diagnostic.code}] ${diagnostic.message}`);
+  }
+  return lines.join("\n");
 }

@@ -513,6 +513,54 @@ export function kindFromRel(
 /** Frontmatter keys that may carry a list of typed relations. */
 export const RELATION_KEYS: readonly string[] = ["relations", "relationships"];
 
+/**
+ * Keys that are OKF's own or already read as path fields: never read again
+ * as a flat relation, so `resource: /tables/x.md` yields one edge, not two.
+ */
+const RESERVED_KEYS: ReadonlySet<string> = new Set([
+  "type",
+  "title",
+  "description",
+  "resource",
+  "tags",
+  "status",
+  "stale_after",
+  "generated",
+  "verified",
+  "sources",
+  "computation",
+  "executor",
+  "attester",
+  "superseded_by",
+  "okf_version",
+  "license",
+  "name",
+  ...RELATION_KEYS,
+]);
+
+/**
+ * Flat frontmatter keys that name a known predicate and point at concept
+ * paths (`depends_on: [/tables/raw.md]`). Only keys the vocabulary declares
+ * become edges: an arbitrary key such as `owner: team:data` never does.
+ */
+export function extractFlatRelations(
+  data: Record<string, unknown>,
+  vocabulary: Vocabulary = defaultVocabulary(),
+): RelationSeed[] {
+  const seeds: RelationSeed[] = [];
+  for (const [key, value] of Object.entries(data)) {
+    if (RESERVED_KEYS.has(key)) continue;
+    const kind = normalizePredicate(key);
+    if (!isKnownPredicate(vocabulary, kind)) continue;
+    for (const item of listOf(value)) {
+      if (typeof item !== "string") continue;
+      const target = item.trim();
+      if (pathValue(target)) seeds.push({ field: key, target, kind });
+    }
+  }
+  return seeds;
+}
+
 /** A typed relation read from frontmatter. */
 export interface RelationSeed {
   field: string;
@@ -704,6 +752,15 @@ export class LinkGraph {
       kind: kindForField(seed.field),
     }));
     for (const relation of extractRelations(data, this.vocabulary)) {
+      seeds.push({
+        carrier: "frontmatter",
+        field: relation.field,
+        rawTarget: relation.target,
+        kind: relation.kind,
+        props: relation.props,
+      });
+    }
+    for (const relation of extractFlatRelations(data, this.vocabulary)) {
       seeds.push({
         carrier: "frontmatter",
         field: relation.field,

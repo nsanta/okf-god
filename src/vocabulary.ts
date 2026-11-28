@@ -1,3 +1,9 @@
+import { readFile } from "node:fs/promises";
+import type { BundleMeta } from "./bundle.ts";
+import { readString, readTags, type CatalogEntry } from "./catalog.ts";
+import { parseFrontmatter } from "./frontmatter.ts";
+import { isHtmlPath, parseHtmlMeta } from "./htmlmeta.ts";
+
 /**
  * The predicate vocabulary okf-god reads edges against.
  *
@@ -36,12 +42,38 @@ export interface PredicateDef {
   /** IRI the predicate grounds to, when it has one. */
   uri?: string;
   source: PredicateSource;
+  /** OKF types a source concept may have (declared edge types only; empty = any). */
+  from?: string[];
+  /** OKF types a target concept may have (declared edge types only; empty = any). */
+  to?: string[];
+  /** Schema concept that declared it. */
+  path?: string;
+}
+
+/** A concept class declared by a `type: Class` schema concept. */
+export interface ClassDef {
+  name: string;
+  description?: string;
+  uri?: string;
+}
+
+/** A problem found while reading a declared vocabulary; advisory, never blocking. */
+export interface VocabularyDiagnostic {
+  code: "duplicate-declaration" | "inverse-unknown";
+  message: string;
+  path?: string;
 }
 
 export interface Vocabulary {
   predicates: Map<string, PredicateDef>;
   /** CURIE prefix → IRI namespace (for grounding and export). */
   prefixes: Map<string, string>;
+  /** Classes declared by schema concepts. */
+  classes: Map<string, ClassDef>;
+  /** Base IRI of the bundle's concepts (`x-okf-god-base`), for export. */
+  base?: string;
+  /** Diagnostics raised while loading a declared vocabulary. */
+  diagnostics: VocabularyDiagnostic[];
 }
 
 /** Predicates carried by OKF v0.3 path fields (§5.4, §6.2, §6.4). */
@@ -205,7 +237,154 @@ export function defaultVocabulary(): Vocabulary {
   return {
     predicates: new Map(DEFAULT_PREDICATES.map((predicate) => [predicate.name, predicate])),
     prefixes: new Map(Object.entries(DEFAULT_PREFIXES)),
+    classes: new Map(),
+    diagnostics: [],
   };
+}
+
+/** `type` values that mark a schema concept (matched case-insensitively). */
+export const EDGE_TYPE_CONCEPT = "edge type";
+export const CLASS_CONCEPT = "class";
+
+/** Extension keys (OKF v0.3 §4.1) a root `index.md` may use to declare grounding. */
+export const PREFIXES_KEY = "x-okf-god-prefixes";
+export const BASE_KEY = "x-okf-god-base";
+
+export interface LoadVocabularyOptions {
+  /** File reader override (defaults to fs.readFile); useful for tests. */
+  read?: (path: string) => Promise<string>;
+}
+
+/**
+ * The vocabulary a bundle declares, on top of the starter vocabulary.
+ *
+ * Schema concepts are ordinary concepts: `type: Edge Type` declares a
+ * predicate (named by `predicate`, else by its file slug), with `description`,
+ * `from`/`to` OKF types, `symmetric`, `inverse_of` and a `uri` (IRI or CURIE);
+ * `type: Class` declares a concept class (named by `class`, else `title`, else
+ * the slug). Their frontmatter is re-read here (never the body) so the catalog
+ * stays lean. The root `index.md` contributes `x-okf-god-prefixes` (CURIE
+ * prefixes) and `x-okf-god-base` (the base IRI of the bundle's concepts).
+ * CURIEs in `uri` are expanded through the prefixes. Problems (duplicate
+ * declarations, an inverse that does not exist) are recorded as diagnostics
+ * and never throw.
+ */
+export async function loadVocabulary(
+  entries: readonly CatalogEntry[],
+  bundles: readonly BundleMeta[],
+  opts: LoadVocabularyOptions = {},
+): Promise<Vocabulary> {
+  const read = opts.read ?? ((path: string) => readFile(path, "utf8"));
+  const vocabulary = defaultVocabulary();
+
+  for (const bundle of bundles) {
+    const prefixes = readMap(bundle.data[PREFIXES_KEY]);
+    if (prefixes) {
+      for (const [prefix, iri] of Object.entries(prefixes)) {
+        if (typeof iri === "string" && iri.trim().length > 0) {
+          vocabulary.prefixes.set(prefix.trim(), iri.trim());
+        }
+      }
+    }
+    const base = readString(bundle.data[BASE_KEY]);
+    if (base) vocabulary.base = base;
+  }
+
+  for (const entry of entries) {
+    const type = entry.okfType?.trim().toLowerCase();
+    if (type !== EDGE_TYPE_CONCEPT && type !== CLASS_CONCEPT) continue;
+    const data = await readFrontmatter(entry, read);
+    if (type === EDGE_TYPE_CONCEPT) declarePredicate(vocabulary, entry, data);
+    else declareClass(vocabulary, entry, data);
+  }
+
+  // Ground declared IRIs written as CURIEs.
+  for (const predicate of vocabulary.predicates.values()) {
+    if (predicate.uri) predicate.uri = expandCurie(vocabulary, predicate.uri) ?? predicate.uri;
+  }
+  for (const klass of vocabulary.classes.values()) {
+    if (klass.uri) klass.uri = expandCurie(vocabulary, klass.uri) ?? klass.uri;
+  }
+
+  for (const predicate of vocabulary.predicates.values()) {
+    if (predicate.inverseOf && !vocabulary.predicates.has(predicate.inverseOf)) {
+      vocabulary.diagnostics.push({
+        code: "inverse-unknown",
+        message: `Predicate "${predicate.name}" declares inverse_of "${predicate.inverseOf}", which nothing declares.`,
+        path: predicate.path,
+      });
+    }
+  }
+  return vocabulary;
+}
+
+async function readFrontmatter(
+  entry: CatalogEntry,
+  read: (path: string) => Promise<string>,
+): Promise<Record<string, unknown>> {
+  try {
+    const raw = await read(entry.path);
+    const parsed = isHtmlPath(entry.path) ? parseHtmlMeta(raw) : parseFrontmatter(raw);
+    return parsed.ok ? parsed.data : {};
+  } catch {
+    return {};
+  }
+}
+
+function declarePredicate(
+  vocabulary: Vocabulary,
+  entry: CatalogEntry,
+  data: Record<string, unknown>,
+): void {
+  const explicit = readString(data["predicate"]);
+  const name = normalizePredicate(explicit ?? entry.name);
+  if (name.length === 0) return;
+  const existing = vocabulary.predicates.get(name);
+  if (existing?.source === "declared") {
+    vocabulary.diagnostics.push({
+      code: "duplicate-declaration",
+      message: `Predicate "${name}" is declared twice (${existing.path} and ${entry.path}); the first declaration wins.`,
+      path: entry.path,
+    });
+    return;
+  }
+  const inverse = readString(data["inverse_of"] ?? data["inverseOf"]);
+  vocabulary.predicates.set(name, {
+    name,
+    description: readString(data["description"]) ?? `Declared by ${entry.kind}/${entry.name}.`,
+    from: readTags(data["from"]),
+    to: readTags(data["to"]),
+    symmetric: readBoolean(data["symmetric"]),
+    inverseOf: inverse ? normalizePredicate(inverse) : undefined,
+    uri: readString(data["uri"]),
+    source: "declared",
+    path: entry.path,
+  });
+}
+
+function declareClass(
+  vocabulary: Vocabulary,
+  entry: CatalogEntry,
+  data: Record<string, unknown>,
+): void {
+  const name = readString(data["class"]) ?? entry.title ?? entry.name;
+  if (vocabulary.classes.has(name)) return; // first declaration wins
+  vocabulary.classes.set(name, {
+    name,
+    description: readString(data["description"]),
+    uri: readString(data["uri"]),
+  });
+}
+
+function readBoolean(value: unknown): boolean | undefined {
+  if (typeof value === "boolean") return value;
+  if (typeof value === "string") return value.trim().toLowerCase() === "true";
+  return undefined;
+}
+
+function readMap(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  return value as Record<string, unknown>;
 }
 
 /** Look a predicate up after normalizing its spelling. */
