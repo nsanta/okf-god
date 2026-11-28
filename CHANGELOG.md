@@ -18,6 +18,14 @@ All notable changes to this project are documented in this file. The format is b
 - Bundle metadata (§8.1): a root `index.md` frontmatter (`okf_version`, `title`, `description`, `license`) is read without indexing the file; `okf_version` gates the v0.2 bundle-root fallback for path fields (§6.2, §12.1).
 - Unresolved links are classified as `(broken)` (missing) or `(not a concept)` (exists but not indexed).
 
+- Knowledge graph: edges carry predicates from every carrier: PGM link titles (YAML flow mappings), `token: context` titles for known predicates, HTML `rel` tokens, and `relations:` / `relationships:` frontmatter lists (`LinkEdge.kind`, `kindSource`, `props`).
+- Predicate vocabulary (`src/vocabulary.ts`): a closed starter set with descriptions, aliases, declared inverses and IRIs; `dependsOn`, `depends-on` and `depends_on` are one predicate; unknown predicates are kept as written.
+- Emergent ontology (`src/ontology.ts`) and the `okf_schema` tool plus `/okf-types` command: concept types, predicates with carriers and observed from → to types, hubs, orphans, section tree.
+- Traversal (`src/traverse.ts`) and the `okf_query` tool: predicate-filtered neighborhoods (1–3 hops), shortest chains between two concepts, impact (reverse closure), and the directory tree around a concept. `okf_links` gains a `type` filter and reports the asserting line.
+- Typed rendering: `/okf-graph --mermaid` labels typed edges; the ASCII overlay names predicates.
+- Benchmark: opt-in suites `typed-multihop`, `in-force` and `negative-control` (`--tasks`), generated in a second bundle root `typed/`; the default plan is unchanged.
+- Tests: the native-activity detection tests poll for the recorded event instead of sleeping, which removes a load-dependent flake.
+
 
 ## [0.1.1] - 2026-11-24
 

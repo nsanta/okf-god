@@ -2,8 +2,8 @@
 
 Implementation notes for the okf-god pi extension: how the pieces fit, what each module owns, and
 the decisions behind the shape. The user-facing surface is documented in the
-[README](../README.md); this document verifies the design against the code (`src/`, 11 modules,
-~2900 lines).
+[README](../README.md); this document verifies the design against the code (`src/`, 14 modules,
+~4200 lines).
 
 ## Design principles
 
@@ -56,6 +56,9 @@ flowchart TB
         us["usage.ts"]
         bu["bundle.ts"]
         po["policy.ts"]
+        vo["vocabulary.ts"]
+        on["ontology.ts"]
+        tv["traverse.ts"]
     end
 
     fs[("Filesystem: OKF markdown files")]
@@ -79,6 +82,10 @@ flowchart TB
     tools --> se
     tools --> rd
     tools --> po
+    tools --> on
+    tools --> tv
+    eg --> on
+    gr --> vo
     rd --> fs
     gr --> fs
     ru --> us
@@ -100,11 +107,14 @@ All export names below are verified against `grep '^export' src/*.ts`.
 | `roots.ts` | `defaultRoots`, `resolveRoots`, `loadConfig`, `configExclude`, `OkfConfig` | Default roots mirror pi's discovery: skill `<cwd>/.pi/skills`, `<cwd>/.agents/skills`, `~/.pi/agent/skills`, `~/.agents/skills`; doc `<cwd>/docs`; agent `<cwd>/.pi/agents`, `~/.pi/agent/agents`, `~/.agents` (project pi-native first, Agent Skills/agents spec locations last). `loadConfig` reads `<cwd>/.pi/okf.json` then `~/.pi/agent/okf.json` (first existing wins); `resolveRoots` overrides a kind only when its array is non-empty, expands `~`, and resolves relative paths against cwd. Missing/malformed config is ignored. |
 | `search.ts` | `searchEntries`, `tokenize`, `DEFAULT_SEARCH_LIMIT`, `SearchMatch`, `SearchOptions` | Weighted ranking: tags ×3, name ×2.5 (whole-token exact), title ×2, description/section ×1 (token prefix), summed per query token. Predicate split: **identity fields (tags/name) own exact words**; prose fields contribute prefix (inflection) hits, and an exact-word prose hit is suppressed when an identity field already claimed that token. This set is contract-derived and documented in the `src/search.ts` doc comment. Zero-token queries match nothing; results sort by score desc, capped at 8. |
 | `reader.ts` | `readResource`, `DEFAULT_MAX_CHARS`, `ReadResult` | Reads a body, truncating to `maxChars` (default 20000). Truncated output ends with an explicit marker naming the file path: `[... truncated N of M characters. The full file is at <path> — read it from there for the rest.]` |
-| `graph.ts` | `extractLinkOccurrences`, `extractLinks`, `extractHtmlLinkOccurrences`, `extractHtmlLinks`, `extractPathFields`, `maskCode`, `LinkGraph`, `buildLinkGraph`, `LinkEdge`, `LinkOccurrence`, `HtmlLinkOccurrence`, `PathFieldSeed`, `GraphStats`, `BuildGraphOptions`, `TargetState`, `EdgeCarrier` | OKF §6 directed graph per v0.3 (see [Link graph](#link-graph)): CommonMark-shaped concept links (inline + reference style; code and images excluded), OKF-HTML `<a href>` with `rel`, and §6.4 path-field edges. Occurrences are preserved; unresolved targets are kept as `missing` or `non-concept`. `toMermaid` renders a bounded `flowchart LR`. |
+| `graph.ts` | `extractLinkOccurrences`, `extractLinks`, `extractHtmlLinkOccurrences`, `extractHtmlLinks`, `extractPathFields`, `maskCode`, `LinkGraph`, `buildLinkGraph`, `LinkEdge`, `LinkOccurrence`, `HtmlLinkOccurrence`, `PathFieldSeed`, `GraphStats`, `BuildGraphOptions`, `TargetState`, `EdgeCarrier` | OKF §6 directed graph per v0.3 (see [Link graph](#link-graph)): CommonMark-shaped concept links (inline + reference style; code and images excluded), OKF-HTML `<a href>` with `rel`, §6.4 path-field edges, and `relations:` lists. Link titles are read as predicates (PGM flow mappings; `token:` titles for known predicates) through the vocabulary; every edge carries `carrier`, `kind`, `kindSource`, `props` and a file-relative `line`. Occurrences are preserved; unresolved targets are kept as `missing` or `non-concept`. `toMermaid` renders a bounded `flowchart LR`, optionally with typed edges. Exports also `extractRelations`, `parseLinkTitle`, `kindFromRel`, `TypedCarrier`, `RelationSeed`, `KindSource`. |
 | `bundle.ts` | `readBundleMeta`, `readBundleMetaAll`, `bundleAllowsRootFallback`, `versionAtLeast`, types `BundleMeta`, `BundleMetaOptions` | OKF v0.3 §8.1 bundle metadata: the frontmatter of a scan root's `index.md` (or the `okf:` metas of `index.html`), never indexed as a concept. `okf_version` gates the §6.2/§12.1 bundle-root fallback for path fields. Missing, unreadable, or frontmatter-less indexes yield `undefined`; never throws. |
 | `policy.ts` | `isCurrent`, `isCurrentStatus`, `replacementFor`, type `Replacement` | OKF v0.3 §5.4 lifecycle policy: which concepts are current (`stable`, `draft`) and what replaces a retired one (`replacementFor` resolves `superseded_by` against the catalog without a graph build). Nothing is excluded here; callers decide. |
+| `vocabulary.ts` | `DEFAULT_PREDICATES`, `PREDICATE_ALIASES`, `normalizePredicate`, `defaultVocabulary`, `lookupPredicate`, `isKnownPredicate`, `inversePredicates`, `expandCurie`, types `PredicateDef`, `Vocabulary`, `PredicateSource` | The predicate vocabulary: spelling normalization and aliases onto canonical names; a closed starter vocabulary (OKF path-field predicates plus `references`, `depends_on`, `derived_from`, `part_of`/`has_part`, `supported_by`, `contradicted_by`, `qualified_by`, `joins_with`, `related_to`, `supersedes`) with descriptions, `symmetric`, `inverseOf`, IRIs and CURIE prefixes. Unknown names keep their normalized spelling. |
+| `ontology.ts` | `discoverOntology`, `describeOntology`, `UNKNOWN_TYPE`, types `Ontology`, `ClassInfo`, `EdgeTypeInfo`, `HubInfo`, `SectionInfo`, `DiscoverOptions`, `DescribeOptions` | The emergent ontology (see [Knowledge graph and ontology](#knowledge-graph-and-ontology)): classes, predicates with carriers and observed from/to types, untyped count, section tree, hubs, orphans, bundles; a compact model-facing overview or one type/predicate in detail. Never throws. |
+| `traverse.ts` | `neighborhood`, `shortestPaths`, `impact`, `treeAround`, `MAX_DEPTH`, `DEFAULT_MAX_RESULTS`, `UNTYPED_LINKS`, types `TraverseOptions`, `Reach`, `PathResult`, `TreeInfo`, `Direction` | In-memory traversal under a predicate/direction/depth/current/types filter; inverse predicates are traversed in the opposite direction; non-current concepts are traversed through but filtered from results. |
 | `usage.ts` | `UsageRegistry`, `isUsageEvent`, `UsageEvent`, `UsageSource`, `UsageCounts` | Session usage tracking. Events are kept newest-first; `counts()` is **distinct resources per kind** (set of `kind:name`). Sources: `okf_read`, `skill_read`, `agent_read`, `agent_spawn`. `isUsageEvent` is the defensive guard shared by deserialization and session replay; invalid payloads degrade to an empty registry. |
-| `index.ts` | default `okfGodExtension` | The factory: registers the four tools, five commands, and three event handlers; owns memoized state, entry resolution, native activity detection, and the usage widget. |
+| `index.ts` | default `okfGodExtension` | The factory: registers the six tools (`okf_search`, `okf_read`, `okf_links`, `okf_list`, `okf_schema`, `okf_query`), six commands, and three event handlers; owns memoized state (catalog, graph, ontology), entry resolution, native activity detection, and the usage widget. |
 
 ## Data flow: discovery → lazy load → navigation
 
@@ -197,6 +207,40 @@ flowchart TD
 - `toMermaid` ranks nodes by degree (highest first, ties broken by path), caps nodes at 40, draws
   each distinct edge once and only between selected nodes, and caps drawn edges at 120.
 
+## Knowledge graph and ontology
+
+| Carrier | Read by | Edge fields |
+| --- | --- | --- |
+| OKF path field (§6.4) | `extractPathFields` at graph build (frontmatter of the same read) | `carrier: "path-field"`, `kind` = field predicate, `field`, `kindSource: "field"` |
+| PGM link title, YAML flow mapping | `parseLinkTitle` (`yaml` parses the mapping) | `kind` = normalized `type`, `props` = the mapping, `kindSource: "title"` |
+| `token: context` title | `parseLinkTitle`, only when the token is a known predicate | `kind`, `props: { context }`, `kindSource: "title"` |
+| HTML `rel` | `kindFromRel` | `kind` = first known token, `rel` kept, `kindSource: "rel"` |
+| `relations:` / `relationships:` list | `extractRelations` (mapping entries, JSON strings for OKF-HTML metas, bare path strings) | `carrier: "frontmatter"`, `kind`, `props` = entry, `field`, `kindSource: "entry"` |
+| plain link | as in Phase 0 | no `kind`, never a default predicate |
+
+- **Vocabulary** (`src/vocabulary.ts`): `normalizePredicate` folds case, `-`/`_` and camelCase and
+  maps aliases (`isPartOf` → `part_of`); `PredicateDef` carries a description written for agents,
+  a `symmetric` flag, an `inverseOf`, an optional IRI and its `source` (`okf-v0.3` for path-field
+  predicates, `okf-god` for the starter relations, `declared` for a bundle's own schema, Phase 2).
+  `isKnownPredicate` gates the `token:` title and `rel` carriers, so "Figure: the schema" never
+  becomes an edge type; an unknown `type` in a PGM mapping is kept as written.
+- **Ontology** (`src/ontology.ts`): `discoverOntology(entries, graph, { bundles, vocabulary })`
+  counts classes (OKF `type`, `(unknown)` for type-less concepts), predicates (count, resolved,
+  carriers, observed from/to types, declared flag), untyped links, sections (root-relative
+  directory with subsections), hubs (degree desc, path asc) and orphans. `describeOntology`
+  renders the overview or one type/predicate. `okf_schema` and `/okf-types` expose it; the
+  memoized promise is invalidated with the catalog and graph.
+- **Traversal** (`src/traverse.ts`): `neighborhood` is a breadth-first search under a `TraverseOptions`
+  filter; `via` names a predicate, `"link"` the untyped links, or nothing for every edge; an edge
+  whose predicate is declared as the inverse of the requested one is traversed in the opposite
+  direction. `depth` is clamped to 1–3 (`MAX_DEPTH`). Non-current concepts are traversed through
+  and filtered from results by `current` (default true). `shortestPaths` walks edges in either
+  direction and returns every minimal chain; `impact` is the reverse closure (direction `in`,
+  depth 3); `treeAround` derives siblings, the parent section and subsections from `section`.
+- **Rendering**: `toMermaid(maxNodes, { typed })` draws `A -- predicate --> B` once per distinct
+  pair and predicate; the ASCII overlay names the predicate in parentheses.
+
+
 ## Usage tracking and persistence
 
 ```mermaid
@@ -244,6 +288,10 @@ flowchart TB
 | Malformed `stale_after` is not fresh | v0.2 read an unparseable value as never stale; v0.3 §5.5 says a consumer MUST NOT treat it as fresh. The summary says `malformed` so the model knows why. |
 | Unresolved targets are classified | §6.1 tolerates unresolved links; `missing` (not yet written) and `non-concept` (exists but not indexed) get different labels so the model does not chase a README as a missing concept. |
 | Trust tiers can only go down | Counting only verifications at or after `generated.at` (§5.3) means an agent edit after a human sign-off lowers the tier to at most `machine-confirmed`, the safe direction; no fallback is needed. |
+| Typed carriers are read, never chosen | OKF defers typed relationships; rather than bet on one spelling, every carrier is normalized into the same edge, each tagged with its carrier. Authoring guidance still favors the carriers that are valid OKF today (path fields, PGM titles, HTML `rel`). |
+| A `token:` title must name a known predicate | Otherwise any "Figure: the schema" title would become an edge type. Unknown predicates still arrive through PGM mappings and `relations:` entries, where the intent is explicit. |
+| Emergent before declared | The ontology is discovered from what the bundle already says (types, predicates, sections), so it is useful with zero authoring; declared vocabularies (Phase 2) add validation and grounding on top. |
+| Non-current concepts are traversed through, left out of results | A deprecated concept may still be the only bridge to a current one; `okf_query` follows it but does not list it unless `current: false`. |
 
 ## pi API notes (v1.2.0, verified against the installed `.d.ts`)
 
@@ -269,7 +317,7 @@ flowchart TB
 - **Wiring** (`tests/wiring.test.ts`) installs the factory against a mock `ExtensionAPI`
   (captured tools, commands, event handlers, `appendEntry` calls, and UI calls) and drives tools,
   commands, and events end-to-end.
-- Current state: **210 tests green across 23 files** (`npm test`), and `npm run typecheck`
+- Current state: **260 tests green across 27 files** (`npm test`), and `npm run typecheck`
   (`tsc --noEmit`, strict) is clean.
 - Known non-blocking advisories from the approved native review — all informational, tracked as
   follow-up hygiene (line numbers as of this revision):

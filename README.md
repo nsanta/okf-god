@@ -9,6 +9,9 @@ graph**, tracks which resources the agent actually used, and displays that usage
 - **Frontmatter-only indexing** at scan time; bodies are read strictly on demand.
 - **Graph navigation** (OKF §6): markdown links between concepts are directed edges; the model can
   walk outgoing links and backlinks, and you can render the bundle as bounded Mermaid.
+- **Knowledge graph and ontology**: edges carry predicates from every carrier (PGM link titles,
+  `token:` titles, HTML `rel`, `relations:` lists, OKF path fields); `okf_schema` maps the types,
+  predicates, hubs and sections; `okf_query` traverses by predicate, finds chains, measures impact.
 - **OKF v0.3 trust & lifecycle surfaced**: `type`, `resource`, `status`, `stale_after`,
   `generated.at`, and derived trust tiers (`unverified` / `machine-confirmed` / `human-reviewed`).
 - **Permissive conformance** (OKF §11): unknown fields, unknown types, missing frontmatter, and
@@ -72,8 +75,10 @@ Relative paths resolve against cwd; `~` is expanded; missing roots are skipped s
 | ------------ | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `okf_search` | `query`, `kind?`, `current?` | Weighted ranking (tags ×3, name ×2.5, title ×2, description/section ×1), top 8, with trust/status.   |
 | `okf_read`   | `path`, `maxChars?` (default 20000)               | Resolves entry by exact path or unique name; returns content + OKF summary (type/status/trust/stale/sources) + `Links:` section; records usage. |
-| `okf_links`  | `path?`/`name?`, `direction?` (`out`\|`back`\|`both`), `max?` (10) | Graph navigation: every edge with its predicate (path fields); `broken` and `not a concept` targets marked.                     |
+| `okf_links`  | `path?`/`name?`, `direction?`, `type?` (predicate or `link`), `max?` (10) | Graph navigation: every edge with its predicate (path fields); `broken` and `not a concept` targets marked.                     |
 | `okf_list`   | `kind?`                                           | Compact table: name / kind / description (80 chars) / status.                                        |
+| `okf_schema` | `type?`                                           | The map before searching: concept types with counts, predicates with carriers and observed from → to types, hubs, orphans, section tree. |
+| `okf_query`  | `from?`, `via?`, `direction?`, `depth?`, `current?`, `types?`, `max?`, `between?`, `impact?` | Traversal without reading bodies: a predicate-filtered neighborhood, the shortest chains between two concepts, what points at a concept, or the directory tree around it. |
 
 `okf_read` truncates long files and appends an explicit marker naming the file path so the model can
 read the rest itself.
@@ -89,9 +94,40 @@ statuses out.
 | ----------------- | ---------------------------------------------------------------------- |
 | `/okf-list [kind]`| Catalog table in the UI (kind completion provided).                    |
 | `/okf-links <name>`| Graph neighbors for one entry, same resolution as the tool.           |
-| `/okf-graph`      | Bounded Mermaid `flowchart LR` of the bundle graph (degree-ranked).    |
+| `/okf-types [name]`| The schema: types, predicates, hubs, orphans, sections; one type or predicate in detail. |
+| `/okf-graph`      | Bounded Mermaid `flowchart LR` of the bundle graph (degree-ranked; `--mermaid` labels typed edges). |
 | `/okf-usage`      | Per-kind distinct-usage counts for this session.                       |
 | `/okf-reload`     | Invalidate catalog + graph caches and rescan.                          |
+
+## Knowledge graph and ontology
+
+Every way a bundle can assert a relation is read into one edge model, each edge tagged with its
+carrier and, when it has one, its predicate:
+
+| Carrier | Example | Predicate comes from |
+| --- | --- | --- |
+| OKF path field (§6.4) | `superseded_by: /metrics/gross-margin.md` | the field (`superseded_by`, `source`, `resource`, …) |
+| PGM link title | `[raw](/tables/raw.md "{type: depends_on, since: 2024}")` | the `type` of a YAML flow mapping; the mapping becomes edge properties |
+| `token:` link title | `[customers](/tables/customers.md "joins-with: on customer_id")` | the token, only when it is a known predicate |
+| HTML `rel` | `<a href="/tables/raw.html" rel="depends_on">` | the first known predicate among the tokens |
+| `relations:` list | `relations: [{type: supported_by, target: /policies/margin.md, evidence: margin-policy}]` | `type` / `predicate` / `rel` of each entry; the entry becomes properties |
+| plain link | `[notes](./notes.md)` | none: an untyped edge, never `related_to` by default |
+
+Predicates are normalized through a small vocabulary (`src/vocabulary.ts`): `dependsOn`,
+`depends-on` and `depends_on` are one predicate; aliases map onto a canonical name; inverses are
+declared, never authored (`supersedes` is the inverse of `superseded_by`, so `okf_query` with
+`via: superseded_by, direction: in` finds what a concept replaces). Unknown predicates keep their
+spelling. OKF v0.3 defers typed relationships (§12.2); this is the experiment it asks for, and the
+rationale is in [docs/research/knowledge-graph-ontology-layer.md](docs/research/knowledge-graph-ontology-layer.md).
+
+- `okf_schema` is the map before searching: concept types with counts, predicates with their
+  carriers and observed from → to types, hubs, orphans, and the section tree (the only hierarchy
+  OKF defines). Nothing in it is authored; it is discovered from the graph on every build.
+- `okf_query` traverses without reading bodies: a predicate-filtered neighborhood (`from` + `via`,
+  1–3 hops), the shortest chains between two concepts (`between`), what points at a concept
+  (`impact`), or the directory tree around it (`via: "tree"`). Deprecated concepts are traversed
+  through but left out of the results unless `current: false`.
+- `/okf-graph --mermaid` labels typed edges (`A -- depends_on --> B`); `/okf-types` prints the schema.
 
 ## Usage display & persistence
 
@@ -128,7 +164,7 @@ and shows `type: unknown`.
 ## Development
 
 ```bash
-npm test          # vitest — 210 tests, 23 files
+npm test          # vitest — 260 tests, 27 files
 npm run typecheck # tsc --noEmit (strict)
 ```
 
@@ -142,6 +178,13 @@ No commits are made by agents; delivery is an ordinary repository decision.
 
 `bench/` measures token consumption and exact-match retrieval accuracy of okf-god vs standard pi:
 same model, same synthetic OKF fixture, byte-identical prompts, alternating arm order.
+
+Suites: `fact-qa` and `multi-hop` run by default. Three opt-in suites (`--tasks`) measure the
+knowledge graph: `typed-multihop` (the only route is a chain of `depends_on` edges; an untyped
+link leads to a decoy), `in-force` (a retired value beside its current one), and
+`negative-control` (a question the documentation does not answer; gold is the literal
+`not stated`). They live in a second bundle root, `typed/`, that the workspace `.pi/okf.json`
+adds beside `docs/`.
 
 ```bash
 node --experimental-strip-types bench/run.ts        # print the plan; no model calls, exits 0
