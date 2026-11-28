@@ -193,6 +193,7 @@ OrientDB, created 2021): graph, document, key-value, time-series, full-text and 
   features sit behind them before relying on them.
 
 **How it would plug in (Phase 2, opt-in).** As a target of the planned export, never as the source
+
 of truth:
 
 1. `.pi/okf.json` opt-in: `"graph": { "backend": "arcadedb", "url": "http://localhost:2480", "database": "okf" }`.
@@ -206,6 +207,18 @@ of truth:
 4. Writes never flow back from the server. The agent's proposals land in markdown first (titles,
    frontmatter) and are re-projected. Models propose, the bundle decides.
 5. With a server configured, `okf_query` may proxy heavy traversals to Cypher while keeping one tool
+
+**Verified during implementation (ArcadeDB 26.11.1, Docker image `arcadedata/arcadedb`).** A detached
+container needs a TTY (`docker run -t -d`) or its console exits on EOF; the root password must be
+at least 8 characters. The `CREATE VERTEX TYPE` / `CREATE EDGE TYPE` grammar takes `IF NOT EXISTS`
+*after* the type name (`CREATE VERTEX TYPE \`Concept\` IF NOT EXISTS EXTENDS …`), not before it as
+the JavaScript quickstart shows. `DELETE FROM` inside a mixed DDL+DML `sqlscript` resolves its type
+before the script's own DDL lands, so the standalone export script uses `TRUNCATE TYPE … UNSAFE` per
+vertex type (it does not cascade to subtypes). `DELETE FROM \`Concept\`` as its own command is
+polymorphic and is what the live sync uses. Readiness is `GET /api/v1/ready` → HTTP 204. The bulk
+endpoint `/api/v1/batch/{database}` (NDJSON, vertices before edges) and the SQL export reproduced
+identical projections in `scripts/arcadedb-smoke.ts`.
+
    surface; without one, everything stays in memory.
 
 **Decision.** Keep tier 0 as the default. Decide graphology (tier 1) in Phase 1. Treat ArcadeDB

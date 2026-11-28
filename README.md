@@ -12,6 +12,10 @@ graph**, tracks which resources the agent actually used, and displays that usage
 - **Knowledge graph and ontology**: edges carry predicates from every carrier (PGM link titles,
   `token:` titles, HTML `rel`, `relations:` lists, OKF path fields); `okf_schema` maps the types,
   predicates, hubs and sections; `okf_query` traverses by predicate, finds chains, measures impact.
+- **Declared vocabulary, diagnostics, export**: `type: Edge Type` / `type: Class` schema concepts and
+  `x-okf-god-*` keys in the root `index.md` extend the vocabulary; `/okf-types --check` reports undeclared
+  predicates and direction violations as advice; `/okf-export` writes JSON, Mermaid, JSON-LD, N-Triples or
+  an ArcadeDB SQL script; `/okf-sync` projects the graph into ArcadeDB.
 - **OKF v0.3 trust & lifecycle surfaced**: `type`, `resource`, `status`, `stale_after`,
   `generated.at`, and derived trust tiers (`unverified` / `machine-confirmed` / `human-reviewed`).
 - **Permissive conformance** (OKF §11): unknown fields, unknown types, missing frontmatter, and
@@ -77,7 +81,7 @@ Relative paths resolve against cwd; `~` is expanded; missing roots are skipped s
 | `okf_read`   | `path`, `maxChars?` (default 20000)               | Resolves entry by exact path or unique name; returns content + OKF summary (type/status/trust/stale/sources) + `Links:` section; records usage. |
 | `okf_links`  | `path?`/`name?`, `direction?`, `type?` (predicate or `link`), `max?` (10) | Graph navigation: every edge with its predicate (path fields); `broken` and `not a concept` targets marked.                     |
 | `okf_list`   | `kind?`                                           | Compact table: name / kind / description (80 chars) / status.                                        |
-| `okf_schema` | `type?`                                           | The map before searching: concept types with counts, predicates with carriers and observed from → to types, hubs, orphans, section tree. |
+| `okf_schema` | `type?`, `diagnostics?` | The map before searching: concept types with counts, predicates with carriers and observed from → to types, hubs, orphans, section tree. |
 | `okf_query`  | `from?`, `via?`, `direction?`, `depth?`, `current?`, `types?`, `max?`, `between?`, `impact?` | Traversal without reading bodies: a predicate-filtered neighborhood, the shortest chains between two concepts, what points at a concept, or the directory tree around it. |
 
 `okf_read` truncates long files and appends an explicit marker naming the file path so the model can
@@ -94,7 +98,9 @@ statuses out.
 | ----------------- | ---------------------------------------------------------------------- |
 | `/okf-list [kind]`| Catalog table in the UI (kind completion provided).                    |
 | `/okf-links <name>`| Graph neighbors for one entry, same resolution as the tool.           |
-| `/okf-types [name]`| The schema: types, predicates, hubs, orphans, sections; one type or predicate in detail. |
+| `/okf-types [name]`| The schema: types, predicates, hubs, orphans, sections; one type or predicate in detail; `--check` adds diagnostics. |
+| `/okf-export [format] [file]` | Write the graph as json, mermaid, jsonld, ntriples or an ArcadeDB SQL script (default `./okf-graph.json`). |
+| `/okf-sync`      | Project the graph into the ArcadeDB server configured in `.pi/okf.json` (`graph.backend`). |
 | `/okf-graph`      | Bounded Mermaid `flowchart LR` of the bundle graph (degree-ranked; `--mermaid` labels typed edges). |
 | `/okf-usage`      | Per-kind distinct-usage counts for this session.                       |
 | `/okf-reload`     | Invalidate catalog + graph caches and rescan.                          |
@@ -128,6 +134,55 @@ rationale is in [docs/research/knowledge-graph-ontology-layer.md](docs/research/
   (`impact`), or the directory tree around it (`via: "tree"`). Deprecated concepts are traversed
   through but left out of the results unless `current: false`.
 - `/okf-graph --mermaid` labels typed edges (`A -- depends_on --> B`); `/okf-types` prints the schema.
+
+### Declared vocabulary
+
+The emergent ontology needs no authoring. A bundle can go further and *declare* its vocabulary with
+ordinary concepts, read by `okf_schema`, `okf_query` and the graph:
+
+```markdown
+---
+type: Edge Type
+title: Feeds into
+description: Output of this concept flows into the target.
+from: [Service, Job]
+to: [Table, Topic]
+inverse_of: fed_by
+uri: ex:feedsInto
+---
+```
+
+- `type: Edge Type` declares a predicate: named by `predicate`, else by its file slug; `from`/`to`
+  list the OKF types it may connect; `symmetric`, `inverse_of`, `uri` (IRI or CURIE) are optional.
+- `type: Class` declares a concept class (named by `class`, else `title`).
+- The root `index.md` grounds them: `x-okf-god-prefixes: { ex: "https://example.org/ontology#" }`
+  and `x-okf-god-base: "https://acme.example/knowledge/"` (extension keys, OKF v0.3 §4.1).
+- Declared predicates are "known": they unlock `token:` link titles, HTML `rel` tokens and flat
+  frontmatter keys (`feeds_into: [/tables/events.md]`) as edge carriers.
+- `/okf-types --check` and `okf_schema` with `diagnostics: true` compare what the bundle asserts
+  with what it declares: predicates in use that nothing declares, edges that leave or arrive at a
+  type a declared `from`/`to` excludes, duplicate declarations, inverses that do not exist. All of
+  it is advice; nothing is ever removed.
+
+### Export and the ArcadeDB projection
+
+`/okf-export [json|mermaid|jsonld|ntriples|arcadedb] [file]` writes the graph: a JSON document
+(nodes, every edge occurrence, bundles, ontology), typed Mermaid, JSON-LD with an inline context
+(`@vocab` okf, the bundle base, CURIE prefixes, every predicate grounded to its IRI), RDF
+N-Triples, or an ArcadeDB SQL script that rebuilds the projection from scratch.
+
+`/okf-sync` projects the graph into an ArcadeDB server (opt in with `.pi/okf.json`):
+
+```json
+{ "graph": { "backend": "arcadedb", "url": "http://localhost:2480", "database": "okf" } }
+```
+
+The API token or password come from the environment only (`OKF_ARCADEDB_TOKEN`,
+`OKF_ARCADEDB_PASSWORD`). The projection is replaced on every sync so it converges to the files;
+nothing flows back into the bundle. Inside ArcadeDB the OKF `type` of a concept is its vertex type
+(`Reference EXTENDS Concept`), each predicate is an edge type, and Cypher answers what the bundle
+only implied: `MATCH (a:Concept {id: 'ingestion'})-[:depends_on*2]->(c) RETURN c`.
+`scripts/arcadedb-smoke.ts` runs the whole round trip against a live server.
 
 ## Usage display & persistence
 
@@ -164,7 +219,7 @@ and shows `type: unknown`.
 ## Development
 
 ```bash
-npm test          # vitest — 260 tests, 27 files
+npm test          # vitest — 285 tests, 30 files
 npm run typecheck # tsc --noEmit (strict)
 ```
 

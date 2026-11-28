@@ -2,8 +2,8 @@
 
 Implementation notes for the okf-god pi extension: how the pieces fit, what each module owns, and
 the decisions behind the shape. The user-facing surface is documented in the
-[README](../README.md); this document verifies the design against the code (`src/`, 14 modules,
-~4200 lines).
+[README](../README.md); this document verifies the design against the code (`src/`, 16 modules,
+~4700 lines).
 
 ## Design principles
 
@@ -56,6 +56,8 @@ flowchart TB
         us["usage.ts"]
         bu["bundle.ts"]
         po["policy.ts"]
+        ex["export.ts"]
+        ad["arcadedb.ts"]
         vo["vocabulary.ts"]
         on["ontology.ts"]
         tv["traverse.ts"]
@@ -82,6 +84,10 @@ flowchart TB
     tools --> se
     tools --> rd
     tools --> po
+    on --> ex
+    commands --> ex
+    commands --> ad
+    gr --> ex
     tools --> on
     tools --> tv
     eg --> on
@@ -104,17 +110,19 @@ All export names below are verified against `grep '^export' src/*.ts`.
 | `frontmatter.ts` | `parseFrontmatter`, `FrontmatterResult` | Parses a leading `---` YAML block. Result is `{ ok: true, data, body }` or `{ ok: false, error }` — it **never throws**. Handles a leading BOM, CRLF delimiters, and empty blocks (→ `{}`); non-map roots are an error result, per §11. |
 | `trust.ts` | `deriveTrustTier`, `isStale`, `stalenessState`, `normalizeStatus`, `isCurrentStatus`, `isCurrent`, `normalizeVerifiedList`, `parseInstant`, `isAbsentValue`, types `TrustTier`, `StalenessState` | OKF §5 trust & lifecycle per v0.3. `deriveTrustTier(verified, generatedAt)`: only events at or after `generated.at` count, and every event needs `by` and a parseable `at`; any current `human:` verifier ⇒ `human-reviewed`, else any current verifier ⇒ `machine-confirmed`, otherwise `unverified`. A bare `{ by, at }` mapping is one event (§5.2). `stalenessState`: `none` / `fresh` / `stale` (`now >= stale_after`) / `malformed` (present but unparseable: never fresh, §5.5). `isCurrent`: `stable` or `draft` only (§5.4). Timestamps are RFC 3339: a date-only value is the start of that day in UTC; a date-time without an offset is invalid. |
 | `catalog.ts` | `scanCatalog`, `CatalogCache`, `buildEntry`, `entryIsStale`, `readString`, `readMap`, `readTags`, `CATALOG_KINDS`, `EXCLUDED_SEGMENTS`, `RESERVED_FILENAMES`, types `CatalogEntry`, `CatalogKind`, `CatalogRoots`, `ScanOptions`, `CatalogCacheStat`, `TrustTier` | Recursive per-kind walk. Skips hidden dirs, `node_modules/`, `99-archive/`, config `exclude` segments, and reserved `index.md`/`log.md` (§3.1); only `.md` files; skills only `SKILL.md`. Name resolution: skill → frontmatter `name` else directory name (degenerate root-level `SKILL.md` → root basename); agent → `name` else filename slug; doc → filename slug. Duplicates keyed `kind:name`, **first wins**. Extracts `okfType` (`type`), `resource`, `staleAfter`, `generatedAt` (`generated.at`), `trustTier` (`verified`, current events only), `supersededBy` (`superseded_by`), `section`, `root`. A scalar list value (`tags: sales`) is one item (§11.2). `CatalogEntry.status`/`trustTier` are optional **only at the type level** (so hand-built test/tooling entries type-check); `scanCatalog` always populates them via `buildEntry`. `CatalogCache` reuses parsed entries while `{mtimeMs, size}` is unchanged. |
-| `roots.ts` | `defaultRoots`, `resolveRoots`, `loadConfig`, `configExclude`, `OkfConfig` | Default roots mirror pi's discovery: skill `<cwd>/.pi/skills`, `<cwd>/.agents/skills`, `~/.pi/agent/skills`, `~/.agents/skills`; doc `<cwd>/docs`; agent `<cwd>/.pi/agents`, `~/.pi/agent/agents`, `~/.agents` (project pi-native first, Agent Skills/agents spec locations last). `loadConfig` reads `<cwd>/.pi/okf.json` then `~/.pi/agent/okf.json` (first existing wins); `resolveRoots` overrides a kind only when its array is non-empty, expands `~`, and resolves relative paths against cwd. Missing/malformed config is ignored. |
+| `roots.ts` | `defaultRoots`, `resolveRoots`, `loadConfig`, `configExclude`, `OkfConfig` | Default roots mirror pi's discovery: skill `<cwd>/.pi/skills`, `<cwd>/.agents/skills`, `~/.pi/agent/skills`, `~/.agents/skills`; doc `<cwd>/docs`; agent `<cwd>/.pi/agents`, `~/.pi/agent/agents`, `~/.agents` (project pi-native first, Agent Skills/agents spec locations last). `loadConfig` reads `<cwd>/.pi/okf.json` then `~/.pi/agent/okf.json` (first existing wins) and returns the root overrides, `exclude`, and the optional `graph` backend settings (secrets never: those are environment-only); `resolveRoots` overrides a kind only when its array is non-empty, expands `~`, and resolves relative paths against cwd. Missing/malformed config is ignored. |
 | `search.ts` | `searchEntries`, `tokenize`, `DEFAULT_SEARCH_LIMIT`, `SearchMatch`, `SearchOptions` | Weighted ranking: tags ×3, name ×2.5 (whole-token exact), title ×2, description/section ×1 (token prefix), summed per query token. Predicate split: **identity fields (tags/name) own exact words**; prose fields contribute prefix (inflection) hits, and an exact-word prose hit is suppressed when an identity field already claimed that token. This set is contract-derived and documented in the `src/search.ts` doc comment. Zero-token queries match nothing; results sort by score desc, capped at 8. |
 | `reader.ts` | `readResource`, `DEFAULT_MAX_CHARS`, `ReadResult` | Reads a body, truncating to `maxChars` (default 20000). Truncated output ends with an explicit marker naming the file path: `[... truncated N of M characters. The full file is at <path> — read it from there for the rest.]` |
 | `graph.ts` | `extractLinkOccurrences`, `extractLinks`, `extractHtmlLinkOccurrences`, `extractHtmlLinks`, `extractPathFields`, `maskCode`, `LinkGraph`, `buildLinkGraph`, `LinkEdge`, `LinkOccurrence`, `HtmlLinkOccurrence`, `PathFieldSeed`, `GraphStats`, `BuildGraphOptions`, `TargetState`, `EdgeCarrier` | OKF §6 directed graph per v0.3 (see [Link graph](#link-graph)): CommonMark-shaped concept links (inline + reference style; code and images excluded), OKF-HTML `<a href>` with `rel`, §6.4 path-field edges, and `relations:` lists. Link titles are read as predicates (PGM flow mappings; `token:` titles for known predicates) through the vocabulary; every edge carries `carrier`, `kind`, `kindSource`, `props` and a file-relative `line`. Occurrences are preserved; unresolved targets are kept as `missing` or `non-concept`. `toMermaid` renders a bounded `flowchart LR`, optionally with typed edges. Exports also `extractRelations`, `parseLinkTitle`, `kindFromRel`, `TypedCarrier`, `RelationSeed`, `KindSource`. |
 | `bundle.ts` | `readBundleMeta`, `readBundleMetaAll`, `bundleAllowsRootFallback`, `versionAtLeast`, types `BundleMeta`, `BundleMetaOptions` | OKF v0.3 §8.1 bundle metadata: the frontmatter of a scan root's `index.md` (or the `okf:` metas of `index.html`), never indexed as a concept. `okf_version` gates the §6.2/§12.1 bundle-root fallback for path fields. Missing, unreadable, or frontmatter-less indexes yield `undefined`; never throws. |
 | `policy.ts` | `isCurrent`, `isCurrentStatus`, `replacementFor`, type `Replacement` | OKF v0.3 §5.4 lifecycle policy: which concepts are current (`stable`, `draft`) and what replaces a retired one (`replacementFor` resolves `superseded_by` against the catalog without a graph build). Nothing is excluded here; callers decide. |
-| `vocabulary.ts` | `DEFAULT_PREDICATES`, `PREDICATE_ALIASES`, `normalizePredicate`, `defaultVocabulary`, `lookupPredicate`, `isKnownPredicate`, `inversePredicates`, `expandCurie`, types `PredicateDef`, `Vocabulary`, `PredicateSource` | The predicate vocabulary: spelling normalization and aliases onto canonical names; a closed starter vocabulary (OKF path-field predicates plus `references`, `depends_on`, `derived_from`, `part_of`/`has_part`, `supported_by`, `contradicted_by`, `qualified_by`, `joins_with`, `related_to`, `supersedes`) with descriptions, `symmetric`, `inverseOf`, IRIs and CURIE prefixes. Unknown names keep their normalized spelling. |
+| `vocabulary.ts` | `DEFAULT_PREDICATES`, `PREDICATE_ALIASES`, `normalizePredicate`, `defaultVocabulary`, `lookupPredicate`, `isKnownPredicate`, `inversePredicates`, `expandCurie`, types `PredicateDef`, `Vocabulary`, `PredicateSource` | The predicate vocabulary: spelling normalization and aliases onto canonical names; a closed starter vocabulary (OKF path-field predicates plus `references`, `depends_on`, `derived_from`, `part_of`/`has_part`, `supported_by`, `contradicted_by`, `qualified_by`, `joins_with`, `related_to`, `supersedes`) with descriptions, `symmetric`, `inverseOf`, `from`/`to`, IRIs and CURIE prefixes; `loadVocabulary` merges a bundle's `type: Edge Type` / `type: Class` schema concepts and the root `index.md`'s `x-okf-god-prefixes` / `x-okf-god-base`. Unknown names keep their normalized spelling; duplicate declarations and unknown inverses become diagnostics. |
 | `ontology.ts` | `discoverOntology`, `describeOntology`, `UNKNOWN_TYPE`, types `Ontology`, `ClassInfo`, `EdgeTypeInfo`, `HubInfo`, `SectionInfo`, `DiscoverOptions`, `DescribeOptions` | The emergent ontology (see [Knowledge graph and ontology](#knowledge-graph-and-ontology)): classes, predicates with carriers and observed from/to types, untyped count, section tree, hubs, orphans, bundles; a compact model-facing overview or one type/predicate in detail. Never throws. |
 | `traverse.ts` | `neighborhood`, `shortestPaths`, `impact`, `treeAround`, `MAX_DEPTH`, `DEFAULT_MAX_RESULTS`, `UNTYPED_LINKS`, types `TraverseOptions`, `Reach`, `PathResult`, `TreeInfo`, `Direction` | In-memory traversal under a predicate/direction/depth/current/types filter; inverse predicates are traversed in the opposite direction; non-current concepts are traversed through but filtered from results. |
+| `export.ts` | `exportGraph`, `projection`, `uniqueConceptIds`, `conceptId`, `baseIri`, `arcadeTypeName`, `arcadeEdgeTypeName`, `sqlLiteral`, `EXPORT_FORMATS`, `EXPORT_FILE_NAMES`, `OKF_VOCAB`, `UNTYPED_EDGE`, types `ExportFormat`, `ExportInput`, `Vertex`, `ProjectionEdge`, `Projection` | One projection model (a vertex per concept with an id unique across bundle roots; one edge per source/predicate/target with occurrence counts) rendered as `json`, `mermaid`, `jsonld`, `ntriples`, `arcadedb` (SQL script). Markdown stays canonical; exports are derived and never written back. |
+| `arcadedb.ts` | `readArcadeConfig`, `syncToArcade`, `batchLines`, `ARCADEDB_TOKEN_ENV`, `ARCADEDB_PASSWORD_ENV`, types `ArcadeConfig`, `SyncResult`, `SyncDeps` | Opt-in HTTP/JSON projection into ArcadeDB: exists → create → schema (`sqlscript`) → clear → bulk NDJSON (`/api/v1/batch`). Token and password from the environment only; errors carry status and message, never the secret. Contract verified against `@arcadedb/driver` 0.4.0 and a live 26.11.1 server. |
 | `usage.ts` | `UsageRegistry`, `isUsageEvent`, `UsageEvent`, `UsageSource`, `UsageCounts` | Session usage tracking. Events are kept newest-first; `counts()` is **distinct resources per kind** (set of `kind:name`). Sources: `okf_read`, `skill_read`, `agent_read`, `agent_spawn`. `isUsageEvent` is the defensive guard shared by deserialization and session replay; invalid payloads degrade to an empty registry. |
-| `index.ts` | default `okfGodExtension` | The factory: registers the six tools (`okf_search`, `okf_read`, `okf_links`, `okf_list`, `okf_schema`, `okf_query`), six commands, and three event handlers; owns memoized state (catalog, graph, ontology), entry resolution, native activity detection, and the usage widget. |
+| `index.ts` | default `okfGodExtension` | The factory: registers the six tools (`okf_search`, `okf_read`, `okf_links`, `okf_list`, `okf_schema`, `okf_query`), eight commands, and three event handlers; owns memoized state (catalog, vocabulary, graph, ontology), entry resolution, native activity detection, the usage widget, `/okf-export` and `/okf-sync`. |
 
 ## Data flow: discovery → lazy load → navigation
 
@@ -240,6 +248,34 @@ flowchart TD
 - **Rendering**: `toMermaid(maxNodes, { typed })` draws `A -- predicate --> B` once per distinct
   pair and predicate; the ASCII overlay names the predicate in parentheses.
 
+### Declared vocabulary, diagnostics, export, projection
+
+- **Declared vocabulary** (`loadVocabulary` in `src/vocabulary.ts`): `type: Edge Type` and
+  `type: Class` concepts are re-read (frontmatter only, so the catalog stays lean) and merged over
+  the starter vocabulary; the root `index.md` supplies `x-okf-god-prefixes` and `x-okf-god-base`.
+  `PredicateDef` gains `from`/`to`; `uri` CURIEs are expanded through the prefixes. Duplicate
+  declarations and unknown inverses are recorded in `Vocabulary.diagnostics`, never thrown.
+  `ensureVocabulary()` memoizes it beside the catalog, and the graph, the ontology and
+  `okf_query` all use the same instance, so a declared predicate is known everywhere at once.
+- **Flat keys** (`extractFlatRelations`): a frontmatter key that names a known predicate and points
+  at concept paths is a carrier (`feeds_into: [/tables/events.md]`); OKF's own keys and the path
+  fields are reserved so `resource: /tables/x.md` yields one edge, not two.
+- **Diagnostics** (`diagnose` in `src/ontology.ts`): `unknown-predicate`, `direction-violation`
+  (against declared `from`/`to`, counted per offending type), plus the vocabulary diagnostics.
+  Surfaced by `okf_schema` (`diagnostics: true`) and `/okf-types --check`; advisory only.
+- **Export** (`src/export.ts`): one projection model (a vertex per concept keyed by a Concept ID
+  that is unique across bundle roots; one edge per source/predicate/target with its occurrence
+  count) rendered as `json` (lossless occurrences), `mermaid`, `jsonld` (inline context, IRIs for
+  every predicate), `ntriples`, and `arcadedb` (SQL script: vertex types `EXTENDS Concept`, edge
+  types, `TRUNCATE TYPE … UNSAFE`, vertices, edges). `/okf-export` writes a file.
+- **Projection sync** (`src/arcadedb.ts`): `readArcadeConfig` reads `graph.backend = "arcadedb"`
+  from `.pi/okf.json`; secrets only from the environment. `syncToArcade` checks
+  `GET /api/v1/exists/{db}`, creates the database (`POST /api/v1/server`, `create database`),
+  applies the schema as one `sqlscript`, clears the previous projection (`DELETE FROM Concept`,
+  polymorphic), and bulk-loads NDJSON through `POST /api/v1/batch/{db}` (vertices first, edges
+  referencing the same payload's ids). Verified on a live 26.11.1 server; its grammar puts
+  `IF NOT EXISTS` after the type name.
+
 
 ## Usage tracking and persistence
 
@@ -292,6 +328,10 @@ flowchart TB
 | A `token:` title must name a known predicate | Otherwise any "Figure: the schema" title would become an edge type. Unknown predicates still arrive through PGM mappings and `relations:` entries, where the intent is explicit. |
 | Emergent before declared | The ontology is discovered from what the bundle already says (types, predicates, sections), so it is useful with zero authoring; declared vocabularies (Phase 2) add validation and grounding on top. |
 | Non-current concepts are traversed through, left out of results | A deprecated concept may still be the only bridge to a current one; `okf_query` follows it but does not list it unless `current: false`. |
+| The projection replaces, it does not upsert | A whole-graph replace (`DELETE FROM Concept`, then one batch) converges to the files with no id-mapping bookkeeping, and at these sizes it is sub-second. Incremental upsert can come with a stable-id scheme. |
+| Secrets never come from the config file | `.pi/okf.json` is committable; the ArcadeDB token/password are read from `OKF_ARCADEDB_TOKEN` / `OKF_ARCADEDB_PASSWORD` at call time. |
+| Export scripts `TRUNCATE`, sync `DELETE` | On a live server, `DELETE FROM` inside a mixed DDL+DML script resolves its type before the script's own DDL lands, so the standalone script truncates each vertex type (`UNSAFE`, not cascading); the sync deletes in a separate, polymorphic command. |
+| Concept IDs are made unique across bundles | An OKF Concept ID is bundle-relative; two roots can both hold `notes.md`, so colliding ids get their bundle directory as a prefix (`docs/notes`, `typed/notes`). |
 
 ## pi API notes (v1.2.0, verified against the installed `.d.ts`)
 
@@ -317,7 +357,7 @@ flowchart TB
 - **Wiring** (`tests/wiring.test.ts`) installs the factory against a mock `ExtensionAPI`
   (captured tools, commands, event handlers, `appendEntry` calls, and UI calls) and drives tools,
   commands, and events end-to-end.
-- Current state: **260 tests green across 27 files** (`npm test`), and `npm run typecheck`
+- Current state: **285 tests green across 30 files** (`npm test`), and `npm run typecheck`
   (`tsc --noEmit`, strict) is clean.
 - Known non-blocking advisories from the approved native review — all informational, tracked as
   follow-up hygiene (line numbers as of this revision):

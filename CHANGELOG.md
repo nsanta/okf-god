@@ -26,6 +26,12 @@ All notable changes to this project are documented in this file. The format is b
 - Benchmark: opt-in suites `typed-multihop`, `in-force` and `negative-control` (`--tasks`), generated in a second bundle root `typed/`; the default plan is unchanged.
 - Tests: the native-activity detection tests poll for the recorded event instead of sleeping, which removes a load-dependent flake.
 
+- Declared vocabulary: `type: Edge Type` and `type: Class` schema concepts plus `x-okf-god-prefixes` / `x-okf-god-base` in the root `index.md` extend the starter vocabulary (`loadVocabulary`); declared predicates unlock `token:` titles, HTML `rel` and flat frontmatter keys as carriers.
+- Advisory diagnostics (`diagnose`): undeclared predicates, declared `from`/`to` violations, duplicate declarations, unknown inverses; `okf_schema` gains `diagnostics`, `/okf-types --check`.
+- `/okf-export`: JSON, typed Mermaid, JSON-LD (inline context, predicates grounded to IRIs), RDF N-Triples and an ArcadeDB SQL script (`src/export.ts`).
+- `/okf-sync`: opt-in ArcadeDB projection over HTTP/JSON (`graph.backend` in `.pi/okf.json`; secrets from the environment), replacing the projection on every sync; `scripts/arcadedb-smoke.ts` verifies the round trip against a live server.
+- `okf_links` details report `kindSource`.
+
 
 ## [0.1.1] - 2026-11-24
 
