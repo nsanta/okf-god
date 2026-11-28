@@ -149,6 +149,28 @@ describe("toMermaid", () => {
     expect(graph.toMermaid()).toMatch(/flowchart LR/);
   });
 
+  it("labels typed edges on request and keeps plain arrows otherwise", async () => {
+    write(
+      "typed/svc.md",
+      "---\ntype: Service\nsuperseded_by: /legacy.md\n---\nUses [db](/db.md \"{type: depends_on}\") and mentions [notes](/notes.md).\n",
+    );
+    write("typed/db.md", "---\ntype: Table\n---\n");
+    write("typed/notes.md", "---\ntype: Reference\n---\n");
+    write("typed/legacy.md", "---\ntype: Service\nstatus: deprecated\n---\n");
+
+    const { graph } = await buildBundle("typed");
+    const plain = graph.toMermaid(10).split("\n").filter((line) => line.includes("-->"));
+    expect(plain).toHaveLength(3);
+    expect(plain.every((line) => /^n\d+ --> n\d+$/.test(line.trim()))).toBe(true);
+
+    const typed = graph.toMermaid(10, { typed: true }).split("\n").filter((line) => line.includes("-->"));
+    expect(typed).toHaveLength(3);
+    expect(typed.filter((line) => line.includes("-- depends_on -->"))).toHaveLength(1);
+    expect(typed.filter((line) => line.includes("-- superseded_by -->"))).toHaveLength(1);
+    // The untyped link stays a plain arrow in both renderings.
+    expect(typed.filter((line) => /^n\d+ --> n\d+$/.test(line.trim()))).toHaveLength(1);
+  });
+
   it("nodes() lists every catalog entry with stable content", async () => {
     write("nodes-view/a.md", "---\ntype: Reference\n---\nSee [hub](./hub.md).\n");
     write("nodes-view/hub.md", "---\ntype: Reference\n---\n");

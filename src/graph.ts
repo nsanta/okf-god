@@ -4,6 +4,13 @@ import { bundleAllowsRootFallback, type BundleMeta } from "./bundle.ts";
 import type { CatalogEntry, CatalogKind, CatalogRoots } from "./catalog.ts";
 import { parseFrontmatter } from "./frontmatter.ts";
 import { isHtmlPath, parseHtmlMeta, parseTagAttributes } from "./htmlmeta.ts";
+import {
+  defaultVocabulary,
+  isKnownPredicate,
+  normalizePredicate,
+  type Vocabulary,
+} from "./vocabulary.ts";
+import { parse as parseYaml } from "yaml";
 
 /**
  * OKF §6 link graph, read per OKF v0.3.
@@ -65,7 +72,10 @@ export interface PathFieldSeed {
 export type TargetState = "resolved" | "missing" | "non-concept";
 
 /** Syntactic carrier of the assertion. */
-export type EdgeCarrier = "link" | "html" | "path-field";
+export type EdgeCarrier = "link" | "html" | "path-field" | "frontmatter";
+
+/** What supplied a predicate. */
+export type KindSource = "title" | "rel" | "field" | "entry";
 
 /** One directed edge from a source document to its target. */
 export interface LinkEdge {
@@ -90,6 +100,10 @@ export interface LinkEdge {
   title?: string;
   /** HTML `rel` tokens, when present. */
   rel?: string;
+  /** Properties carried by the assertion: a PGM title mapping, a `token:` context, or a relations entry. */
+  props?: Record<string, unknown>;
+  /** What supplied the predicate: the link title, the HTML rel, a path field, or a relations entry. */
+  kindSource?: KindSource;
   /** 1-based line of the assertion in the source file, when known. */
   line?: number;
 }
@@ -105,12 +119,21 @@ export interface BuildGraphOptions {
   roots?: CatalogRoots;
   /** Bundle metadata per scan root; `okf_version` gates the v0.2 path-field fallback. */
   bundles?: BundleMeta[];
+  /** Predicate vocabulary the title/rel carriers are read against (default: the starter vocabulary). */
+  vocabulary?: Vocabulary;
   /** Body reader override (defaults to fs.readFile); useful for tests. */
   read?: (path: string) => Promise<string>;
 }
 
 type EdgeSeed =
   | { carrier: "path-field"; field: string; value: string; kind: string }
+  | {
+      carrier: "frontmatter";
+      field: string;
+      rawTarget: string;
+      kind?: string;
+      props?: Record<string, unknown>;
+    }
   | { carrier: "link"; rawTarget: string; title?: string; line: number }
   | { carrier: "html"; rawTarget: string; rel?: string; line: number };
 
@@ -420,6 +443,155 @@ function kindForField(field: string): string {
   return PATH_FIELDS.find((candidate) => candidate.field === field)?.kind ?? field;
 }
 
+// --- typed carriers (OKF v0.3 §12.2: experiment until one form is agreed) ---
+
+/** A predicate plus the properties its carrier supplied. */
+export interface TypedCarrier {
+  kind?: string;
+  props?: Record<string, unknown>;
+}
+
+const TOKEN_TITLE = /^([A-Za-z][\w-]*):\s*(.*)$/;
+
+/**
+ * Read a markdown link title as a predicate carrier.
+ *
+ * - A title that is one YAML flow mapping (`"{type: depends_on, since: 2024}"`,
+ *   the PGM 0.4 carrier) supplies the whole mapping as properties; a
+ *   non-empty string `type` is the predicate. A brace-leading title that does
+ *   not parse is an ordinary title: the baseline link stays, nothing is
+ *   partially recovered.
+ * - A `token: context` title (OKF #101) supplies a predicate only when the
+ *   token is a known one; otherwise it is an ordinary descriptive title.
+ */
+export function parseLinkTitle(
+  title: string | undefined,
+  vocabulary: Vocabulary = defaultVocabulary(),
+): TypedCarrier {
+  const text = title?.trim() ?? "";
+  if (text.length === 0) return {};
+
+  if (text.startsWith("{") && text.endsWith("}")) {
+    try {
+      const parsed: unknown = parseYaml(text);
+      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+        const props = parsed as Record<string, unknown>;
+        const type = props["type"];
+        const kind =
+          typeof type === "string" && type.trim().length > 0
+            ? normalizePredicate(type)
+            : undefined;
+        return { kind, props };
+      }
+    } catch {
+      // fall through: an unusable annotation leaves an ordinary link
+    }
+    return {};
+  }
+
+  const token = TOKEN_TITLE.exec(text);
+  if (token) {
+    const kind = normalizePredicate(token[1]!);
+    if (isKnownPredicate(vocabulary, kind)) return { kind, props: { context: token[2] } };
+  }
+  return {};
+}
+
+/** The first known predicate among HTML `rel` tokens, when there is one. */
+export function kindFromRel(
+  rel: string | undefined,
+  vocabulary: Vocabulary = defaultVocabulary(),
+): string | undefined {
+  if (!rel) return undefined;
+  for (const token of rel.split(/\s+/)) {
+    const kind = normalizePredicate(token);
+    if (isKnownPredicate(vocabulary, kind)) return kind;
+  }
+  return undefined;
+}
+
+/** Frontmatter keys that may carry a list of typed relations. */
+export const RELATION_KEYS: readonly string[] = ["relations", "relationships"];
+
+/** A typed relation read from frontmatter. */
+export interface RelationSeed {
+  field: string;
+  target: string;
+  kind?: string;
+  props?: Record<string, unknown>;
+}
+
+const RELATION_TYPE_KEYS: readonly string[] = ["type", "predicate", "rel", "relation"];
+
+/**
+ * Typed relations from frontmatter (the `relations:` list of OKF #11, also
+ * accepted as `relationships`). Each entry names a `target` and optionally a
+ * predicate (`type`, `predicate`, `rel` or `relation`); every other key is
+ * kept as a property (`evidence`, `note`, `kind`, …). A bare string entry is
+ * JSON when it parses, otherwise an untyped target. Entries without a usable
+ * target are ignored; nothing here ever throws.
+ */
+export function extractRelations(
+  data: Record<string, unknown>,
+  vocabulary: Vocabulary = defaultVocabulary(),
+): RelationSeed[] {
+  const seeds: RelationSeed[] = [];
+  for (const field of RELATION_KEYS) {
+    for (const entry of listOf(data[field])) {
+      const seed = readRelationEntry(entry, field, vocabulary);
+      if (seed) seeds.push(seed);
+    }
+  }
+  return seeds;
+}
+
+function readRelationEntry(
+  entry: unknown,
+  field: string,
+  vocabulary: Vocabulary,
+): RelationSeed | undefined {
+  if (typeof entry === "string") {
+    const text = entry.trim();
+    if (text.startsWith("{") || text.startsWith("[")) {
+      try {
+        const parsed: unknown = JSON.parse(text);
+        if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+          return readRelationMapping(parsed as Record<string, unknown>, field, vocabulary);
+        }
+      } catch {
+        // not JSON: an untyped target below
+      }
+    }
+    return pathValue(text) ? { field, target: text } : undefined;
+  }
+  if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return undefined;
+  return readRelationMapping(entry as Record<string, unknown>, field, vocabulary);
+}
+
+function readRelationMapping(
+  record: Record<string, unknown>,
+  field: string,
+  vocabulary: Vocabulary,
+): RelationSeed | undefined {
+  const rawTarget = record["target"];
+  if (typeof rawTarget !== "string") return undefined;
+  const target = rawTarget.trim();
+  if (target.length === 0) return undefined;
+
+  const props: Record<string, unknown> = {};
+  let kind: string | undefined;
+  for (const [key, value] of Object.entries(record)) {
+    if (key === "target") continue;
+    if (kind === undefined && RELATION_TYPE_KEYS.includes(key) && typeof value === "string") {
+      const name = value.trim();
+      if (name.length > 0) kind = normalizePredicate(name);
+    }
+    props[key] = value;
+  }
+  // An unknown predicate keeps its normalized spelling: nothing is dropped.
+  return { field, target, kind, props };
+}
+
 // --- graph ------------------------------------------------------------------
 
 interface FileFingerprint {
@@ -439,6 +611,7 @@ export class LinkGraph {
   private seedCache = new Map<string, EdgeSeed[]>(); // path -> assertions in file order
   private roots?: CatalogRoots;
   private bundles: BundleMeta[] = [];
+  private vocabulary: Vocabulary = defaultVocabulary();
   private existsCache = new Map<string, boolean>();
   private edgeCount = 0;
   private brokenCount = 0;
@@ -453,6 +626,7 @@ export class LinkGraph {
     this.backlinksByTarget = new Map();
     this.roots = opts.roots;
     this.bundles = opts.bundles ?? [];
+    this.vocabulary = opts.vocabulary ?? defaultVocabulary();
     this.existsCache = new Map();
     this.edgeCount = 0;
     this.brokenCount = 0;
@@ -529,6 +703,15 @@ export class LinkGraph {
       value: seed.value,
       kind: kindForField(seed.field),
     }));
+    for (const relation of extractRelations(data, this.vocabulary)) {
+      seeds.push({
+        carrier: "frontmatter",
+        field: relation.field,
+        rawTarget: relation.target,
+        kind: relation.kind,
+        props: relation.props,
+      });
+    }
     if (html) {
       for (const occurrence of extractHtmlLinkOccurrences(body, startLine)) {
         seeds.push({
@@ -554,6 +737,24 @@ export class LinkGraph {
     return seeds;
   }
 
+  /** Predicate and properties a carrier supplies, and what supplied the predicate. */
+  private typingOf(seed: EdgeSeed): TypedCarrier & { kindSource?: KindSource } {
+    switch (seed.carrier) {
+      case "link": {
+        const parsed = parseLinkTitle(seed.title, this.vocabulary);
+        return { ...parsed, kindSource: parsed.kind ? "title" : undefined };
+      }
+      case "html": {
+        const kind = kindFromRel(seed.rel, this.vocabulary);
+        return { kind, kindSource: kind ? "rel" : undefined };
+      }
+      case "frontmatter":
+        return { kind: seed.kind, props: seed.props, kindSource: seed.kind ? "entry" : undefined };
+      default:
+        return {};
+    }
+  }
+
   private async resolveSeed(entry: CatalogEntry, seed: EdgeSeed): Promise<LinkEdge | undefined> {
     if (seed.carrier === "path-field") {
       const targetPath = this.resolvePathField(entry, seed.value);
@@ -573,14 +774,26 @@ export class LinkGraph {
       };
     }
 
-    const targetPath = this.resolveTarget(entry, seed.rawTarget);
+    // Carrier-specific provenance and typing.
+    const typed = this.typingOf(seed);
+
+    // Relation targets resolve like path references (relative or bundle-root,
+    // with extension probes); link targets like links.
+    const targetPath =
+      seed.carrier === "frontmatter"
+        ? this.resolveReference(entry, seed.rawTarget)
+        : this.resolveTarget(entry, seed.rawTarget);
     const base = {
       sourcePath: entry.path,
       rawTarget: seed.rawTarget,
       carrier: seed.carrier as EdgeCarrier,
+      kind: typed.kind,
+      kindSource: typed.kindSource,
+      props: typed.props,
+      field: seed.carrier === "frontmatter" ? seed.field : undefined,
       title: seed.carrier === "link" ? seed.title : undefined,
       rel: seed.carrier === "html" ? seed.rel : undefined,
-      line: seed.line,
+      line: seed.carrier === "link" || seed.carrier === "html" ? seed.line : undefined,
     };
     if (targetPath === undefined) {
       return { ...base, broken: true, targetState: "missing" };
@@ -629,27 +842,37 @@ export class LinkGraph {
   }
 
   private resolvePathField(entry: CatalogEntry, value: string): string | undefined {
+    const candidate = this.resolveReference(entry, value);
+    if (!candidate || !this.nodesByPath.has(candidate)) return undefined;
+    return candidate;
+  }
+
+  /**
+   * Resolve a path reference the way §6 resolves links and path fields: a
+   * leading `/` from the bundle root, anything else from the file's own
+   * directory, with the v0.2 bundle-root fallback for older or unversioned
+   * bundles. Returns the candidate that is a catalog concept when there is
+   * one, otherwise the first candidate (so a caller can report it as
+   * missing or non-concept), or undefined when nothing could be derived.
+   */
+  private resolveReference(entry: CatalogEntry, value: string): string | undefined {
     const decoded = percentDecode(unwrap(value.split("#")[0] ?? ""));
     if (decoded.length === 0) return undefined;
 
     if (decoded.startsWith("/")) {
-      for (const attempt of this.probes(this.rootCandidates(entry), decoded.slice(1))) {
-        if (this.nodesByPath.has(attempt)) return attempt;
-      }
-      return undefined;
+      const attempts = this.probes(this.rootCandidates(entry), decoded.slice(1));
+      return attempts.find((attempt) => this.nodesByPath.has(attempt)) ?? attempts[0];
     }
 
     const fromFile = this.probes([dirname(entry.path)], decoded);
-    for (const attempt of fromFile) {
-      if (this.nodesByPath.has(attempt)) return attempt;
-    }
-    // v0.2 compatibility (§6.2): only bundles at 0.2 or earlier, or unversioned.
+    const fromFileHit = fromFile.find((attempt) => this.nodesByPath.has(attempt));
+    if (fromFileHit) return fromFileHit;
     if (this.allowsRootFallback(entry.root)) {
-      for (const attempt of this.probes(this.rootCandidates(entry), decoded)) {
-        if (this.nodesByPath.has(attempt)) return attempt;
-      }
+      const fromRoot = this.probes(this.rootCandidates(entry), decoded);
+      const fromRootHit = fromRoot.find((attempt) => this.nodesByPath.has(attempt));
+      if (fromRootHit) return fromRootHit;
     }
-    return undefined;
+    return fromFile[0];
   }
 
   private rootCandidates(entry: CatalogEntry): string[] {
@@ -734,9 +957,10 @@ export class LinkGraph {
    * Bounded Mermaid `flowchart LR` source. Nodes are ranked by degree
    * (highest first, ties broken by path for stable output) and capped at
    * `maxNodes`; only edges between selected nodes are drawn, once per
-   * distinct pair. Links are untyped unless the carrier defines a kind.
+   * distinct pair. With `typed`, an edge that carries a predicate is drawn
+   * as `A -- predicate --> B`; a plain link is always `A --> B`.
    */
-  toMermaid(maxNodes: number = 40): string {
+  toMermaid(maxNodes: number = 40, opts: { typed?: boolean } = {}): string {
     const degrees = new Map<string, number>();
     for (const path of this.nodesByPath.keys()) degrees.set(path, 0);
     const edges: LinkEdge[] = [];
@@ -773,10 +997,11 @@ export class LinkGraph {
       const sourceId = ids.get(edge.sourcePath);
       const targetId = edge.entry ? ids.get(edge.entry.path) : undefined;
       if (!sourceId || !targetId) continue;
-      const pair = `${sourceId}->${targetId}`;
+      const kind = opts.typed ? edge.kind : undefined;
+      const pair = `${sourceId}->${targetId}->${kind ?? ""}`;
       if (drawnPairs.has(pair)) continue;
       drawnPairs.add(pair);
-      lines.push(`    ${sourceId} --> ${targetId}`);
+      lines.push(kind ? `    ${sourceId} -- ${mermaidLabel(kind)} --> ${targetId}` : `    ${sourceId} --> ${targetId}`);
       drawn += 1;
     }
     if (drawn === 0) lines.push("    %% no edges within selected nodes");

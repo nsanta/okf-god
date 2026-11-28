@@ -151,4 +151,18 @@ describe("toAsciiGraph", () => {
     // doc12 lost the degree tie-break against the cap and is not rendered.
     expect(result.lines.some((line) => line.includes("doc12"))).toBe(false);
   });
+
+  it("names the predicate of typed edges; untyped links render as before", async () => {
+    const graph = await graphFrom([
+      // A path field (frontmatter) and a typed title both carry a predicate.
+      { name: "old", body: "Replaced by [current](./current.md)." },
+      { name: "svc", body: '[db](./db.md "{type: depends_on}") and [old](./old.md "references: prior design")' },
+      { name: "db", body: "" },
+      { name: "current", body: "" },
+    ]);
+    const lines = toAsciiGraph(graph).lines;
+    expect(lines).toContain("svc ──▶ db (depends_on)");
+    expect(lines).toContain("  └─▶ old (references)");
+    expect(lines).toContain("old ──▶ current");
+  });
 });
