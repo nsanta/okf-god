@@ -3,6 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { parseFrontmatter } from "../../src/frontmatter.ts";
+import { scanCatalog } from "../../src/catalog.ts";
+import { buildLinkGraph } from "../../src/graph.ts";
+import { isCurrent, replacementFor } from "../../src/policy.ts";
+import { loadConfig, resolveRoots } from "../../src/roots.ts";
+import { neighborhood } from "../../src/traverse.ts";
 import {
   chainCountFor,
   generateFixture,
@@ -196,6 +201,88 @@ describe("generateFixture", () => {
     for (const metric of metrics) {
       const values = new Set(spec.facts.filter((f) => f.metric === metric).map((f) => f.value));
       expect(values.size).toBeGreaterThan(1); // near-miss values exist per metric
+    }
+  });
+});
+
+describe("typed fixture (typed-multihop, in-force, negative-control suites)", () => {
+  it("writes a separate typed bundle root and points okf.json at it", () => {
+    const dir = freshDir();
+    const spec = generateFixture({ size: "S", seed: 42, dir });
+    const typedDir = join(dir, "typed");
+    expect(readdirSync(typedDir).length).toBeGreaterThan(0);
+    expect(readdirSync(typedDir).every((name) => name.endsWith(".md"))).toBe(true);
+    const config = JSON.parse(readFileSync(join(dir, ".pi", "okf.json"), "utf8"));
+    expect(config.docs).toEqual(["docs", "typed"]);
+    expect(spec.typed.chains).toHaveLength(3);
+    expect(spec.typed.superseded).toHaveLength(2);
+    expect(spec.typed.negativeControls).toHaveLength(2);
+  });
+
+  it("scales the typed suites with the fixture size and stays deterministic", () => {
+    const m = generateFixture({ size: "M", seed: 1, dir: freshDir() });
+    expect(m.typed.chains).toHaveLength(12);
+    expect(m.typed.superseded).toHaveLength(8);
+    const a = generateFixture({ size: "S", seed: 42, dir: freshDir() });
+    const b = generateFixture({ size: "S", seed: 42, dir: freshDir() });
+    const snap = (dir: string) =>
+      Object.fromEntries(
+        readdirSync(join(dir, "typed"))
+          .sort()
+          .map((name) => [name, readFileSync(join(dir, "typed", name), "utf8")]),
+      );
+    expect(snap(a.dir)).toEqual(snap(b.dir));
+  });
+
+  it("keeps docs/ untouched: typed entities never collide with docs entities", () => {
+    const spec = generateFixture({ size: "S", seed: 42, dir: freshDir() });
+    expect(readdirSync(join(spec.dir, "docs"))).toHaveLength(31);
+    const docsEntities = new Set(spec.concepts.map((c) => c.entity));
+    for (const chain of spec.typed.chains) expect(docsEntities.has(chain.entity)).toBe(false);
+    for (const pair of spec.typed.superseded) expect(docsEntities.has(pair.entity)).toBe(false);
+  });
+
+  it("okf-god itself answers every typed suite from the fixture (cross-check with src/)", async () => {
+    const dir = freshDir();
+    const spec = generateFixture({ size: "S", seed: 42, dir });
+    const config = await loadConfig(dir);
+    const roots = resolveRoots(dir, config);
+    const entries = await scanCatalog(roots);
+    const graph = await buildLinkGraph(entries, { roots });
+    const bySlug = new Map(entries.map((e) => [e.name, e]));
+    const body = (slug: string) => readFileSync(join(dir, "typed", `${slug}.md`), "utf8");
+
+    // typed-multihop: depends_on alone leads A → B → C and never to the decoy.
+    for (const chain of spec.typed.chains) {
+      const a = bySlug.get(chain.aSlug)!;
+      expect(a, chain.aSlug).toBeDefined();
+      const deps = neighborhood(graph, a, { via: "depends_on", depth: 2 });
+      expect(deps.map((r) => r.entry.name)).toEqual([chain.bSlug, chain.cSlug]);
+      expect(body(chain.cSlug)).toContain(chain.goldFact);
+      expect(body(chain.decoySlug)).toContain(chain.decoyFact);
+      expect(body(chain.aSlug)).not.toContain(chain.value);
+      expect(body(chain.bSlug)).not.toContain(chain.value);
+    }
+
+    // in-force: the old concept is not current and names its replacement.
+    for (const pair of spec.typed.superseded) {
+      const old = bySlug.get(pair.oldSlug)!;
+      const current = bySlug.get(pair.newSlug)!;
+      expect(isCurrent(old)).toBe(false);
+      expect(replacementFor(old, entries)?.entry?.path).toBe(current.path);
+      expect(body(pair.oldSlug)).toContain(pair.oldFact);
+      expect(body(pair.newSlug)).toContain(pair.newFact);
+    }
+
+    // negative-control: nothing in the fixture says what these concepts replace.
+    for (const control of spec.typed.negativeControls) {
+      const entry = bySlug.get(control.slug)!;
+      expect(
+        neighborhood(graph, entry, { via: "supersedes", direction: "out", current: false }),
+      ).toEqual([]);
+      expect(
+        neighborhood(graph, entry, { via: "superseded_by", direction: "out", current: false }),
+      ).toEqual([]);
     }
   });
 });

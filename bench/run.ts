@@ -39,12 +39,12 @@ import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { chainCountFor, generateFixture, SIZE_CONCEPTS } from "./lib/fixtures.ts";
+import { chainCountFor, generateFixture, negativeControlCountFor, SIZE_CONCEPTS, supersededPairCountFor, typedChainCountFor } from "./lib/fixtures.ts";
 import { buildTasks } from "./lib/tasks.ts";
 import { scoreRun } from "./lib/score.ts";
 import { parseEventStream } from "./lib/usage.ts";
 import type { FixtureSize } from "./lib/fixtures.ts";
-import type { Suite, TaskSpec } from "./lib/tasks.ts";
+import { ALL_SUITES, DEFAULT_SUITES, type Suite, type TaskSpec } from "./lib/tasks.ts";
 
 /** Repo root: parent of bench/ (this file lives at <repo>/bench/run.ts). */
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -55,8 +55,6 @@ export const FALLBACK_PI_CLI =
 
 export type Arm = "standard" | "okf-god";
 export type ArmsMode = "both" | "standard" | "okf-god";
-
-const ALL_SUITES: Suite[] = ["fact-qa", "multi-hop"];
 
 export const DEFAULTS = {
   size: "S" as FixtureSize,
@@ -155,6 +153,9 @@ export interface PlanCounts {
   chains: number;
   factQaUpTo: number;
   multiHop: number;
+  typedMultihop: number;
+  inForce: number;
+  negativeControl: number;
 }
 
 export function planCounts(size: FixtureSize, k: number): PlanCounts {
@@ -165,6 +166,9 @@ export function planCounts(size: FixtureSize, k: number): PlanCounts {
     chains,
     factQaUpTo: Math.min(k, concepts * 2),
     multiHop: Math.min(k, chains),
+    typedMultihop: Math.min(k, typedChainCountFor(concepts)),
+    inForce: Math.min(k, supersededPairCountFor(concepts)),
+    negativeControl: Math.min(k, negativeControlCountFor(concepts)),
   };
 }
 
@@ -448,13 +452,25 @@ export interface PlanInfo {
   chains: number;
   factQa: number;
   multiHop: number;
+  /** Opt-in typed suites (0 when not selected). */
+  typedMultihop: number;
+  inForce: number;
+  negativeControl: number;
   /** True after fixture generation (exact task counts); false for pre-run estimates. */
   countsExact: boolean;
 }
 
 /** Render the human-readable execution plan (printed on stdout). */
 export function renderPlan(info: PlanInfo): string {
-  const tasks = info.factQa + info.multiHop;
+  const perSuiteAll: Array<[Suite, number]> = [
+    ["fact-qa", info.factQa],
+    ["multi-hop", info.multiHop],
+    ["typed-multihop", info.typedMultihop],
+    ["in-force", info.inForce],
+    ["negative-control", info.negativeControl],
+  ];
+  const perSuite = perSuiteAll.filter(([suite]) => info.suites.includes(suite));
+  const tasks = perSuite.reduce((total, [, count]) => total + count, 0);
   const cells = tasks * info.reps * info.arms.length;
   const maybe = info.countsExact ? "" : "up to ";
   const piLabel = info.pi.isFallback
@@ -464,7 +480,7 @@ export function renderPlan(info: PlanInfo): string {
     "okf-god benchmark — execution plan",
     `  fixture:   ${info.size} — ${info.concepts} concepts, ${info.chains} chains (seed ${info.seed})`,
     `  suites:    ${info.suites.join(", ")}`,
-    `  tasks:     ${maybe}${info.factQa} fact-qa + ${info.multiHop} multi-hop = ${maybe}${tasks} (k=${info.k})`,
+    `  tasks:     ${maybe}${perSuite.map(([suite, count]) => `${count} ${suite}`).join(" + ")} = ${maybe}${tasks} (k=${info.k})`,
     `  reps:      ${info.reps} per (arm, task); arm order alternates per rep to cancel order effects`,
     `  cells:     ${maybe}${info.arms.length} arms × ${tasks} tasks × ${info.reps} reps = ${maybe}${cells} pi invocations`,
     `  arms:      ${info.armsMode} (${info.arms.join(", ")})`,
@@ -497,7 +513,7 @@ flags:
   --model provider/id   model for BOTH arms (default zai/glm-5.3-flash)
   --thinking level      thinking level for BOTH arms (default off)
   --k N                 tasks per suite (default 8)
-  --tasks a,b           suites: fact-qa,multi-hop (default both)
+  --tasks a,b           suites: fact-qa,multi-hop (default), typed-multihop,in-force,negative-control (opt-in)
   --arms MODE           both|standard|okf-god (default both)
   --seed N              fixture/task seed (default 42)
   --out DIR             output directory (default bench/results/<timestamp>)
@@ -559,7 +575,7 @@ function parseSize(raw: string): FixtureSize {
 }
 
 function parseSuites(raw: string | undefined): Suite[] {
-  if (raw === undefined) return [...ALL_SUITES];
+  if (raw === undefined) return [...DEFAULT_SUITES];
   const parts = raw
     .split(",")
     .map((s) => s.trim().toLowerCase())
@@ -814,6 +830,9 @@ async function main(argv: readonly string[]): Promise<number> {
         chains: counts.chains,
         factQa: counts.factQaUpTo,
         multiHop: counts.multiHop,
+        typedMultihop: counts.typedMultihop,
+        inForce: counts.inForce,
+        negativeControl: counts.negativeControl,
         countsExact: false,
       }),
     );
@@ -825,9 +844,17 @@ async function main(argv: readonly string[]): Promise<number> {
   await mkdir(outDir, { recursive: true });
   const spec = generateFixture({ size: opts.size, seed: opts.seed, dir: workspaceDir });
   const allTasks = buildTasks(spec, { kPerSuite: opts.k });
-  const selectedFactQa = opts.suites.includes("fact-qa") ? allTasks.factQa : [];
-  const selectedMultiHop = opts.suites.includes("multi-hop") ? allTasks.multiHop : [];
-  const tasks: TaskSpec[] = [...selectedFactQa, ...selectedMultiHop];
+  const tasksBySuite: Record<Suite, TaskSpec[]> = {
+    "fact-qa": allTasks.factQa,
+    "multi-hop": allTasks.multiHop,
+    "typed-multihop": allTasks.typedMultihop,
+    "in-force": allTasks.inForce,
+    "negative-control": allTasks.negativeControl,
+  };
+  // Selected suites in canonical order, so the plan is stable regardless of flag order.
+  const tasks: TaskSpec[] = ALL_SUITES.filter((suite) => opts.suites.includes(suite)).flatMap(
+    (suite) => tasksBySuite[suite],
+  );
   if (tasks.length === 0) {
     console.error("fatal: no tasks selected (check --k and --tasks)");
     return 2;
@@ -878,8 +905,11 @@ async function main(argv: readonly string[]): Promise<number> {
     extensionPath,
     concepts: spec.counts.concepts,
     chains: spec.counts.chains,
-    factQa: selectedFactQa.length,
-    multiHop: selectedMultiHop.length,
+    factQa: tasksBySuite["fact-qa"].length,
+    multiHop: tasksBySuite["multi-hop"].length,
+    typedMultihop: tasksBySuite["typed-multihop"].length,
+    inForce: tasksBySuite["in-force"].length,
+    negativeControl: tasksBySuite["negative-control"].length,
     countsExact: true,
   };
 

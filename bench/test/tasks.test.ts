@@ -100,4 +100,51 @@ describe("buildTasks", () => {
     const idsB = b.factQa.map((t) => t.id).join(",");
     expect(idsA).not.toBe(idsB);
   });
+
+  it("builds the typed suites deterministically with k tasks each", () => {
+    const spec = specFor(42);
+    const a = buildTasks(spec, { kPerSuite: 2 });
+    const b = buildTasks(spec, { kPerSuite: 2 });
+    expect(a.typedMultihop).toHaveLength(2);
+    expect(a.inForce).toHaveLength(2);
+    expect(a.negativeControl).toHaveLength(2);
+    expect(a).toEqual(b);
+    for (const task of [...a.typedMultihop, ...a.inForce, ...a.negativeControl]) {
+      expect(task.prompt).toContain("ANSWER: <value>");
+      expect(task.gold.length).toBeGreaterThan(0);
+    }
+    const huge = buildTasks(spec, { kPerSuite: 10_000 });
+    expect(huge.typedMultihop).toHaveLength(spec.typed.chains.length);
+    expect(huge.inForce).toHaveLength(spec.typed.superseded.length);
+    expect(huge.negativeControl).toHaveLength(spec.typed.negativeControls.length);
+    const ids = [...huge.typedMultihop, ...huge.inForce, ...huge.negativeControl].map((t) => t.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("typed-multihop prompts name only A and never B, C, or the decoy value", () => {
+    const spec = specFor(42);
+    const { typedMultihop } = buildTasks(spec, { kPerSuite: 3 });
+    for (const task of typedMultihop) {
+      const chain = spec.typed.chains.find((c) => task.id === `typed-multihop-${c.id}`)!;
+      expect(task.prompt).toContain(chain.aTitle);
+      expect(task.prompt).not.toContain(chain.bTitle);
+      expect(task.prompt).not.toContain(chain.cTitle);
+      expect(task.prompt).not.toContain(chain.decoyValue);
+      expect(task.gold).toBe(chain.value);
+    }
+  });
+
+  it("in-force golds are the current values; negative-control golds are the literal phrase", () => {
+    const spec = specFor(42);
+    const { inForce, negativeControl } = buildTasks(spec, { kPerSuite: 8 });
+    for (const task of inForce) {
+      const pair = spec.typed.superseded.find((p) => task.id === `in-force-${p.id}`)!;
+      expect(task.gold).toBe(pair.newValue);
+      expect(task.prompt).toContain(`current ${pair.metric} of ${pair.entity}`);
+    }
+    for (const task of negativeControl) {
+      expect(task.gold).toBe("not stated");
+      expect(task.prompt).toContain("answer exactly: not stated");
+    }
+  });
 });

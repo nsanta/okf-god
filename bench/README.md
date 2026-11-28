@@ -14,6 +14,12 @@ these into the live runner.
 | `score.ts` | `extractAnswer`, `normalize`, `scoreRun` | `ANSWER:` extraction (last-match, last-line fallback), normalization, exact-match grading. No LLM judge. |
 | `usage.ts` | `parseEventStream`, `PiRunStats`, `emptyStats` | Parse pi `--mode json` stdout JSONL into per-run token totals. |
 
+### Suites
+
+- `fact-qa`, `multi-hop`: the default plan (`--tasks` unset).
+- `typed-multihop`, `in-force`, `negative-control`: opt-in via `--tasks`. They are generated into a second bundle root, `typed/`, listed beside `docs/` in the workspace `.pi/okf.json`, so `docs/` and its invariants stay untouched. The gold of every negative-control task is the literal `not stated`.
+- The fixture tests cross-check the typed suites against `src/` itself: `neighborhood` follows `depends_on` to the gold, `isCurrent`/`replacementFor` resolve the retired pair, and the controls have no `supersedes` edge.
+
 ## Verified pi `--mode json` contract (pi 1.2.0, installed docs)
 
 Cited in `bench/lib/usage.ts` and summarized here:

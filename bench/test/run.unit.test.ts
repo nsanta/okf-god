@@ -397,9 +397,34 @@ describe("plan helpers", () => {
   });
 
   it("planCounts caps task counts at k and pool size", () => {
-    expect(planCounts("S", 8)).toEqual({ concepts: 30, chains: 4, factQaUpTo: 8, multiHop: 4 });
-    expect(planCounts("S", 100)).toEqual({ concepts: 30, chains: 4, factQaUpTo: 60, multiHop: 4 });
+    expect(planCounts("S", 8)).toEqual({
+      concepts: 30,
+      chains: 4,
+      factQaUpTo: 8,
+      multiHop: 4,
+      typedMultihop: 3,
+      inForce: 2,
+      negativeControl: 2,
+    });
+    expect(planCounts("S", 100)).toEqual({
+      concepts: 30,
+      chains: 4,
+      factQaUpTo: 60,
+      multiHop: 4,
+      typedMultihop: 3,
+      inForce: 2,
+      negativeControl: 2,
+    });
     expect(planCounts("M", 8).concepts).toBe(120);
     expect(planCounts("L", 8).concepts).toBe(500);
+  });
+
+  it("accepts the typed suites explicitly in canonical order; the default plan is unchanged", () => {
+    expect(parseArgs(["--tasks", "negative-control,typed-multihop"]).suites).toEqual([
+      "typed-multihop",
+      "negative-control",
+    ]);
+    expect(parseArgs(["--tasks", "in-force"]).suites).toEqual(["in-force"]);
+    expect(parseArgs([]).suites).toEqual(["fact-qa", "multi-hop"]);
   });
 });
