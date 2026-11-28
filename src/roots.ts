@@ -32,6 +32,18 @@ export interface OkfConfig {
   docs?: string[];
   agents?: string[];
   exclude?: string[];
+  /** Optional graph backend (`backend: "arcadedb"`) for the projection sync. */
+  graph?: GraphConfig;
+}
+
+/** Projection backend settings; secrets (token, password) come from the environment only. */
+export interface GraphConfig {
+  backend?: string;
+  url?: string;
+  database?: string;
+  user?: string;
+  /** Create the database when missing (default true). */
+  create?: boolean;
 }
 
 /**
@@ -74,6 +86,7 @@ export async function loadConfig(cwd: string): Promise<OkfConfig | undefined> {
         docs: readStringList(config["docs"]),
         agents: readStringList(config["agents"]),
         exclude: readStringList(config["exclude"]),
+        graph: readGraphConfig(config["graph"]),
       };
     } catch {
       continue;
@@ -95,6 +108,23 @@ function readStringList(value: unknown): string[] | undefined {
     (item): item is string => typeof item === "string" && item.trim().length > 0,
   );
   return items;
+}
+
+/** Read the `graph` object of okf.json; malformed shapes yield undefined. */
+function readGraphConfig(value: unknown): GraphConfig | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const read = (key: string): string | undefined =>
+    typeof record[key] === "string" && (record[key] as string).trim().length > 0
+      ? (record[key] as string).trim()
+      : undefined;
+  return {
+    backend: read("backend"),
+    url: read("url"),
+    database: read("database"),
+    user: read("user"),
+    create: typeof record["create"] === "boolean" ? (record["create"] as boolean) : undefined,
+  };
 }
 
 function resolvePath(path: string, cwd: string): string | undefined {
