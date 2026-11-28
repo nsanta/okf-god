@@ -74,6 +74,18 @@ function mockCtx(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/**
+ * Poll until the async tool_call detection has recorded what a test expects.
+ * Production awaits the handler before tool_result fires; a fixed sleep
+ * loses that race under a loaded test runner, a bounded poll does not.
+ */
+async function waitForRecorded(predicate: () => boolean, timeoutMs = 2000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate() && Date.now() < deadline) {
+    await new Promise((resolveQueue) => setTimeout(resolveQueue, 10));
+  }
+}
+
 async function setup() {
   const mock = mockPi();
   okfGodExtension(mock.pi as any);
@@ -87,11 +99,18 @@ const firstLine = (result: any): string => result.content[0].text.split("\n")[0]
 describe("okf-god wiring", () => {
   it("registers tools, commands, and lifecycle handlers lazily (no scans in the factory body)", async () => {
     const { tools, commands, handlers } = await setup();
-    for (const name of ["okf_search", "okf_read", "okf_links", "okf_list"]) {
+    for (const name of ["okf_search", "okf_read", "okf_links", "okf_list", "okf_query", "okf_schema"]) {
       expect(tools.get(name)?.parameters).toBeDefined();
       expect(tools.get(name)?.label).toBeTypeOf("string");
     }
-    for (const name of ["okf-list", "okf-links", "okf-graph", "okf-usage", "okf-reload"]) {
+    for (const name of [
+      "okf-list",
+      "okf-links",
+      "okf-graph",
+      "okf-usage",
+      "okf-reload",
+      "okf-types",
+    ]) {
       expect(commands.get(name)?.handler).toBeTypeOf("function");
     }
     expect(commands.get("okf-list")?.getArgumentCompletions("s")).toEqual([
@@ -253,7 +272,7 @@ describe("okf-god wiring", () => {
       },
       ctx,
     );
-    await new Promise((resolveQueue) => setTimeout(resolveQueue, 10)); // let detection settle
+    await waitForRecorded(() => appended.some((entry) => (entry.data as any)?.source === "skill_read"));
     toolResult(
       {
         type: "tool_result",
@@ -283,7 +302,7 @@ describe("okf-god wiring", () => {
       },
       ctx,
     );
-    await new Promise((resolveQueue) => setTimeout(resolveQueue, 10));
+    await waitForRecorded(() => appended.some((entry) => (entry.data as any)?.source === "agent_spawn"));
     const event = appended
       .map((entry) => entry.data)
       .find((data: any) => data?.source === "agent_spawn");
@@ -305,7 +324,7 @@ describe("okf-god wiring", () => {
       },
       ctx,
     );
-    await new Promise((resolveQueue) => setTimeout(resolveQueue, 10)); // let detection settle
+    await waitForRecorded(() => appended.some((entry) => (entry.data as any)?.source === "bash_read"));
     toolResult(
       {
         type: "tool_result",
@@ -339,7 +358,7 @@ describe("okf-god wiring", () => {
       },
       ctx,
     );
-    await new Promise((resolveQueue) => setTimeout(resolveQueue, 10));
+    await new Promise((resolveQueue) => setTimeout(resolveQueue, 50)); // nothing may be recorded
     toolResult(
       {
         type: "tool_result",
@@ -370,7 +389,7 @@ describe("okf-god wiring", () => {
       },
       ctx,
     );
-    await new Promise((resolveQueue) => setTimeout(resolveQueue, 10)); // let detection settle
+    await waitForRecorded(() => appended.some((entry) => (entry.data as any)?.source === "doc_read"));
     toolResult(
       {
         type: "tool_result",
@@ -560,5 +579,144 @@ describe("okf-god wiring", () => {
       .get("okf_search")
       .execute("id", { query: "deploy", current: true }, undefined, undefined, mockCtx());
     expect(current.details.results.map((r: any) => r.name)).toEqual(["deploy"]);
+  });
+
+  // --- knowledge graph and ontology surface ---
+
+  it("okf_schema maps the bundle: types, predicates, hubs, orphans, sections, and one predicate in detail", async () => {
+    write("docs/index.md", '---\nokf_version: "0.3"\ntitle: Wiring bundle\n---\n# Index\n');
+    write(
+      "docs/orders.md",
+      '---\ntype: BigQuery Table\n---\nFrom [raw](/raw.md "{type: depends_on}") and see [runbook](./runbook.md).\n',
+    );
+    write("docs/raw.md", "---\ntype: BigQuery Table\n---\n");
+    const { tools } = await setup();
+
+    const overview = await tools
+      .get("okf_schema")
+      .execute("id", {}, undefined, undefined, mockCtx());
+    const text = overview.content[0].text as string;
+    expect(text).toContain('bundle "Wiring bundle"');
+    expect(text).toMatch(/BigQuery Table \(2\)/);
+    expect(text).toMatch(/depends_on \(1\) · link/);
+    expect(text).toContain("Hubs:");
+    expect(text).toContain("Sections:");
+    expect(overview.details.concepts).toBeGreaterThan(0);
+    expect(overview.details.predicates).toEqual(
+      expect.arrayContaining([expect.objectContaining({ name: "depends_on", count: 1 })]),
+    );
+
+    const one = await tools
+      .get("okf_schema")
+      .execute("id", { type: "depends_on" }, undefined, undefined, mockCtx());
+    expect(one.content[0].text).toContain("needs the target");
+
+    const unknown = await tools
+      .get("okf_schema")
+      .execute("id", { type: "nope" }, undefined, undefined, mockCtx());
+    expect(unknown.content[0].text).toMatch(/Unknown type or predicate "nope"/);
+  });
+
+  it("okf_query answers predicate-filtered neighborhoods, shortest paths, impact, and the section tree", async () => {
+    write(
+      "docs/orders.md",
+      '---\ntype: BigQuery Table\n---\nFrom [raw](/raw.md "{type: depends_on}") and see [runbook](./runbook.md).\n',
+    );
+    write("docs/raw.md", "---\ntype: BigQuery Table\n---\n");
+    const { tools } = await setup();
+
+    const deps = await tools
+      .get("okf_query")
+      .execute("id", { from: "orders", via: "depends_on" }, undefined, undefined, mockCtx());
+    expect(deps.content[0].text).toContain("doc/raw");
+    expect(deps.content[0].text).toContain("depth 1");
+    expect(deps.content[0].text).toContain("via depends_on (title)");
+    expect(deps.details.results[0]).toMatchObject({
+      kind: "doc",
+      name: "raw",
+      depth: 1,
+      via: "depends_on",
+    });
+
+    // Untyped links only: runbook, not raw.
+    const links = await tools
+      .get("okf_query")
+      .execute("id", { from: "orders", via: "link" }, undefined, undefined, mockCtx());
+    expect(links.details.results.map((r: any) => r.name)).toEqual(["runbook"]);
+
+    const path = await tools
+      .get("okf_query")
+      .execute("id", { between: ["deploy", "runbook"] }, undefined, undefined, mockCtx());
+    expect(path.content[0].text).toContain("skill/deploy");
+    expect(path.content[0].text).toContain("doc/runbook");
+    expect(path.details.paths[0]?.nodes.map((n: any) => n.name)).toEqual(["deploy", "runbook"]);
+
+    const blast = await tools
+      .get("okf_query")
+      .execute("id", { impact: "runbook" }, undefined, undefined, mockCtx());
+    expect(blast.details.results.map((r: any) => r.name)).toContain("deploy");
+    expect(blast.details.results.map((r: any) => r.name)).toContain("orders");
+
+    const tree = await tools
+      .get("okf_query")
+      .execute("id", { from: "nested", via: "tree" }, undefined, undefined, mockCtx());
+    expect(tree.content[0].text).toContain("section: guides");
+    expect(tree.details).toMatchObject({ section: "guides", parentSection: "", subsections: [] });
+
+    const none = await tools
+      .get("okf_query")
+      .execute("id", { from: "runbook", via: "supersedes" }, undefined, undefined, mockCtx());
+    expect(none.content[0].text).toMatch(/No concepts reachable/);
+
+    const missing = await tools
+      .get("okf_query")
+      .execute("id", {}, undefined, undefined, mockCtx());
+    expect(missing.details.error).toMatch(/from, between, or impact/);
+  });
+
+  it("okf_links filters by predicate and lists every matching edge with its line", async () => {
+    write(
+      "docs/orders.md",
+      '---\ntype: BigQuery Table\n---\nFrom [raw](/raw.md "{type: depends_on}") and see [runbook](./runbook.md).\n',
+    );
+    write("docs/raw.md", "---\ntype: BigQuery Table\n---\n");
+    const { tools } = await setup();
+
+    const typed = await tools
+      .get("okf_links")
+      .execute("id", { name: "orders", type: "depends_on" }, undefined, undefined, mockCtx());
+    expect(typed.content[0].text).toContain("→ doc/raw · stable · depends_on");
+    expect(typed.content[0].text).not.toContain("runbook");
+    expect(typed.details.links).toBe(1);
+    expect(typed.details.edges[0]).toMatchObject({ kind: "depends_on", carrier: "link", line: 4 });
+
+    const untyped = await tools
+      .get("okf_links")
+      .execute("id", { name: "orders", type: "link" }, undefined, undefined, mockCtx());
+    expect(untyped.content[0].text).toContain("→ doc/runbook");
+    expect(untyped.details.links).toBe(1);
+  });
+
+  it("okf_types prints the schema and /okf-graph --mermaid labels typed edges", async () => {
+    write(
+      "docs/orders.md",
+      '---\ntype: BigQuery Table\n---\nFrom [raw](/raw.md "{type: depends_on}").\n',
+    );
+    write("docs/raw.md", "---\ntype: BigQuery Table\n---\n");
+    const { commands } = await setup();
+    const ctx = mockCtx();
+
+    await commands.get("okf-types")!.handler("", ctx);
+    expect(ctx.ui.notify).toHaveBeenCalledWith(
+      expect.stringContaining("Predicates:"),
+      "info",
+    );
+
+    await commands.get("okf-graph")!.handler("--mermaid", ctx);
+    const mermaid = ctx.ui.notify.mock.calls[1][0] as string;
+    expect(mermaid).toContain("-- depends_on -->");
+
+    await commands.get("okf-types")!.handler("depends_on", ctx);
+    expect(ctx.ui.notify.mock.calls[2][0]).toContain("needs the target");
   });
 });

@@ -28,6 +28,7 @@ import {
 } from "./catalog.ts";
 import { toAsciiGraph } from "./graph-ascii.ts";
 import { buildLinkGraph, type LinkEdge, type LinkGraph } from "./graph.ts";
+import { describeOntology, discoverOntology, type Ontology } from "./ontology.ts";
 import { GraphPopupComponent } from "./graph-popup.ts";
 import { parseFrontmatter } from "./frontmatter.ts";
 import { readResource } from "./reader.ts";
@@ -35,6 +36,15 @@ import { isCurrent, replacementFor } from "./policy.ts";
 import { configExclude, loadConfig, resolveRoots } from "./roots.ts";
 import { resolveCatalogEntry } from "./resolve.ts";
 import { searchEntries } from "./search.ts";
+import {
+  impact,
+  MAX_DEPTH,
+  neighborhood,
+  shortestPaths,
+  treeAround,
+  type TraverseOptions,
+} from "./traverse.ts";
+import { normalizePredicate } from "./vocabulary.ts";
 import { stalenessState } from "./trust.ts";
 import { buildUsageRows, UsagePopupComponent } from "./usage-popup.ts";
 import { isUsageEvent, UsageRegistry, type UsageEvent, type UsageSource } from "./usage.ts";
@@ -58,6 +68,7 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
   let cwd = process.cwd();
   let catalogPromise: Promise<CatalogState> | null = null;
   let graphPromise: Promise<LinkGraph> | null = null;
+  let ontologyPromise: Promise<Ontology> | null = null;
   const usage = new UsageRegistry();
   // Native tool detection stashes catalog matches per tool call; `via` keeps
   // the detection route so tool_result maps the right UsageSource per entry.
@@ -98,9 +109,23 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     return graphPromise;
   }
 
+  function ensureOntology(): Promise<Ontology> {
+    if (!ontologyPromise) {
+      const ontology = Promise.all([ensureCatalog(), ensureGraph()]).then(([state, graph]) =>
+        discoverOntology(state.entries, graph, { bundles: state.bundles }),
+      );
+      ontologyPromise = ontology.catch((error) => {
+        ontologyPromise = null;
+        throw error;
+      });
+    }
+    return ontologyPromise;
+  }
+
   function invalidateCaches(): void {
     catalogPromise = null;
     graphPromise = null;
+    ontologyPromise = null;
   }
 
   // --- usage tracking and widget -----------------------------------------
@@ -175,15 +200,30 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     return `${entry.kind}/${entry.name} · ${signals.join(" · ")}`;
   }
 
-  /** One graph edge, compact: `kind/name · status · predicate` or the unresolved target. */
+  /** One graph edge, compact: `kind/name · status · predicate (source)` or the unresolved target. */
   function describeEdge(edge: LinkEdge): string {
     if (!edge.entry) {
       const state = edge.targetState === "non-concept" ? "(not a concept)" : "(broken)";
       return `→ ${state} ${edge.rawTarget}`;
     }
     const parts = [`${edge.entry.kind}/${edge.entry.name}`, edge.entry.status ?? "stable"];
-    if (edge.kind) parts.push(edge.kind);
+    if (edge.kind) parts.push(viaLabel(edge));
     return `→ ${parts.join(" · ")}`;
+  }
+
+  /** `predicate (what supplied it)` or `link` for a plain link. */
+  function viaLabel(edge: LinkEdge): string {
+    if (!edge.kind) return "link";
+    return edge.kindSource ? `${edge.kind} (${edge.kindSource})` : edge.kind;
+  }
+
+  /** Resolve a single string that may be a path, a display form, or a name. */
+  async function resolveQuery(query: string): Promise<CatalogEntry | string> {
+    const state = await ensureCatalog();
+    const byPath = resolveCatalogEntry(state.entries, { path: query });
+    if (!("error" in byPath)) return byPath;
+    const byName = resolveCatalogEntry(state.entries, { name: query });
+    return "error" in byName ? byPath.error : byName;
   }
 
   function truncate(text: string, width: number): string {
@@ -402,6 +442,12 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
         }),
       ),
       max: Type.Optional(Type.Number({ description: "Maximum links per direction (default 10)" })),
+      type: Type.Optional(
+        Type.String({
+          description:
+            "Only edges carrying this predicate (e.g. depends_on, superseded_by); \"link\" for untyped links only",
+        }),
+      ),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       try {
@@ -413,22 +459,24 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
         const graph = await ensureGraph();
         const direction = params.direction ?? "both";
         const cap = params.max ?? 10;
+        const wanted = params.type ? (params.type === "link" ? undefined : normalizePredicate(params.type)) : null;
+        const keep = (edge: LinkEdge): boolean => wanted === null || edge.kind === wanted;
 
         const lines: string[] = [`Links for ${entry.kind}/${entry.name} (${direction}):`];
         const listed: LinkEdge[] = [];
         if (direction !== "back") {
-          for (const edge of graph.outgoing(entry.path).slice(0, cap)) {
+          for (const edge of graph.outgoing(entry.path).filter(keep).slice(0, cap)) {
             listed.push(edge);
             lines.push(describeEdge(edge));
           }
         }
         if (direction !== "out") {
-          for (const edge of graph.backlinks(entry.path).slice(0, cap)) {
+          for (const edge of graph.backlinks(entry.path).filter(keep).slice(0, cap)) {
             listed.push(edge);
             const source = graph.entryAt(edge.sourcePath);
             lines.push(
               source
-                ? `← ${source.kind}/${source.name} · ${source.status ?? "stable"}${edge.kind ? ` · ${edge.kind}` : ""}`
+                ? `← ${source.kind}/${source.name} · ${source.status ?? "stable"}${edge.kind ? ` · ${viaLabel(edge)}` : ""}`
                 : `← (unknown source) ${edge.sourcePath}`,
             );
           }
@@ -506,6 +554,235 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     },
   });
 
+  // --- knowledge graph and ontology tools ----------------------------------
+
+  pi.registerTool({
+    name: "okf_schema",
+    label: "OKF Schema",
+    description:
+      "Show the shape of the OKF knowledge base before searching: which concept types exist (OKF `type` values with counts), " +
+      "which predicates connect them and through what carrier, the most connected concepts (hubs), concepts without any edge, " +
+      "and the section tree. Pass `type` to describe one type or predicate.",
+    promptSnippet: "Map the OKF knowledge base (types, predicates, hubs) before reading resources",
+    parameters: Type.Object({
+      type: Type.Optional(
+        Type.String({ description: "Name of one OKF type or predicate to describe; omit for the overview" }),
+      ),
+    }),
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      try {
+        const ontology = await ensureOntology();
+        const text = describeOntology(ontology, { type: params.type });
+        if (params.type) {
+          return textResult(text, { type: params.type });
+        }
+        return textResult(text, {
+          concepts: ontology.stats.nodes,
+          classes: [...ontology.classes.values()].map((info) => ({
+            name: info.name,
+            count: info.count,
+          })),
+          predicates: [...ontology.edgeTypes.values()]
+            .filter((info) => info.count > 0)
+            .map((info) => ({ name: info.name, count: info.count, carriers: info.carriers })),
+          untyped: ontology.untyped,
+          hubs: ontology.hubs.map((hub) => ({
+            kind: hub.entry.kind,
+            name: hub.entry.name,
+            path: hub.entry.path,
+            inDegree: hub.inDegree,
+            outDegree: hub.outDegree,
+          })),
+          orphans: ontology.orphans.length,
+          sections: ontology.sections.map((section) => ({
+            path: section.path,
+            concepts: section.concepts,
+          })),
+        });
+      } catch (error) {
+        warn(ctx, error);
+        return textResult(
+          `okf_schema failed: ${error instanceof Error ? error.message : String(error)}`,
+          { error: String(error) },
+        );
+      }
+    },
+  });
+
+  pi.registerTool({
+    name: "okf_query",
+    label: "OKF Query",
+    description:
+      "Query the OKF knowledge graph without reading bodies: what a concept reaches through one predicate " +
+      "(`from` + `via`, e.g. depends_on, superseded_by, references; \"link\" for untyped links; \"tree\" for the directory " +
+      `hierarchy around it), the shortest chains between two concepts (\`between\`), or what points at a concept (` +
+      "`impact`). Results carry the predicate, its carrier, and the asserting line.",
+    promptSnippet: "Traverse OKF concept relations by predicate instead of reading bodies",
+    parameters: Type.Object({
+      from: Type.Optional(Type.String({ description: "Starting concept: path or name" })),
+      via: Type.Optional(
+        Type.String({
+          description:
+            "Predicate to follow (depends_on, superseded_by, references, …), \"link\" for untyped links only, \"tree\" for the section hierarchy; omit for every edge",
+        }),
+      ),
+      direction: Type.Optional(
+        Type.Union([Type.Literal("out"), Type.Literal("in"), Type.Literal("both")], {
+          description: "Which edges to follow (default both)",
+        }),
+      ),
+      depth: Type.Optional(Type.Number({ description: `Hops, 1 to ${MAX_DEPTH} (default 1)` })),
+      current: Type.Optional(
+        Type.Boolean({
+          description: "Keep only current concepts in the results, status stable or draft (default true)",
+        }),
+      ),
+      types: Type.Optional(
+        Type.Array(Type.String(), { description: "Keep only concepts whose OKF type is listed" }),
+      ),
+      max: Type.Optional(Type.Number({ description: "Maximum results (default 20)" })),
+      between: Type.Optional(
+        Type.Tuple([Type.String(), Type.String()], {
+          description: "Two concepts (path or name): the shortest chains between them",
+        }),
+      ),
+      impact: Type.Optional(
+        Type.String({ description: "Concept (path or name): what points at it, transitively" }),
+      ),
+    }),
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      try {
+        const graph = await ensureGraph();
+        const traverse: TraverseOptions = {
+          via: params.via,
+          direction: params.direction,
+          depth: params.depth,
+          current: params.current,
+          types: params.types,
+          max: params.max,
+        };
+
+        if (params.between) {
+          const [fromQuery, toQuery] = params.between;
+          const from = await resolveQuery(fromQuery ?? "");
+          if (typeof from === "string") return textResult(from, { error: from });
+          const to = await resolveQuery(toQuery ?? "");
+          if (typeof to === "string") return textResult(to, { error: to });
+          const paths = shortestPaths(graph, from, to, traverse);
+          if (paths.length === 0) {
+            return textResult(
+              `No chain between ${from.kind}/${from.name} and ${to.kind}/${to.name} within ${MAX_DEPTH} hops${params.via ? ` via ${params.via}` : ""}.`,
+              { paths: [] },
+            );
+          }
+          const lines = [
+            `Shortest chains from ${from.kind}/${from.name} to ${to.kind}/${to.name} (${paths[0]!.nodes.length - 1} hop${paths[0]!.nodes.length === 2 ? "" : "s"}):`,
+          ];
+          paths.forEach((path, index) => {
+            const parts: string[] = [];
+            path.nodes.forEach((node, i) => {
+              parts.push(`${node.kind}/${node.name}`);
+              if (i < path.edges.length) parts.push(`→(${viaLabel(path.edges[i]!)})`);
+            });
+            lines.push(`${index + 1}. ${parts.join(" ")}`);
+          });
+          return textResult(lines.join("\n"), {
+            paths: paths.map((path) => ({
+              nodes: path.nodes.map((node) => ({ kind: node.kind, name: node.name, path: node.path })),
+              edges: path.edges.map((edge) => ({ kind: edge.kind ?? null, carrier: edge.carrier })),
+            })),
+          });
+        }
+
+        if (params.impact) {
+          const from = await resolveQuery(params.impact);
+          if (typeof from === "string") return textResult(from, { error: from });
+          const reached = impact(graph, from, traverse);
+          const lines = [
+            `Impact of ${from.kind}/${from.name} (what points at it, nearest first):`,
+            ...reached.map((reach) => reachLine(reach)),
+          ];
+          if (reached.length === 0) lines.push("(nothing points at it)");
+          return textResult(lines.join("\n"), { results: reached.map(reachDetails) });
+        }
+
+        if (!params.from) {
+          return textResult(
+            "Provide one of: `from` (a concept to start from), `between` (two concepts), or `impact` (a concept).",
+            { error: "Provide from, between, or impact." },
+          );
+        }
+        const from = await resolveQuery(params.from);
+        if (typeof from === "string") return textResult(from, { error: from });
+
+        if (params.via?.trim() === "tree") {
+          const tree = treeAround(graph, from);
+          const lines = [
+            `Around ${from.kind}/${from.name}:`,
+            `section: ${tree.section || "(root)"} · parent: ${tree.parentSection === undefined ? "none (bundle root)" : tree.parentSection || "(root)"} · subsections: ${tree.subsections.length > 0 ? tree.subsections.join(", ") : "none"}`,
+            `siblings (${tree.siblings.length}): ${tree.siblings.length > 0 ? tree.siblings.map((sibling) => `${sibling.kind}/${sibling.name}`).join(", ") : "none"}`,
+          ];
+          return textResult(lines.join("\n"), {
+            section: tree.section,
+            parentSection: tree.parentSection ?? null,
+            subsections: tree.subsections,
+            siblings: tree.siblings.map((sibling) => ({
+              kind: sibling.kind,
+              name: sibling.name,
+              path: sibling.path,
+            })),
+          });
+        }
+
+        const reached = neighborhood(graph, from, traverse);
+        const viaLabelText = params.via?.trim() ? `via ${params.via.trim()}` : "via any edge";
+        const header = `Neighborhood of ${from.kind}/${from.name} ${viaLabelText} (${params.direction ?? "both"}, depth ${Math.min(MAX_DEPTH, Math.max(1, Math.floor(params.depth ?? 1)))}):`;
+        if (reached.length === 0) {
+          const unfiltered = neighborhood(graph, from, { ...traverse, current: false });
+          const hint =
+            unfiltered.length > 0
+              ? ` ${unfiltered.length} non-current concept${unfiltered.length === 1 ? " is" : "s are"} reachable but left out (current: false shows them).`
+              : "";
+          return textResult(`No concepts reachable from ${from.kind}/${from.name} ${viaLabelText}.${hint}`, {
+            results: [],
+          });
+        }
+        return textResult([header, ...reached.map(reachLine)].join("\n"), {
+          results: reached.map(reachDetails),
+        });
+      } catch (error) {
+        warn(ctx, error);
+        return textResult(
+          `okf_query failed: ${error instanceof Error ? error.message : String(error)}`,
+          { error: String(error) },
+        );
+      }
+    },
+  });
+
+  function reachLine(reach: { entry: CatalogEntry; depth: number; edge: LinkEdge }): string {
+    const parts = [
+      `depth ${reach.depth}`,
+      `${reach.entry.kind}/${reach.entry.name}`,
+      reach.entry.status ?? "stable",
+      `via ${viaLabel(reach.edge)}`,
+    ];
+    if (reach.edge.line) parts.push(`line ${reach.edge.line}`);
+    return parts.join(" · ");
+  }
+
+  function reachDetails(reach: { entry: CatalogEntry; depth: number; edge: LinkEdge }): unknown {
+    return {
+      kind: reach.entry.kind,
+      name: reach.entry.name,
+      path: reach.entry.path,
+      depth: reach.depth,
+      via: reach.edge.kind ?? null,
+      carrier: reach.edge.carrier,
+      line: reach.edge.line ?? null,
+    };
+  }
+
   // --- commands -------------------------------------------------------------
 
   const kindCompletions = (prefix: string) => {
@@ -582,8 +859,8 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
       try {
         const graph = await ensureGraph();
         if (args.trim() === "--mermaid") {
-          // Text export for Mermaid renderers (the pre-overlay behavior).
-          ctx.ui.notify(boundText(graph.toMermaid(40)), "info");
+          // Text export for Mermaid renderers (the pre-overlay behavior), typed.
+          ctx.ui.notify(boundText(graph.toMermaid(40, { typed: true })), "info");
           return;
         }
         const result = toAsciiGraph(graph);
@@ -663,6 +940,18 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
           `OKF catalog reloaded: ${byKind.skill} skills · ${byKind.doc} docs · ${byKind.agent} agents`,
           "info",
         );
+      } catch (error) {
+        warn(ctx, error);
+      }
+    },
+  });
+
+  pi.registerCommand("okf-types", {
+    description: "Show the OKF schema (types, predicates, hubs); /okf-types <name> describes one",
+    handler: async (args, ctx) => {
+      try {
+        const ontology = await ensureOntology();
+        ctx.ui.notify(boundText(describeOntology(ontology, { type: args.trim() || undefined })), "info");
       } catch (error) {
         warn(ctx, error);
       }
