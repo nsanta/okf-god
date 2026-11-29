@@ -104,6 +104,18 @@ describe("extractLinkOccurrences (CommonMark-shaped links, OKF v0.3 §6.1)", () 
       "./c d.md",
     ]);
   });
+
+  it("treats .html targets as concept links: in a mixed bundle, Markdown may link HTML concepts (OKF-HTML v0.1 rule 6)", () => {
+    const body =
+      'See [pi](./pi.html) and [report](/reports/q3.html "references: last quarter") and [asset](./download.zip).';
+    expect(extractLinkOccurrences(body)).toEqual([
+      { target: "./pi.html", title: undefined, line: 1 },
+      { target: "/reports/q3.html", title: "references: last quarter", line: 1 },
+    ]);
+    expect(extractLinks(body)).toEqual(["./pi.html", "/reports/q3.html"]);
+    // Reference-style links to .html count as well.
+    expect(extractLinks("[p][pi]\n\n[pi]: ./pi.html")).toEqual(["./pi.html"]);
+  });
 });
 
 describe("extractHtmlLinkOccurrences (OKF-HTML v0.1)", () => {

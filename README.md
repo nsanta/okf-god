@@ -204,7 +204,7 @@ okf-god reads OKF v0.3 and keeps v0.2 bundles working through the §12.1 fallbac
 | §5.2–5.3 trust tiers              | `src/trust.ts`: `deriveTrustTier` counts only verifications at or after `generated.at`; every `verified` entry needs `by` and `at`; `team:` is non-human   |
 | §5.4 status & `superseded_by`     | `src/trust.ts` (`isCurrent`: `stable` and `draft` only), `src/policy.ts` (`replacementFor`); `okf_read` prints `Replaced by:` and marks other statuses `(not current)` |
 | §5.5 staleness                    | `stalenessState`: `none`, `fresh`, `stale`, or `malformed` (a present value that does not parse is never fresh)                                              |
-| §6 links and paths                | `src/graph.ts`: inline, full/collapsed/shortcut reference links, `<angle>` destinations, percent-decoding; fenced code, inline code and images hold no links |
+| §6 links and paths                | `src/graph.ts`: inline, full/collapsed/shortcut reference links to `.md` and `.html` concepts, `<angle>` destinations, percent-decoding; fenced code, inline code and images hold no links |
 | §6.2, §6.4 path fields            | `superseded_by`, `resource`, `computation`, `executor.resource`, `attester.resource`, `sources[].resource` become edges when they resolve; v0.2 bundles may fall back to the bundle root |
 | §3.1 reserved filenames           | `index.md` / `log.md` / `index.html` / `log.html` skipped at scan; a root `index.md` frontmatter is read as bundle metadata (§8.1)                           |
 | §8.1 bundle metadata              | `src/bundle.ts`: `okf_version`, `title`, `description`, `license` and extension keys of each scan root's `index.md` (or OKF-HTML `index.html`)             |

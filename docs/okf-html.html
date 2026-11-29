@@ -74,7 +74,10 @@
       (default), then <code>.md</code>. Exact relative paths
       (<code>../PLAN.md</code>) resolve against the source file's directory.
       <code>http(s):</code>, <code>mailto:</code>, <code>#anchor</code> are
-      ignored. Broken links are tolerated and kept, never rejected.</li>
+      ignored. Broken links are tolerated and kept, never rejected. In a
+      mixed bundle the linking is bidirectional: a Markdown link whose target
+      ends in <code>.html</code> is a concept link too
+      (<code>[pi](./pi.html)</code>).</li>
     <li><strong>Mixed bundles</strong>: <code>.md</code> and <code>.html</code>
       coexist in one catalog; format is selected per document, defaulting to
       HTML for new docs.</li>

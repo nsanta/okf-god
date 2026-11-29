@@ -11,6 +11,10 @@ All notable changes to this project are documented in this file. The format is b
 - OKF v0.3 §5.5: a `stale_after` that cannot be parsed is treated as not fresh and reported as malformed.
 - Link extraction is CommonMark-shaped (§6.1): inline, reference-style (full, collapsed, shortcut) links; `<angle>` destinations and percent-escapes decoded; fenced code, inline code and images hold no links.
 
+### Fixed
+
+- Mixed bundles link in both directions: a Markdown concept linking an `.html` concept (`[pi](./pi.html)`) is a graph edge; previously only `.md` targets counted from Markdown sources (OKF-HTML v0.1 rule 6).
+
 ### Added
 
 - `superseded_by` (§5.4): recorded on entries, surfaced as `Replaced by:` in `okf_read`, and resolvable without a graph build (`replacementFor`).

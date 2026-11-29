@@ -89,7 +89,6 @@ describe("mixed bundle integration (.md + .html)", () => {
 
   it("prefers the .html entry for name lookup; exact paths stay unambiguous (rule 9)", async () => {
     const { root, entries } = await buildMixedBundle();
-
     const byName = resolveCatalogEntry(entries, { name: "pi" });
     expect("error" in byName ? byName.error : byName.path).toBe(join(root, "pi.html"));
 
@@ -104,5 +103,23 @@ describe("mixed bundle integration (.md + .html)", () => {
     // Display form kind/name is name-based too: .html preferred.
     const byDisplay = resolveCatalogEntry(entries, { path: "doc/pi" });
     expect("error" in byDisplay ? byDisplay.error : byDisplay.path).toBe(join(root, "pi.html"));
+  });
+
+  it("lets Markdown concepts link HTML concepts: mixed bundles are bidirectional (rule 6)", async () => {
+    write(
+      "docs/notes/from-md.md",
+      "---\ntype: Reference\n---\nSee [extra](./extra.md), [overview](../overview.html \"references: bundle\") and [pi html](/pi.html).\n",
+    );
+    const { root, graph } = await buildMixedBundle();
+    const out = graph.outgoing(join(root, "notes/from-md.md"));
+    expect(out.map((e) => [e.rawTarget, e.kind ?? null, e.targetState, e.entry?.name])).toEqual([
+      ["./extra.md", null, "resolved", "extra"],
+      ["../overview.html", "references", "resolved", "overview"],
+      ["/pi.html", null, "resolved", "pi"],
+    ]);
+    // Backlinks arrive on the HTML side, through a Markdown source.
+    expect(graph.backlinks(join(root, "overview.html")).map((e) => e.sourcePath)).toContain(
+      join(root, "notes/from-md.md"),
+    );
   });
 });

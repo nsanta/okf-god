@@ -26,7 +26,7 @@ async function buildBundle(name: string) {
 }
 
 describe("extractLinks", () => {
-  it("keeps only .md targets, skipping URLs, mailto, and pure anchors", () => {
+  it("keeps only concept targets (.md and .html), skipping URLs, mailto, pure anchors, and other files", () => {
     const body = [
       "See [customers](/tables/customers.md) and [other](./other.md).",
       "External: [site](https://example.com/x.md) stays out.",

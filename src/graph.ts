@@ -19,9 +19,11 @@ import { parse as parseYaml } from "yaml";
  *
  * - **Links** (§6.1): every `[text](target "title")` concept link in a
  *   markdown body, including reference-style links, and every `<a href>`
- *   concept link in an OKF-HTML body (OKF-HTML v0.1 rule 6). Only links a
- *   CommonMark parser would produce count: fenced code blocks, inline code,
- *   and images hold none. Every occurrence is kept (two links to the same
+ *   concept link in an OKF-HTML body (OKF-HTML v0.1 rule 6). In a mixed
+ *   bundle the formats link each other: a target ending in `.md` or `.html`
+ *   is a concept link from either side. Only links a CommonMark parser would
+ *   produce count: fenced code blocks, inline code, and images hold none.
+ *   Every occurrence is kept (two links to the same
  *   target are two edges); `extractLinks` stays as the deduplicated view.
  * - **Path fields** (§6.2, §6.4): `superseded_by`, `resource`,
  *   `computation`, `executor.resource`, `attester.resource`, and
@@ -261,8 +263,10 @@ export function extractLinks(body: string): string[] {
   return links;
 }
 
+/** Concept-link targets of a markdown body: `.md` and `.html` (OKF-HTML v0.1 rule 6). */
 function isConceptLink(target: string): boolean {
-  if (!target.toLowerCase().endsWith(".md")) return false;
+  const lower = target.toLowerCase();
+  if (!lower.endsWith(".md") && !lower.endsWith(".html")) return false;
   if (/^[a-z][a-z0-9+.-]*:/i.test(target)) return false; // http:, https:, mailto:, …
   if (target.startsWith("#")) return false; // pure in-page anchor
   return true;
