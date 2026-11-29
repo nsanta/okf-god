@@ -5,7 +5,6 @@ import { afterAll, describe, expect, it } from "vitest";
 import { readBundleMeta, type BundleMeta } from "../src/bundle.ts";
 import { scanCatalog, type CatalogEntry, type CatalogKind, type CatalogRoots } from "../src/catalog.ts";
 import {
-  majorityFormat,
   proposeScaffold,
   renderScaffold,
   slugify,
@@ -67,15 +66,11 @@ describe("slugify", () => {
   });
 });
 
-describe("majorityFormat", () => {
-  it("follows the bundle: the section's majority, else the root's, else the profile default (HTML)", async () => {
-    const { entries } = await bundle();
-    expect(majorityFormat(entries, join(FIXTURES, "docs"))).toBe("md");
-    expect(majorityFormat(entries, join(FIXTURES, "html-docs"))).toBe("html");
-    expect(majorityFormat(entries, join(FIXTURES, "docs"), "runbooks")).toBe("md");
-    // An empty section falls back to the root before the profile default.
-    expect(majorityFormat(entries, join(FIXTURES, "docs"), "")).toBe("md");
-    expect(majorityFormat([], join(FIXTURES, "docs"))).toBe("html");
+describe("format", () => {
+  it("is not inferred from the bundle: the request decides, Markdown by default", async () => {
+    const { roots, entries, bundles } = await bundle();
+    expect(mustPropose(proposeScaffold(entries, roots, bundles, request({ section: "runbooks" }))).format).toBe("md");
+    expect(mustPropose(proposeScaffold(entries, roots, bundles, request({ section: "runbooks", format: "html" }))).format).toBe("html");
   });
 });
 
@@ -94,11 +89,15 @@ describe("proposeScaffold", () => {
     });
   });
 
-  it("picks the root with the most concepts by default and lets an explicit root win", async () => {
+  it("picks the root with the most concepts by default, lets an explicit root win, and scaffolds Markdown unless OKF-HTML is asked for", async () => {
     const { roots, entries, bundles } = await bundle();
     expect(mustPropose(proposeScaffold(entries, roots, bundles, request({}))).root).toBe(join(FIXTURES, "docs"));
-    const explicit = proposeScaffold(entries, roots, bundles, request({ root: join(FIXTURES, "html-docs") }));
-    expect(explicit).toMatchObject({ root: join(FIXTURES, "html-docs"), format: "html", path: join(FIXTURES, "html-docs/release-checklists.html") });
+    // Even in a bundle of OKF-HTML documents: Markdown is the canonical OKF format (v0.3),
+    // OKF-HTML a per-document exception that must be requested.
+    const explicit = mustPropose(proposeScaffold(entries, roots, bundles, request({ root: join(FIXTURES, "html-docs") })));
+    expect(explicit).toMatchObject({ root: join(FIXTURES, "html-docs"), format: "md", path: join(FIXTURES, "html-docs/release-checklists.md") });
+    const asHtml = mustPropose(proposeScaffold(entries, roots, bundles, request({ root: join(FIXTURES, "html-docs"), format: "html" })));
+    expect(asHtml.path).toBe(join(FIXTURES, "html-docs/release-checklists.html"));
   });
 
   it("keeps an explicit type and format", async () => {
@@ -172,7 +171,7 @@ describe("renderScaffold", () => {
 
   it("renders OKF-HTML with okf: metas (dotted keys, repeated tags), a title, a semantic body, and no chrome", async () => {
     const { roots, entries, bundles } = await bundle();
-    const req = request({ root: join(FIXTURES, "html-docs"), description: 'A guide with "quotes" & <angles>', tags: ["guide"] });
+    const req = request({ root: join(FIXTURES, "html-docs"), format: "html", description: 'A guide with "quotes" & <angles>', tags: ["guide"] });
     const proposal = mustPropose(proposeScaffold(entries, roots, bundles, req));
     const other = entries.find((e) => e.name === "other")!;
     const text = renderScaffold(proposal, req, [{ entry: other, href: "other.html" }]);

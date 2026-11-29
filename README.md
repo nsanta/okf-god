@@ -58,7 +58,8 @@ filenames `index.md` / `log.md` / `index.html` / `log.html` (§3.1).
 [OKF-HTML v0.1 profile](docs/okf-html.html) — `<title>` plus `okf:` metas supply the metadata,
 doc slugs are the filename minus extension, an `.md`/`.html` slug collision keeps both entries
 (name-based lookup prefers the `.html` one; exact paths are unambiguous), and skills stay
-Markdown (`SKILL.md`).
+Markdown (`SKILL.md`). Markdown is the canonical OKF format; OKF-HTML is a per-document exception
+and an export target, not the default for new documents.
 
 Override roots per project or user with `.pi/okf.json` (cwd) or `~/.pi/agent/okf.json`:
 
@@ -83,7 +84,7 @@ Relative paths resolve against cwd; `~` is expanded; missing roots are skipped s
 | `okf_list`   | `kind?`                                           | Compact table: name / kind / description (80 chars) / status.                                        |
 | `okf_schema` | `type?`, `diagnostics?` | The map before searching: concept types with counts, predicates with carriers and observed from → to types, hubs, orphans, section tree. |
 | `okf_query`  | `from?`, `via?`, `direction?`, `depth?`, `current?`, `types?`, `max?`, `to?`, `impact?` | Traversal without reading bodies: a predicate-filtered neighborhood, the shortest chains between two concepts, what points at a concept, or the directory tree around it. |
-| `okf_scaffold` | `title`, `type?`, `section?`, `root?`, `name?`, `format?`, `description?`, `tags?`, `links?`, `actor?`, `write?` | Proposes a new concept from the live bundle (path, slug, type like its neighbours, the bundle's format) and renders its skeleton with honest provenance (`status: draft`, `generated.by/at`, no `verified`). Writes only on request, never overwrites; the body stays yours. |
+| `okf_scaffold` | `title`, `type?`, `section?`, `root?`, `name?`, `format?`, `description?`, `tags?`, `links?`, `actor?`, `write?` | Proposes a new concept from the live bundle (path, slug, type like its neighbours; Markdown, or OKF-HTML on request) and renders its skeleton with honest provenance (`status: draft`, `generated.by/at`, no `verified`). Writes only on request, never overwrites; the body stays yours. |
 | `okf_check`   | `path`                                            | The gate before a draft enters the bundle: required type, provenance, lifecycle values, links, predicates, name shadowing. Advisory; nothing is modified. |
 
 `okf_read` truncates long files and appends an explicit marker naming the file path so the model can
@@ -191,7 +192,8 @@ only implied: `MATCH (a:Concept {id: 'ingestion'})-[:depends_on*2]->(c) RETURN c
 
 okf-god does not write documentation; it owns the contract around it. `okf_scaffold` proposes where a
 new concept goes and what its frontmatter must say, taken from the live bundle (section tree, slug,
-the neighbours' type, the majority format), and records provenance honestly: `status: draft`,
+the neighbours' type), renders Markdown by default (OKF-HTML on request as a per-document exception),
+and records provenance honestly: `status: draft`,
 `generated: { by: pi/<model>, at }`, and never a `verified` entry. The body is a placeholder for the
 author, with links to concepts that exist. `okf_check` (`/okf-check <file>`) reads a draft the way
 okf-god will read it once cataloged and reports what a consumer would trip over: a missing `type`,

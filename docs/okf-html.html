@@ -79,8 +79,9 @@
       ends in <code>.html</code> is a concept link too
       (<code>[pi](./pi.html)</code>).</li>
     <li><strong>Mixed bundles</strong>: <code>.md</code> and <code>.html</code>
-      coexist in one catalog; format is selected per document, defaulting to
-      HTML for new docs.</li>
+      coexist in one catalog; format is selected per document. Markdown is the
+      canonical OKF format (v0.3) and the default for new docs; OKF-HTML is a
+      per-document exception, never the default.</li>
     <li><strong>Names</strong>: doc slug = filename minus extension
       (<code>pi.html</code> → <code>pi</code>); skill and agent naming rules
       are unchanged (they stay Markdown).</li>
@@ -100,7 +101,8 @@
   browsers, so treat it as a fallback, not the house style.</p>
 
   <h2>Status</h2>
-  <p>v0.1.1, 2026-11-29: rule 6 now says the linking is bidirectional (a
+  <p>v0.1.2, 2026-11-29: rule 7 makes Markdown the default for new docs and
+  OKF-HTML a per-document exception. v0.1.1, 2026-11-29: rule 6 now says the linking is bidirectional (a
   Markdown link to an <code>.html</code> concept is a concept link). v0.1,
   2026-11-24: first profile. Owner: okf-god. Changes to these rules must
   update this document and the parser tests together.</p>

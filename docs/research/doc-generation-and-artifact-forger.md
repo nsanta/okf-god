@@ -220,6 +220,12 @@ forger's own doctrine both assume.
 4. Should renderer selection be detected, configured (`.pi/okf.json`), or passed per call? The
    note recommends explicit over detected.
 
+Answers (2026-11-29): (1) Markdown is canonical; OKF-HTML is a per-document exception.
+(2) Upstream `okf-generate` owns authoring. (3) The forger stays as it is. (4) A renderer, if
+ever, is selected explicitly per call or in config. Consequences: option B is dropped, the
+scaffold defaults to Markdown (profile rule 7, v0.1.2), and the pi-elephant-goldfish `AGENTS.md`,
+which still says docs default to OKF-HTML, is left for its owner to update.
+
 ## 7. Update (2026-11-29)
 
 Option A is implemented on the branch: `okf_scaffold` (proposal and skeleton, written only on

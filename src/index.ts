@@ -865,8 +865,8 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
       root: Type.Optional(Type.String({ description: "Doc root for the concept; omit for the root with the most concepts" })),
       name: Type.Optional(Type.String({ description: "File name without extension; omit to derive it from the title" })),
       format: Type.Optional(
-        Type.Union([Type.Literal("auto"), Type.Literal("md"), Type.Literal("html")], {
-          description: "auto follows the bundle (default)",
+        Type.Union([Type.Literal("md"), Type.Literal("html")], {
+          description: "Markdown by default; html for an OKF-HTML document (a per-document exception)",
         }),
       ),
       description: Type.Optional(Type.String({ description: "One sentence about the concept" })),

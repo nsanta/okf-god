@@ -11,8 +11,8 @@
  *   concept (the catalog keeps the first of two same-named concepts);
  * - a type taken explicitly, else from the section's neighbours, else from the
  *   root, else `Reference`;
- * - a format that follows the scope (the majority format, HTML on a tie or an
- *   empty scope, as the OKF-HTML profile defaults);
+ * - Markdown, the canonical OKF format (v0.3); OKF-HTML only when asked for,
+ *   as the per-document exception the profile defines;
  * - frontmatter with honest provenance only: `status: draft`,
  *   `generated: { by, at }` and no `verified`; the body is a placeholder for
  *   the author, plus links to concepts that exist, written relative to the
@@ -23,7 +23,6 @@
 import { join, relative } from "node:path";
 import type { BundleMeta } from "./bundle.ts";
 import { RESERVED_FILENAMES, type CatalogEntry, type CatalogRoots } from "./catalog.ts";
-import { isHtmlPath } from "./htmlmeta.ts";
 
 export type ScaffoldFormat = "md" | "html";
 
@@ -40,8 +39,8 @@ export interface ScaffoldRequest {
   root?: string;
   /** File name without extension; omit to derive it from the title. */
   name?: string;
-  /** `auto` follows the scope (default). */
-  format?: "auto" | ScaffoldFormat;
+  /** Markdown by default; OKF-HTML on request, as a per-document exception. */
+  format?: ScaffoldFormat;
   description?: string;
   tags?: string[];
   /** `generated.by` actor, for example `pi/<model>`; the caller supplies its own. */
@@ -95,33 +94,6 @@ export function slugify(title: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
-}
-
-/**
- * The format to follow: the one most concepts of the section use; when the
- * section has none, the root's; when the root has none either, the
- * OKF-HTML profile default (HTML).
- */
-export function majorityFormat(
-  entries: readonly CatalogEntry[],
-  root: string,
-  section?: string,
-): ScaffoldFormat {
-  return countFormat(entries.filter((entry) => entry.root === root && (section === undefined || (entry.section ?? "") === section)))
-    ?? countFormat(entries.filter((entry) => entry.root === root))
-    ?? "html";
-}
-
-/** The majority format of a non-empty set, or undefined when it is empty. */
-function countFormat(entries: readonly CatalogEntry[]): ScaffoldFormat | undefined {
-  let markdown = 0;
-  let html = 0;
-  for (const entry of entries) {
-    if (isHtmlPath(entry.path)) html += 1;
-    else markdown += 1;
-  }
-  if (markdown === 0 && html === 0) return undefined;
-  return html > markdown ? "html" : "md";
 }
 
 function inScope(entries: readonly CatalogEntry[], root: string, section: string): CatalogEntry[] {
@@ -240,8 +212,7 @@ export function proposeScaffold(
     typeSource = "default";
   }
 
-  const format: ScaffoldFormat =
-    request.format && request.format !== "auto" ? request.format : majorityFormat(entries, root, section);
+  const format: ScaffoldFormat = request.format ?? "md";
   const path = join(root, ...segments, `${name}.${format}`);
   return {
     root,
