@@ -37,6 +37,10 @@ All notable changes to this project are documented in this file. The format is b
 - `okf_links` details report `kindSource`.
 - `okf_query` takes `from` + `to` for the chains between two concepts instead of a tuple parameter: OpenAI-compatible providers reject JSON-Schema tuple `items` (observed as a 400 from the model API under the real pi host).
 
+- `okf_scaffold`: proposes a new concept from the live bundle (section, slug, type like its neighbours, the bundle's majority format) and renders a Markdown or OKF-HTML skeleton with honest provenance (`status: draft`, `generated.by/at`, no `verified`); writes only on request and never overwrites.
+- `okf_check` and `/okf-check`: the gate before a draft enters the bundle (required type, provenance, lifecycle values, links, predicates, name shadowing); advisory, nothing modified.
+- Markdown concepts link HTML concepts (mixed bundles are bidirectional) was released in the same change set; `FRONTMATTER_RESERVED_KEYS` is exported for the gate.
+
 
 ## [0.1.1] - 2026-11-24
 

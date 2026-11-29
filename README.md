@@ -83,6 +83,8 @@ Relative paths resolve against cwd; `~` is expanded; missing roots are skipped s
 | `okf_list`   | `kind?`                                           | Compact table: name / kind / description (80 chars) / status.                                        |
 | `okf_schema` | `type?`, `diagnostics?` | The map before searching: concept types with counts, predicates with carriers and observed from → to types, hubs, orphans, section tree. |
 | `okf_query`  | `from?`, `via?`, `direction?`, `depth?`, `current?`, `types?`, `max?`, `to?`, `impact?` | Traversal without reading bodies: a predicate-filtered neighborhood, the shortest chains between two concepts, what points at a concept, or the directory tree around it. |
+| `okf_scaffold` | `title`, `type?`, `section?`, `root?`, `name?`, `format?`, `description?`, `tags?`, `links?`, `actor?`, `write?` | Proposes a new concept from the live bundle (path, slug, type like its neighbours, the bundle's format) and renders its skeleton with honest provenance (`status: draft`, `generated.by/at`, no `verified`). Writes only on request, never overwrites; the body stays yours. |
+| `okf_check`   | `path`                                            | The gate before a draft enters the bundle: required type, provenance, lifecycle values, links, predicates, name shadowing. Advisory; nothing is modified. |
 
 `okf_read` truncates long files and appends an explicit marker naming the file path so the model can
 read the rest itself.
@@ -101,6 +103,7 @@ statuses out.
 | `/okf-types [name]`| The schema: types, predicates, hubs, orphans, sections; one type or predicate in detail; `--check` adds diagnostics. |
 | `/okf-export [format] [file]` | Write the graph as json, mermaid, jsonld, ntriples or an ArcadeDB SQL script (default `./okf-graph.json`). |
 | `/okf-sync`      | Project the graph into the ArcadeDB server configured in `.pi/okf.json` (`graph.backend`). |
+| `/okf-check <file>` | Check a draft and print its findings (same as the tool). |
 | `/okf-graph`      | Bounded Mermaid `flowchart LR` of the bundle graph (degree-ranked; `--mermaid` labels typed edges). |
 | `/okf-usage`      | Per-kind distinct-usage counts for this session.                       |
 | `/okf-reload`     | Invalidate catalog + graph caches and rescan.                          |
@@ -184,6 +187,20 @@ nothing flows back into the bundle. Inside ArcadeDB the OKF `type` of a concept 
 only implied: `MATCH (a:Concept {id: 'ingestion'})-[:depends_on*2]->(c) RETURN c`.
 `scripts/arcadedb-smoke.ts` runs the whole round trip against a live server.
 
+### Contract and gate: scaffold and check
+
+okf-god does not write documentation; it owns the contract around it. `okf_scaffold` proposes where a
+new concept goes and what its frontmatter must say, taken from the live bundle (section tree, slug,
+the neighbours' type, the majority format), and records provenance honestly: `status: draft`,
+`generated: { by: pi/<model>, at }`, and never a `verified` entry. The body is a placeholder for the
+author, with links to concepts that exist. `okf_check` (`/okf-check <file>`) reads a draft the way
+okf-god will read it once cataloged and reports what a consumer would trip over: a missing `type`,
+`generated.at` without `generated.by`, a generator that verifies its own content, an unknown status, a
+malformed `stale_after`, a `superseded_by` that does not resolve, links that break, predicates nothing
+declares, a name another concept would shadow. Nothing is modified and nothing is rejected. Why
+okf-god stops at the gate instead of generating documentation:
+[docs/research/doc-generation-and-artifact-forger.md](docs/research/doc-generation-and-artifact-forger.md).
+
 ## Usage display & persistence
 
 A `belowEditor` widget shows live counts, e.g. `OKF ▸ 2 skills · 1 doc · 1 agent (this session)`,
@@ -219,7 +236,7 @@ and shows `type: unknown`.
 ## Development
 
 ```bash
-npm test          # vitest — 285 tests, 30 files
+npm test          # vitest — 312 tests, 32 files
 npm run typecheck # tsc --noEmit (strict)
 ```
 

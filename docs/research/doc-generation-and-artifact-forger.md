@@ -220,7 +220,16 @@ forger's own doctrine both assume.
 4. Should renderer selection be detected, configured (`.pi/okf.json`), or passed per call? The
    note recommends explicit over detected.
 
-## 7. Sources
+## 7. Update (2026-11-29)
+
+Option A is implemented on the branch: `okf_scaffold` (proposal and skeleton, written only on
+request) and `okf_check` / `/okf-check` (the gate). Run against the files this note cites, the gate
+reports exactly the pilot's gap (`generated.at` without `generated.by` in all three docs, and in
+`okf-html.html` itself), `architecture.md` not being a concept (no frontmatter), and one broken link
+in the companion note, since fixed. The four questions in §6 are still open and still decide the
+canonical format; the scaffold stays neutral by following each bundle's majority format.
+
+## 8. Sources
 
 - pi-artifact-forger 0.3.1: `skills/artifact-forger/SKILL.md`, `agents/artifact-forger.md`,
   `CHANGELOG.md`, `package.json` (installed at `~/.pi/agent/npm/node_modules/pi-artifact-forger`;

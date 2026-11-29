@@ -2,8 +2,8 @@
 
 Implementation notes for the okf-god pi extension: how the pieces fit, what each module owns, and
 the decisions behind the shape. The user-facing surface is documented in the
-[README](../README.md); this document verifies the design against the code (`src/`, 16 modules,
-~4700 lines).
+[README](../README.md); this document verifies the design against the code (`src/`, 18 modules,
+~6300 lines).
 
 ## Design principles
 
@@ -58,6 +58,8 @@ flowchart TB
         po["policy.ts"]
         ex["export.ts"]
         ad["arcadedb.ts"]
+        sc["scaffold.ts"]
+        ck["check.ts"]
         vo["vocabulary.ts"]
         on["ontology.ts"]
         tv["traverse.ts"]
@@ -87,6 +89,10 @@ flowchart TB
     on --> ex
     commands --> ex
     commands --> ad
+    tools --> sc
+    tools --> ck
+    on --> sc
+    eg --> ck
     gr --> ex
     tools --> on
     tools --> tv
@@ -121,8 +127,10 @@ All export names below are verified against `grep '^export' src/*.ts`.
 | `traverse.ts` | `neighborhood`, `shortestPaths`, `impact`, `treeAround`, `MAX_DEPTH`, `DEFAULT_MAX_RESULTS`, `UNTYPED_LINKS`, types `TraverseOptions`, `Reach`, `PathResult`, `TreeInfo`, `Direction` | In-memory traversal under a predicate/direction/depth/current/types filter; inverse predicates are traversed in the opposite direction; non-current concepts are traversed through but filtered from results. |
 | `export.ts` | `exportGraph`, `projection`, `uniqueConceptIds`, `conceptId`, `baseIri`, `arcadeTypeName`, `arcadeEdgeTypeName`, `sqlLiteral`, `EXPORT_FORMATS`, `EXPORT_FILE_NAMES`, `OKF_VOCAB`, `UNTYPED_EDGE`, types `ExportFormat`, `ExportInput`, `Vertex`, `ProjectionEdge`, `Projection` | One projection model (a vertex per concept with an id unique across bundle roots; one edge per source/predicate/target with occurrence counts) rendered as `json`, `mermaid`, `jsonld`, `ntriples`, `arcadedb` (SQL script). Markdown stays canonical; exports are derived and never written back. |
 | `arcadedb.ts` | `readArcadeConfig`, `syncToArcade`, `batchLines`, `ARCADEDB_TOKEN_ENV`, `ARCADEDB_PASSWORD_ENV`, types `ArcadeConfig`, `SyncResult`, `SyncDeps` | Opt-in HTTP/JSON projection into ArcadeDB: exists → create → schema (`sqlscript`) → clear → bulk NDJSON (`/api/v1/batch`). Token and password from the environment only; errors carry status and message, never the secret. Contract verified against `@arcadedb/driver` 0.4.0 and a live 26.11.1 server. |
+| `scaffold.ts` | `slugify`, `majorityFormat`, `proposeScaffold`, `renderScaffold`, `DEFAULT_TYPE`, `FRONTMATTER_PLACEHOLDER`?, types `ScaffoldRequest`, `ScaffoldProposal`, `ScaffoldFailure`, `ScaffoldResult`, `ScaffoldLink`, `ScaffoldFormat`, `TypeSource` | The contract half of documentation generation: where a new concept goes (section, slug, never a reserved or shadowed name), its type (explicit, else the section's, else the root's, else `Reference`), its format (the scope's majority, else the root's, else the OKF-HTML default), and a skeleton with honest provenance only: `status: draft`, `generated.by/at`, no `verified`, a placeholder body, links relative to the file. Renders Markdown or OKF-HTML without chrome. |
+| `check.ts` | `checkDocument`, `describeFindings`, types `Finding`, `Severity`, `CheckOptions` | The gate before a draft enters the bundle: reads the file as the catalog will (frontmatter or `okf:` metas) and reports errors (unreadable, no frontmatter, `type` required, reserved name), warnings (`generated.by` missing, invalid or self `verified` entries, unknown status, malformed `stale_after`, unresolved or misused `superseded_by`, broken links, unknown predicates, shadowed or case-twin names) and infos (no description, no `generated`, stale, links to non-concepts). Advisory only; never modifies a file. |
 | `usage.ts` | `UsageRegistry`, `isUsageEvent`, `UsageEvent`, `UsageSource`, `UsageCounts` | Session usage tracking. Events are kept newest-first; `counts()` is **distinct resources per kind** (set of `kind:name`). Sources: `okf_read`, `skill_read`, `agent_read`, `agent_spawn`. `isUsageEvent` is the defensive guard shared by deserialization and session replay; invalid payloads degrade to an empty registry. |
-| `index.ts` | default `okfGodExtension` | The factory: registers the six tools (`okf_search`, `okf_read`, `okf_links`, `okf_list`, `okf_schema`, `okf_query`), eight commands, and three event handlers; owns memoized state (catalog, vocabulary, graph, ontology), entry resolution, native activity detection, the usage widget, `/okf-export` and `/okf-sync`. |
+| `index.ts` | default `okfGodExtension` | The factory: registers the eight tools (`okf_search`, `okf_read`, `okf_links`, `okf_list`, `okf_schema`, `okf_query`, `okf_scaffold`, `okf_check`), nine commands, and three event handlers; owns memoized state (catalog, vocabulary, graph, ontology), entry resolution, native activity detection, the usage widget, `/okf-export`, `/okf-sync` and `/okf-check`. |
 
 ## Data flow: discovery → lazy load → navigation
 
@@ -278,6 +286,23 @@ flowchart TD
   referencing the same payload's ids). Verified on a live 26.11.1 server; its grammar puts
   `IF NOT EXISTS` after the type name.
 
+### Contract and gate
+
+- **Scaffold** (`src/scaffold.ts`): `proposeScaffold` decides root (explicit, else the doc root with the
+  most concepts), section (validated relative path), name (explicit, else `slugify(title)`; reserved and
+  colliding names fail with suggestions; case-only twins warn), type and format as above.
+  `renderScaffold` emits the skeleton; `okf_scaffold` resolves `links` through the catalog, writes them
+  relative to the new file, and writes the file only with `write: true`, after `stat` proves it absent;
+  a write invalidates the caches so the next call reads the new concept. The default `generated.by` is
+  `pi/<ctx.model.id>` (the session's model) or `pi/unknown`.
+- **Check** (`src/check.ts`): the same readers the graph uses (`parseFrontmatter`, `parseHtmlMeta`,
+  `extractLinkOccurrences`, `extractHtmlLinkOccurrences`, `extractRelations`, `parseLinkTitle`) applied to
+  one file against the live catalog, vocabulary and roots; targets resolve as §6 does (catalog first,
+  then the file system, so a README outside the roots is a non-concept, not a broken link). Findings
+  carry a line number where the key or the link sits.
+- The two compose with upstream `okf-generate`, which owns authoring; see
+  [doc-generation-and-artifact-forger.md](research/doc-generation-and-artifact-forger.md).
+
 
 ## Usage tracking and persistence
 
@@ -334,6 +359,8 @@ flowchart TB
 | Secrets never come from the config file | `.pi/okf.json` is committable; the ArcadeDB token/password are read from `OKF_ARCADEDB_TOKEN` / `OKF_ARCADEDB_PASSWORD` at call time. |
 | Export scripts `TRUNCATE`, sync `DELETE` | On a live server, `DELETE FROM` inside a mixed DDL+DML script resolves its type before the script's own DDL lands, so the standalone script truncates each vertex type (`UNSAFE`, not cascading); the sync deletes in a separate, polymorphic command. |
 | Concept IDs are made unique across bundles | An OKF Concept ID is bundle-relative; two roots can both hold `notes.md`, so colliding ids get their bundle directory as a prefix (`docs/notes`, `typed/notes`). |
+| Scaffold proposes, it never authors | The skeleton carries a placeholder body and only the metadata the bundle or the caller supplied; nothing is guessed (`stale_after`, sources, verification). The content remains the author's responsibility under `okf-generate` rules. |
+| The gate is advice before the fact | `okf_check` reports what a consumer would trip over, with the rule and section quoted, and modifies nothing; `error` means the file would not be a concept, `warning` that a consumer would misread it, `info` is advice. |
 
 ## pi API notes (v1.2.0, verified against the installed `.d.ts`)
 
@@ -359,7 +386,7 @@ flowchart TB
 - **Wiring** (`tests/wiring.test.ts`) installs the factory against a mock `ExtensionAPI`
   (captured tools, commands, event handlers, `appendEntry` calls, and UI calls) and drives tools,
   commands, and events end-to-end.
-- Current state: **285 tests green across 30 files** (`npm test`), and `npm run typecheck`
+- Current state: **312 tests green across 32 files** (`npm test`), and `npm run typecheck`
   (`tsc --noEmit`, strict) is clean.
 - Known non-blocking advisories from the approved native review — all informational, tracked as
   follow-up hygiene (line numbers as of this revision):

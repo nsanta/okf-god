@@ -12,7 +12,7 @@ generated: { by: "pi-agent/okf-god-research", at: "2026-11-25T15:09:42Z" }
 *Research note. Status: **draft**, agent-written, not human-reviewed. Local evidence was gathered on
 2026-11-25 against `main` @ `70f9290`; upstream sources are listed in [§9](#9-sources). The
 current design it builds on is [architecture.md](../architecture.md) and the
-[README](../README.md).*
+[README](../../README.md).*
 
 ## 0. Summary
 
@@ -437,7 +437,7 @@ flowchart TB
 - Occurrence-preserving, carrier-aware `GraphEdge`; PGM and #101 titles; HTML `rel`.
 - `ontology.ts` with L0 discovery; `traverse.ts` with query, path, impact, hubs, tree relations.
 - `okf_query`, `okf_schema`, `okf_links` `type?`, typed `/okf-graph`, `/okf-types`.
-- Bench suites from §5.7; update [architecture.md](../architecture.md) and the [README](../README.md).
+- Bench suites from §5.7; update [architecture.md](../architecture.md) and the [README](../../README.md).
 
 ### Phase 2 — Declared vocabulary and grounding
 
