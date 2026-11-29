@@ -7,8 +7,8 @@
  * event handlers only; the catalog and link graph are built on first use or
  * after session_start, never in the factory body.
  */
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { mkdir, stat, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type {
   ExtensionAPI,
   ExtensionContext,
@@ -19,6 +19,7 @@ import type {
 import { Type } from "typebox";
 import { extractCatalogPaths } from "./bash-paths.ts";
 import { readArcadeConfig, syncToArcade } from "./arcadedb.ts";
+import { checkDocument, describeFindings, type Finding } from "./check.ts";
 import { readBundleMetaAll, type BundleMeta } from "./bundle.ts";
 import {
   CatalogCache,
@@ -41,6 +42,7 @@ import { GraphPopupComponent } from "./graph-popup.ts";
 import { parseFrontmatter } from "./frontmatter.ts";
 import { readResource } from "./reader.ts";
 import { EXPORT_FILE_NAMES, EXPORT_FORMATS, exportGraph, type ExportFormat, type ExportInput } from "./export.ts";
+import { proposeScaffold, renderScaffold, type ScaffoldLink, type ScaffoldRequest } from "./scaffold.ts";
 import { isCurrent, replacementFor } from "./policy.ts";
 import { configExclude, loadConfig, resolveRoots, type OkfConfig } from "./roots.ts";
 import { resolveCatalogEntry } from "./resolve.ts";
@@ -832,6 +834,168 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     };
   }
 
+  // --- contract and gate: scaffold a concept, check a draft -----------------
+
+  /** Resolve a link query (path, display form, or name) to a catalog entry. */
+  async function resolveLinkTarget(query: string): Promise<CatalogEntry | undefined> {
+    const state = await ensureCatalog();
+    const byPath = resolveCatalogEntry(state.entries, { path: query });
+    if (!("error" in byPath)) return byPath;
+    const byName = resolveCatalogEntry(state.entries, { name: query });
+    return "error" in byName ? undefined : byName;
+  }
+
+  pi.registerTool({
+    name: "okf_scaffold",
+    label: "OKF Scaffold",
+    description:
+      "Propose a new OKF concept from the live bundle and get its skeleton: where it goes (section and a slug from the title), " +
+      "its type (explicit, else like its section's neighbours), its format (the bundle's majority), and frontmatter with honest " +
+      "provenance (status draft, generated.by/at, no verified) plus links to existing concepts. Returns the text; with write it " + // eslint-disable-line
+      "creates the file and never overwrites. The body stays yours to write, from sources.",
+    promptSnippet: "Scaffold a new OKF concept (path, type, provenance, links) before writing its body",
+    promptGuidelines: [
+      "Write the body yourself from sources and cite them in `sources`; never add `verified` to content you generated.",
+      "After writing, run okf_check on the file and fix what it reports.",
+    ],
+    parameters: Type.Object({
+      title: Type.String({ description: "Display title; also the source of the file name when name is omitted" }),
+      type: Type.Optional(Type.String({ description: "OKF type; omit to follow the section's neighbours" })),
+      section: Type.Optional(Type.String({ description: "Directory inside the doc root (e.g. \"runbooks\"); omit for the root" })),
+      root: Type.Optional(Type.String({ description: "Doc root for the concept; omit for the root with the most concepts" })),
+      name: Type.Optional(Type.String({ description: "File name without extension; omit to derive it from the title" })),
+      format: Type.Optional(
+        Type.Union([Type.Literal("auto"), Type.Literal("md"), Type.Literal("html")], {
+          description: "auto follows the bundle (default)",
+        }),
+      ),
+      description: Type.Optional(Type.String({ description: "One sentence about the concept" })),
+      tags: Type.Optional(Type.Array(Type.String(), { description: "Tags" })),
+      links: Type.Optional(
+        Type.Array(Type.String(), { description: "Names or paths of existing concepts to link from the Related section" }),
+      ),
+      actor: Type.Optional(Type.String({ description: "generated.by actor; defaults to pi/<model>" })),
+      write: Type.Optional(Type.Boolean({ description: "Create the file (refuses to overwrite); default returns the skeleton only" })),
+    }),
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      try {
+        const [state, vocabulary] = await Promise.all([ensureCatalog(), ensureVocabulary()]);
+        void vocabulary;
+        const request: ScaffoldRequest = {
+          title: params.title,
+          type: params.type,
+          section: params.section,
+          root: params.root,
+          name: params.name,
+          format: params.format,
+          description: params.description,
+          tags: params.tags,
+          actor: params.actor ?? (ctx.model?.id ? `pi/${ctx.model.id}` : "pi/unknown"),
+        };
+        const proposal = proposeScaffold(state.entries, state.roots, state.bundles, request);
+        if ("error" in proposal) {
+          const suggestions = proposal.suggestions?.length ? `\nSuggestions: ${proposal.suggestions.join(", ")}` : "";
+          return textResult(`${proposal.error}${suggestions}`, { error: proposal.error, suggestions: proposal.suggestions ?? [], written: false });
+        }
+
+        const links: ScaffoldLink[] = [];
+        const unresolvedLinks: string[] = [];
+        for (const query of params.links ?? []) {
+          const entry = await resolveLinkTarget(query.trim());
+          if (!entry) {
+            unresolvedLinks.push(query);
+            continue;
+          }
+          const href = relative(dirname(proposal.path), entry.path).split(sep).join("/");
+          links.push({ entry, href });
+        }
+
+        const text = renderScaffold(proposal, request, links);
+        const details = {
+          written: false,
+          path: proposal.path,
+          format: proposal.format,
+          type: proposal.type,
+          typeSource: proposal.typeSource,
+          warnings: proposal.warnings,
+          unresolvedLinks,
+        };
+        const header = [
+          `Proposed ${proposal.format === "html" ? "OKF-HTML" : "Markdown"} concept at ${proposal.path}`,
+          `type: ${proposal.type} (${proposal.typeSource}) · section: ${proposal.section || "(root)"} · format: ${proposal.format}`,
+          ...proposal.warnings.map((warning) => `note: ${warning}`),
+          ...(unresolvedLinks.length ? [`not linked (not in the catalog): ${unresolvedLinks.join(", ")}`] : []),
+          params.write ? "" : "(not written; pass write: true to create it, then fill the body)",
+          "",
+        ].filter((line, index, all) => !(line === "" && index === all.length - 1));
+        if (!params.write) return textResult([...header, text].join("\n"), details);
+
+        try {
+          await stat(proposal.path);
+          const error = `Refusing to write ${proposal.path}: it already exists. okf-god never overwrites a concept.`;
+          return textResult(error, { ...details, error });
+        } catch {
+          // absent: safe to create
+        }
+        await mkdir(dirname(proposal.path), { recursive: true });
+        await writeFile(proposal.path, text, "utf8");
+        invalidateCaches();
+        return textResult(
+          [...header, `Wrote ${proposal.path} as a draft (unverified). Fill the body from sources, then run okf_check on it.`].join("\n"),
+          { ...details, written: true },
+        );
+      } catch (error) {
+        warn(ctx, error);
+        return textResult(`okf_scaffold failed: ${error instanceof Error ? error.message : String(error)}`, { error: String(error) });
+      }
+    },
+  });
+
+  pi.registerTool({
+    name: "okf_check",
+    label: "OKF Check",
+    description:
+      "Check a documentation draft before it enters the bundle, the way okf-god will read it once cataloged: required type, " +
+      "honest provenance (generated.by/at, verified entries, self-verification), lifecycle values (status, stale_after, superseded_by), " +
+      "links that resolve, predicates the vocabulary declares, and a name the catalog will not shadow. Advisory: nothing is modified.",
+    promptSnippet: "Check an OKF draft for provenance, lifecycle and link problems before committing it",
+    parameters: Type.Object({
+      path: Type.String({ description: "File path of the draft (absolute, or relative to the working directory)" }),
+    }),
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      try {
+        const [state, vocabulary] = await Promise.all([ensureCatalog(), ensureVocabulary()]);
+        const file = isAbsolute(params.path) ? params.path : resolve(cwd, params.path);
+        const findings = await checkDocument(file, {
+          entries: state.entries,
+          roots: state.roots,
+          bundles: state.bundles,
+          vocabulary,
+        });
+        const display = relative(cwd, file);
+        const text = describeFindings(display.length > 0 && !display.startsWith("..") ? display : file, findings);
+        return textResult(text, {
+          findings,
+          ok: !findings.some((finding: Finding) => finding.severity !== "info"),
+        });
+      } catch (error) {
+        warn(ctx, error);
+        return textResult(`okf_check failed: ${error instanceof Error ? error.message : String(error)}`, { error: String(error) });
+      }
+    },
+  });
+
+  async function checkText(fileArg: string): Promise<{ text: string; needsAttention: boolean }> {
+    const [state, vocabulary] = await Promise.all([ensureCatalog(), ensureVocabulary()]);
+    const file = isAbsolute(fileArg) ? fileArg : resolve(cwd, fileArg);
+    const findings = await checkDocument(file, { entries: state.entries, roots: state.roots, bundles: state.bundles, vocabulary });
+    const display = relative(cwd, file);
+    return {
+      text: describeFindings(display.length > 0 && !display.startsWith("..") ? display : file, findings),
+      needsAttention: findings.some((finding) => finding.severity !== "info"),
+    };
+  }
+
   // --- commands -------------------------------------------------------------
 
   const kindCompletions = (prefix: string) => {
@@ -1008,6 +1172,23 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
           return;
         }
         ctx.ui.notify(boundText(describeOntology(ontology, { type: trimmed || undefined })), "info");
+      } catch (error) {
+        warn(ctx, error);
+      }
+    },
+  });
+
+  pi.registerCommand("okf-check", {
+    description: "Check a documentation draft before it enters the bundle: /okf-check <file>",
+    handler: async (args, ctx) => {
+      const target = args.trim();
+      if (!target) {
+        ctx.ui.notify("Usage: /okf-check <file>", "warning");
+        return;
+      }
+      try {
+        const result = await checkText(target);
+        ctx.ui.notify(boundText(result.text), result.needsAttention ? "warning" : "info");
       } catch (error) {
         warn(ctx, error);
       }

@@ -99,7 +99,7 @@ const firstLine = (result: any): string => result.content[0].text.split("\n")[0]
 describe("okf-god wiring", () => {
   it("registers tools, commands, and lifecycle handlers lazily (no scans in the factory body)", async () => {
     const { tools, commands, handlers } = await setup();
-    for (const name of ["okf_search", "okf_read", "okf_links", "okf_list", "okf_query", "okf_schema"]) {
+    for (const name of ["okf_search", "okf_read", "okf_links", "okf_list", "okf_query", "okf_schema", "okf_scaffold", "okf_check"]) {
       expect(tools.get(name)?.parameters).toBeDefined();
       expect(tools.get(name)?.label).toBeTypeOf("string");
     }
@@ -112,6 +112,7 @@ describe("okf-god wiring", () => {
       "okf-types",
       "okf-export",
       "okf-sync",
+      "okf-check",
     ]) {
       expect(commands.get(name)?.handler).toBeTypeOf("function");
     }
@@ -841,5 +842,78 @@ describe("okf-god wiring", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  // --- contract and gate: scaffold a concept, check a draft ---
+
+  it("okf_scaffold proposes a skeleton from the live bundle and writes it only when asked, never over", async () => {
+    const { tools } = await setup();
+    const dry = await tools
+      .get("okf_scaffold")
+      .execute(
+        "id",
+        { title: "Rollback runbook", type: "Playbook", section: "guides", description: "How to roll back.", links: ["runbook"], actor: "pi/test" },
+        undefined,
+        undefined,
+        mockCtx(),
+      );
+    const text = dry.content[0].text as string;
+    expect(dry.details.written).toBe(false);
+    expect(dry.details.path).toBe(join(CWD, "docs/guides/rollback-runbook.md"));
+    expect(text).toContain("type: Playbook");
+    expect(text).toContain("status: draft");
+    expect(text).toContain('generated: { by: "pi/test", at: "');
+    expect(text).toContain("[Runbook](../runbook.md) — Operational runbook.");
+    expect(text).not.toContain("verified");
+    expect(existsSync(join(CWD, "docs/guides/rollback-runbook.md"))).toBe(false);
+
+    const written = await tools
+      .get("okf_scaffold")
+      .execute("id", { title: "Rollback runbook", type: "Playbook", section: "guides", write: true, actor: "pi/test" }, undefined, undefined, mockCtx());
+    expect(written.details.written).toBe(true);
+    expect(existsSync(join(CWD, "docs/guides/rollback-runbook.md"))).toBe(true);
+    // The catalog was invalidated, so the next call reads the new concept as it will be: draft, unverified.
+    const read = await tools.get("okf_read").execute("id", { name: "rollback-runbook" }, undefined, undefined, mockCtx());
+    expect(read.content[0].text).toContain("status: draft");
+    expect(read.content[0].text).toContain("trust: unverified");
+
+    const again = await tools
+      .get("okf_scaffold")
+      .execute("id", { title: "Rollback runbook", section: "guides", write: true }, undefined, undefined, mockCtx());
+    expect(again.details.written).toBe(false);
+    expect(again.details.error).toMatch(/already exists/);
+  });
+
+  it("okf_scaffold suggests alternatives on a collision and names the model in generated.by by default", async () => {
+    const { tools } = await setup();
+    const clash = await tools.get("okf_scaffold").execute("id", { title: "Runbook" }, undefined, undefined, mockCtx());
+    expect(clash.details.error).toMatch(/runbook/);
+    expect(clash.details.suggestions.length).toBeGreaterThan(0);
+    const proposed = await tools.get("okf_scaffold").execute("id", { title: "Fresh notes" }, undefined, undefined, mockCtx());
+    expect(proposed.content[0].text).toMatch(/generated: \{ by: "pi\/unknown", at: "\d{4}-/);
+    // The type follows the section's neighbours; the proposal says which and why.
+    expect(proposed.content[0].text).toMatch(/type: \w+ \((section-majority|root-majority|default)\)/);
+  });
+
+  it("okf_check reports a draft's findings and /okf-check prints them", async () => {
+    write("docs/draft.md", "---\ntype: Guide\ngenerated: { at: 2026-11-01T00:00:00Z }\n---\nSee [ghost](./ghost.md).\n");
+    write("docs/fine.md", "---\ntype: Guide\ndescription: Fine.\ngenerated: { by: pi/test, at: 2026-11-01T00:00:00Z }\n---\nSee [runbook](./runbook.md).\n");
+    const { tools, commands } = await setup();
+
+    const result = await tools.get("okf_check").execute("id", { path: join(CWD, "docs/draft.md") }, undefined, undefined, mockCtx());
+    const text = result.content[0].text as string;
+    expect(text).toContain("generated-by-missing");
+    expect(text).toContain("link-broken");
+    expect(result.details.findings.map((f: any) => f.code)).toContain("generated-by-missing");
+
+    const ctx = mockCtx();
+    await commands.get("okf-check")!.handler("docs/draft.md", ctx);
+    expect(ctx.ui.notify).toHaveBeenCalledWith(expect.stringContaining("link-broken"), "warning");
+
+    const ok = await tools.get("okf_check").execute("id", { path: join(CWD, "docs/fine.md") }, undefined, undefined, mockCtx());
+    expect(ok.content[0].text).toMatch(/^OK: no findings/);
+    const clean = mockCtx();
+    await commands.get("okf-check")!.handler("docs/fine.md", clean);
+    expect(clean.ui.notify).toHaveBeenCalledWith(expect.stringMatching(/^OK: no findings/), "info");
   });
 });
