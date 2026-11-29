@@ -1,3 +1,11 @@
+---
+type: Architecture
+title: Architecture
+description: "Implementation notes for the okf-god pi extension: how the pieces fit, what each module owns, and the decisions behind the shape."
+tags: [architecture, design]
+generated: { by: "pi/glm-5.4", at: "2026-11-29T03:52:39Z" }
+---
+
 # Architecture
 
 Implementation notes for the okf-god pi extension: how the pieces fit, what each module owns, and

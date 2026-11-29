@@ -178,8 +178,11 @@ describe("parseHtmlMeta", () => {
     expect(result.data.type).toBe("doc");
     expect(result.data.resource).toBe("okf-html-profile");
     expect(result.data.status).toBe("stable");
-    expect(result.data.stale_after).toBe("2027-05-24");
-    expect(result.data["generated.at"]).toBe("2026-11-24T14:35:00Z");
+    // Honest provenance, as the profile now models it: an actor and the last
+    // meaningful change, and no stale_after without a known review cycle.
+    expect(result.data.stale_after).toBeUndefined();
+    expect(result.data["generated.by"]).toBe("pi/glm-5.4");
+    expect(result.data["generated.at"]).toBe("2026-11-29T03:27:21Z");
     expect(result.data.tags).toEqual(["okf", "format", "okf-god"]);
     expect(result.body).toContain("<h1>OKF-HTML v0.1 Profile</h1>");
     expect(result.body).toContain("<h2>Rules</h2>");
