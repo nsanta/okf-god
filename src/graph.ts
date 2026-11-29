@@ -521,7 +521,8 @@ export const RELATION_KEYS: readonly string[] = ["relations", "relationships"];
  * Keys that are OKF's own or already read as path fields: never read again
  * as a flat relation, so `resource: /tables/x.md` yields one edge, not two.
  */
-const RESERVED_KEYS: ReadonlySet<string> = new Set([
+/** Frontmatter keys never read as a flat relation (OKF's own and the relation lists). */
+export const FRONTMATTER_RESERVED_KEYS: ReadonlySet<string> = new Set([
   "type",
   "title",
   "description",
@@ -553,7 +554,7 @@ export function extractFlatRelations(
 ): RelationSeed[] {
   const seeds: RelationSeed[] = [];
   for (const [key, value] of Object.entries(data)) {
-    if (RESERVED_KEYS.has(key)) continue;
+    if (FRONTMATTER_RESERVED_KEYS.has(key)) continue;
     const kind = normalizePredicate(key);
     if (!isKnownPredicate(vocabulary, kind)) continue;
     for (const item of listOf(value)) {
