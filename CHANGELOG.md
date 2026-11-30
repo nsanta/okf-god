@@ -1,21 +1,12 @@
-# Changelog
-
-All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-
-## [Unreleased]
-
-### Changed
-
-- The npm package is named `pi-okf-god` (`pi install npm:pi-okf-god`), following the `pi-` prefix of pi packages; it was never published under the old name `okf-god`.
-- `okf_scaffold` renders Markdown by default, the canonical OKF format; OKF-HTML only on request. OKF-HTML profile rule 7 and its status (v0.1.2) follow.
-- OKF v0.3 §5.3: trust tiers count only verification events at or after `generated.at`; every `verified` entry needs `by` and `at` (§5.2). Tiers can only go down.
-- OKF v0.3 §5.4: only `stable` and `draft` are current; any other status is kept as written and marked `(not current)`; `okf_search` gains `current: true`.
-- OKF v0.3 §5.5: a `stale_after` that cannot be parsed is treated as not fresh and reported as malformed.
-- Link extraction is CommonMark-shaped (§6.1): inline, reference-style (full, collapsed, shortcut) links; `<angle>` destinations and percent-escapes decoded; fenced code, inline code and images hold no links.
+## [0.1.2] - 2026-11-30
 
 ### Fixed
 
-- Mixed bundles link in both directions: a Markdown concept linking an `.html` concept (`[pi](./pi.html)`) is a graph edge; previously only `.md` targets counted from Markdown sources (OKF-HTML v0.1 rule 6).
+- Packaging: `scripts/` ships with the package, so `scripts/arcadedb-smoke.ts` (referenced by the README) is present after `pi install`; the repository's manual test fixture `docs/testing/` is no longer published.
+
+## [0.1.1] - 2026-11-30
+
+First release on npm, as `pi-okf-god` (never published under `okf-god`). It contains everything below, including the reader fix that carried this version number locally on 2026-11-24.
 
 ### Added
 
@@ -43,12 +34,19 @@ All notable changes to this project are documented in this file. The format is b
 - `okf_check` and `/okf-check`: the gate before a draft enters the bundle (required type, provenance, lifecycle values, links, predicates, name shadowing); advisory, nothing modified.
 - Markdown concepts link HTML concepts (mixed bundles are bidirectional) was released in the same change set; `FRONTMATTER_RESERVED_KEYS` is exported for the gate.
 
+### Changed
 
-## [0.1.1] - 2026-11-24
+- The npm package is named `pi-okf-god` (`pi install npm:pi-okf-god`), following the `pi-` prefix of pi packages; it was never published under the old name `okf-god`.
+- `okf_scaffold` renders Markdown by default, the canonical OKF format; OKF-HTML only on request. OKF-HTML profile rule 7 and its status (v0.1.2) follow.
+- OKF v0.3 §5.3: trust tiers count only verification events at or after `generated.at`; every `verified` entry needs `by` and `at` (§5.2). Tiers can only go down.
+- OKF v0.3 §5.4: only `stable` and `draft` are current; any other status is kept as written and marked `(not current)`; `okf_search` gains `current: true`.
+- OKF v0.3 §5.5: a `stale_after` that cannot be parsed is treated as not fresh and reported as malformed.
+- Link extraction is CommonMark-shaped (§6.1): inline, reference-style (full, collapsed, shortcut) links; `<angle>` destinations and percent-escapes decoded; fenced code, inline code and images hold no links.
 
 ### Fixed
 
 - Reader: drop UI-chrome element content (nav, buttons, controls) from the readable text extracted for `.html` OKF-HTML sources.
+- Mixed bundles link in both directions: a Markdown concept linking an `.html` concept (`[pi](./pi.html)`) is a graph edge; previously only `.md` targets counted from Markdown sources (OKF-HTML v0.1 rule 6).
 
 ## [0.1.0] - 2026-11-24
 

@@ -1,6 +1,6 @@
 {
   "name": "pi-okf-god",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Pi extension: OKF-format skills, docs, and agents catalog with requirement-based lazy loading and usage display.",
   "type": "module",
   "keywords": ["pi-package", "pi", "pi-coding-agent", "okf", "skills", "knowledge-catalog", "lazy-loading"],
@@ -12,6 +12,8 @@
   "files": [
     "src",
     "docs",
+    "!docs/testing",
+    "scripts",
     "CHANGELOG.md"
   ],
   "main": "src/index.ts",
