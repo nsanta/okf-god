@@ -1,9 +1,23 @@
 {
   "name": "pi-okf-god",
-  "version": "0.1.2",
-  "description": "Pi extension: OKF-format skills, docs, and agents catalog with requirement-based lazy loading and usage display.",
+  "version": "0.1.3",
+  "description": "Pi extension: an OKF v0.3 knowledge catalog with a typed knowledge graph, an emergent ontology, predicate traversal, a scaffold/check gate for documentation, exports and an ArcadeDB projection.",
   "type": "module",
-  "keywords": ["pi-package", "pi", "pi-coding-agent", "okf", "skills", "knowledge-catalog", "lazy-loading"],
+  "keywords": [
+    "pi-package",
+    "pi",
+    "pi-coding-agent",
+    "okf",
+    "okf-god",
+    "open-knowledge-format",
+    "knowledge-graph",
+    "ontology",
+    "knowledge-catalog",
+    "lazy-loading"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -13,6 +27,7 @@
     "src",
     "docs",
     "!docs/testing",
+    "!docs/research",
     "scripts",
     "CHANGELOG.md"
   ],
@@ -33,7 +48,7 @@
     "typebox": "*"
   },
   "devDependencies": {
-    "@earendil-works/pi-coding-agent": "1.2.0",
+    "@earendil-works/pi-coding-agent": "1.7.0",
     "@types/node": "^22.10.0",
     "typescript": "^5.7.0",
     "vitest": "^2.1.0"

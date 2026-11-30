@@ -15,6 +15,11 @@
  *   ARCADEDB_URL=http://localhost:2480 ARCADEDB_USER=root ARCADEDB_PASSWORD=… \
  *     node --experimental-strip-types scripts/arcadedb-smoke.ts [workspace-dir]
  *
+ *   From an installed package, Node refuses to strip types under node_modules; use the
+ *   TypeScript loader pi ships instead:
+ *   ~/.pi/agent/npm/node_modules/.bin/tsx \
+ *     ~/.pi/agent/npm/node_modules/pi-okf-god/scripts/arcadedb-smoke.ts [workspace-dir]
+ *
  * Secrets come from the environment only; nothing here is written to disk.
  */
 import { join } from "node:path";

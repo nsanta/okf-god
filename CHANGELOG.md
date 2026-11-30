@@ -1,3 +1,15 @@
+## [0.1.3] - 2026-11-30
+
+### Changed
+
+- Prompt cost: `okf_scaffold` and `okf_check` are registered `deferred` (declared only when activated with `--tools +name`, the `defaultTools` setting, or `tool_search`); every tool description was shortened. The six declared tools cost about 1,060 tokens per request, down from about 1,930, and the sizes are pinned by a test.
+- The npm tarball no longer includes `docs/research/` (draft research notes with local paths); the README and architecture links to them now point at GitHub.
+- The package description and keywords mention the knowledge graph and ontology; `engines.node >= 20` is declared; the pi devDependency matches the host (1.7.0).
+
+### Fixed
+
+- README: the ArcadeDB smoke script cannot run with `node --experimental-strip-types` from an installed package (Node refuses type stripping under `node_modules`); the documented command now uses the TypeScript loader pi ships.
+
 ## [0.1.2] - 2026-11-30
 
 ### Fixed

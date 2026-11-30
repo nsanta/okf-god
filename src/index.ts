@@ -264,21 +264,16 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     name: "okf_search",
     label: "OKF Search",
     description:
-      "Search the OKF knowledge catalog (skills, docs, agents) by keyword. " +
-      "Returns ranked entries with status and trust signals.",
-    promptSnippet: "Search the OKF catalog of skills, docs, and agents before reading resources",
+      "Search the OKF knowledge catalog (skills, docs, agents) by keyword; returns ranked entries with status and trust signals.",
+    promptSnippet: "Search the OKF catalog before reading resources",
     promptGuidelines: [
-      "Use okf_search to discover OKF resources, then okf_read to load one.",
-      "Prefer human-reviewed resources over unverified ones; check the stale flag.",
+      "okf_search to discover, okf_read to load; okf_schema maps the whole catalog first.",
     ],
     parameters: Type.Object({
-      query: Type.String({ description: "Keywords to search for (e.g. 'deploy bigquery')" }),
+      query: Type.String({ description: "Keywords (e.g. 'deploy bigquery')" }),
       kind: Type.Optional(kindSchema),
       current: Type.Optional(
-        Type.Boolean({
-          description:
-            "Only current knowledge: status stable or draft (OKF v0.3 §5.4). Deprecated and unknown statuses are left out.",
-        }),
+        Type.Boolean({ description: "Only current concepts: status stable or draft (OKF v0.3 §5.4)" }),
       ),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -317,20 +312,13 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     name: "okf_read",
     label: "OKF Read",
     description:
-      "Read an OKF resource by path or unique name. Returns the content with a frontmatter " +
-      "summary (type, resource, status, trust tier, staleness, source count) and its link " +
-      "graph neighborhood so you can navigate to related resources.",
+      "Read an OKF resource by path or unique name: the content with a frontmatter summary (type, status, trust tier, " +
+      "staleness, sources, replaced-by) and its link neighborhood.",
     promptSnippet: "Load an OKF resource with trust/lifecycle signals and related links",
     parameters: Type.Object({
-      path: Type.Optional(
-        Type.String({ description: "Exact resource file path (from okf_search)" }),
-      ),
-      name: Type.Optional(
-        Type.String({ description: "Unique resource name (alternative to path)" }),
-      ),
-      maxChars: Type.Optional(
-        Type.Number({ description: "Maximum characters of body content to return" }),
-      ),
+      path: Type.Optional(Type.String({ description: "Exact resource file path (from okf_search)" })),
+      name: Type.Optional(Type.String({ description: "Unique resource name (alternative to path)" })),
+      maxChars: Type.Optional(Type.Number({ description: "Maximum characters of body content to return" })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       try {
@@ -457,24 +445,20 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     name: "okf_links",
     label: "OKF Links",
     description:
-      "List resources graph-linked to an OKF resource (OKF §6): outgoing links, backlinks, or " +
-      "both. Broken links are marked, never rejected.",
+      "List resources graph-linked to an OKF resource (OKF §6): outgoing links, backlinks, or both; broken links are marked, never rejected.",
     promptSnippet: "Navigate the OKF link graph around a resource",
     parameters: Type.Object({
       path: Type.Optional(Type.String({ description: "Exact resource file path" })),
-      name: Type.Optional(
-        Type.String({ description: "Unique resource name (alternative to path)" }),
-      ),
+      name: Type.Optional(Type.String({ description: "Unique resource name (alternative to path)" })),
       direction: Type.Optional(
         Type.Union([Type.Literal("out"), Type.Literal("back"), Type.Literal("both")], {
-          description: "Which links to list (default: both)",
+          description: "Which links (default both)",
         }),
       ),
-      max: Type.Optional(Type.Number({ description: "Maximum links per direction (default 10)" })),
+      max: Type.Optional(Type.Number({ description: "Maximum per direction (default 10)" })),
       type: Type.Optional(
         Type.String({
-          description:
-            "Only edges carrying this predicate (e.g. depends_on, superseded_by); \"link\" for untyped links only",
+          description: "Predicate to keep (e.g. depends_on, superseded_by); \"link\" = untyped links only",
         }),
       ),
     }),
@@ -542,8 +526,7 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "okf_list",
     label: "OKF List",
-    description:
-      "List cataloged OKF resources (optionally one kind) as a compact table with status.",
+    description: "List cataloged OKF resources (optionally one kind) as a compact table with status.",
     promptSnippet: "List available OKF skills, docs, and agents",
     parameters: Type.Object({
       kind: Type.Optional(kindSchema),
@@ -590,19 +573,15 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     name: "okf_schema",
     label: "OKF Schema",
     description:
-      "Show the shape of the OKF knowledge base before searching: which concept types exist (OKF `type` values with counts), " +
-      "which predicates connect them and through what carrier, the most connected concepts (hubs), concepts without any edge, " +
-      "and the section tree. Pass `type` to describe one type or predicate.",
-    promptSnippet: "Map the OKF knowledge base (types, predicates, hubs) before reading resources",
+      "Map the OKF knowledge base before searching: concept types with counts, predicates with their carriers and " +
+      "from → to types, hubs, orphans, and the section tree. Pass `type` to describe one type or predicate.",
+    promptSnippet: "Map the OKF knowledge base (types, predicates, hubs) before reading",
     parameters: Type.Object({
       type: Type.Optional(
-        Type.String({ description: "Name of one OKF type or predicate to describe; omit for the overview" }),
+        Type.String({ description: "One OKF type or predicate to describe; omit for the overview" }),
       ),
       diagnostics: Type.Optional(
-        Type.Boolean({
-          description:
-            "Also list advisory diagnostics: predicates in use that nothing declares, edges that violate a declared from/to type",
-        }),
+        Type.Boolean({ description: "Also list advisory diagnostics (undeclared predicates, direction violations)" }),
       ),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -657,42 +636,31 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     name: "okf_query",
     label: "OKF Query",
     description:
-      "Query the OKF knowledge graph without reading bodies: what a concept reaches through one predicate " +
-      "(`from` + `via`, e.g. depends_on, superseded_by, references; \"link\" for untyped links; \"tree\" for the directory " +
-      `hierarchy around it), the shortest chains between two concepts (\`from\` + \`to\`), or what points at a concept (` +
-      "`impact`). Results carry the predicate, its carrier, and the asserting line.",
-    promptSnippet: "Traverse OKF concept relations by predicate instead of reading bodies",
+      "Query the OKF knowledge graph without reading bodies: what a concept reaches through a predicate (`from` + " +
+      "`via`; \"link\" = untyped, \"tree\" = hierarchy), the shortest chains between two " +
+      "concepts (`from` + `to`), or what points at a concept (`impact`).",
+    promptSnippet: "Traverse OKF relations by predicate instead of reading bodies",
     parameters: Type.Object({
-      from: Type.Optional(Type.String({ description: "Starting concept: path or name" })),
+      from: Type.Optional(Type.String({ description: "Start: path or name" })),
+      to: Type.Optional(Type.String({ description: "Second concept: with from, chains between them" })),
       via: Type.Optional(
         Type.String({
           description:
-            "Predicate to follow (depends_on, superseded_by, references, …), \"link\" for untyped links only, \"tree\" for the section hierarchy; omit for every edge",
+            "Predicate (depends_on, superseded_by…); \"link\" = untyped; \"tree\" = hierarchy; omit = all",
         }),
       ),
       direction: Type.Optional(
         Type.Union([Type.Literal("out"), Type.Literal("in"), Type.Literal("both")], {
-          description: "Which edges to follow (default both)",
+          description: "default both",
         }),
       ),
-      depth: Type.Optional(Type.Number({ description: `Hops, 1 to ${MAX_DEPTH} (default 1)` })),
+      depth: Type.Optional(Type.Number({ description: `Hops 1-${MAX_DEPTH} (default 1)` })),
       current: Type.Optional(
-        Type.Boolean({
-          description: "Keep only current concepts in the results, status stable or draft (default true)",
-        }),
+        Type.Boolean({ description: "Current concepts only (default true)" }),
       ),
-      types: Type.Optional(
-        Type.Array(Type.String(), { description: "Keep only concepts whose OKF type is listed" }),
-      ),
-      max: Type.Optional(Type.Number({ description: "Maximum results (default 20)" })),
-      to: Type.Optional(
-        Type.String({
-          description: "Second concept (path or name): with `from`, the shortest chains between them",
-        }),
-      ),
-      impact: Type.Optional(
-        Type.String({ description: "Concept (path or name): what points at it, transitively" }),
-      ),
+      types: Type.Optional(Type.Array(Type.String(), { description: "Only these OKF types" })),
+      max: Type.Optional(Type.Number({ description: "Max results (default 20)" })),
+      impact: Type.Optional(Type.String({ description: "Concept: what points at it" })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       try {
@@ -848,34 +816,35 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "okf_scaffold",
     label: "OKF Scaffold",
+    // Deferred: not declared until activated (--tools +okf_scaffold, defaultTools, tool_search).
+    exposure: "deferred",
     description:
-      "Propose a new OKF concept from the live bundle and get its skeleton: where it goes (section and a slug from the title), " +
-      "its type (explicit, else like its section's neighbours), its format (the bundle's majority), and frontmatter with honest " +
-      "provenance (status draft, generated.by/at, no verified) plus links to existing concepts. Returns the text; with write it " + // eslint-disable-line
-      "creates the file and never overwrites. The body stays yours to write, from sources.",
-    promptSnippet: "Scaffold a new OKF concept (path, type, provenance, links) before writing its body",
+      "Propose a new OKF concept from the live bundle and render its skeleton: where it goes (section, slug from the " +
+      "title), its type (explicit, else like its neighbours), and frontmatter with honest provenance (status draft, " +
+      "generated.by/at, no verified) plus links to existing concepts. With `write`, creates the file and never " +
+      "overwrites. The body stays yours.",
+    promptSnippet: "Scaffold a new OKF concept before writing its body",
     promptGuidelines: [
-      "Write the body yourself from sources and cite them in `sources`; never add `verified` to content you generated.",
-      "After writing, run okf_check on the file and fix what it reports.",
+      "Write the body from sources and cite them; never add verified to content you generated; run okf_check afterwards.",
     ],
     parameters: Type.Object({
-      title: Type.String({ description: "Display title; also the source of the file name when name is omitted" }),
-      type: Type.Optional(Type.String({ description: "OKF type; omit to follow the section's neighbours" })),
-      section: Type.Optional(Type.String({ description: "Directory inside the doc root (e.g. \"runbooks\"); omit for the root" })),
-      root: Type.Optional(Type.String({ description: "Doc root for the concept; omit for the root with the most concepts" })),
-      name: Type.Optional(Type.String({ description: "File name without extension; omit to derive it from the title" })),
+      title: Type.String({ description: "Display title (file name when name is omitted)" }),
+      type: Type.Optional(Type.String({ description: "OKF type; omit to follow neighbours" })),
+      section: Type.Optional(Type.String({ description: "Directory inside the doc root" })),
+      root: Type.Optional(Type.String({ description: "Doc root; omit = the one with most concepts" })),
+      name: Type.Optional(Type.String({ description: "File name without extension" })),
       format: Type.Optional(
         Type.Union([Type.Literal("md"), Type.Literal("html")], {
-          description: "Markdown by default; html for an OKF-HTML document (a per-document exception)",
+          description: "md (default) or html",
         }),
       ),
-      description: Type.Optional(Type.String({ description: "One sentence about the concept" })),
+      description: Type.Optional(Type.String({ description: "One sentence" })),
       tags: Type.Optional(Type.Array(Type.String(), { description: "Tags" })),
       links: Type.Optional(
-        Type.Array(Type.String(), { description: "Names or paths of existing concepts to link from the Related section" }),
+        Type.Array(Type.String(), { description: "Concepts (name or path) to link under Related" }),
       ),
-      actor: Type.Optional(Type.String({ description: "generated.by actor; defaults to pi/<model>" })),
-      write: Type.Optional(Type.Boolean({ description: "Create the file (refuses to overwrite); default returns the skeleton only" })),
+      actor: Type.Optional(Type.String({ description: "generated.by actor (default pi/<model>)" })),
+      write: Type.Optional(Type.Boolean({ description: "Create the file; never overwrites" })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       try {
@@ -954,13 +923,16 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "okf_check",
     label: "OKF Check",
+    // Deferred: not declared until activated (--tools +okf_check, defaultTools, tool_search).
+    exposure: "deferred",
     description:
-      "Check a documentation draft before it enters the bundle, the way okf-god will read it once cataloged: required type, " +
-      "honest provenance (generated.by/at, verified entries, self-verification), lifecycle values (status, stale_after, superseded_by), " +
-      "links that resolve, predicates the vocabulary declares, and a name the catalog will not shadow. Advisory: nothing is modified.",
-    promptSnippet: "Check an OKF draft for provenance, lifecycle and link problems before committing it",
+      "Check a documentation draft before it enters the bundle, as okf-god will read it: required type, honest " +
+      "provenance (generated.by/at, verified entries, self-verification), lifecycle values (status, stale_after, " +
+      "superseded_by), links that resolve, declared predicates, and a name the catalog will not shadow. Advisory; " +
+      "nothing is modified.",
+    promptSnippet: "Check an OKF draft before committing it",
     parameters: Type.Object({
-      path: Type.String({ description: "File path of the draft (absolute, or relative to the working directory)" }),
+      path: Type.String({ description: "Draft file path (absolute or relative to the working directory)" }),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       try {

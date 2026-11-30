@@ -86,8 +86,13 @@ Relative paths resolve against cwd; `~` is expanded; missing roots are skipped s
 | `okf_list`   | `kind?`                                           | Compact table: name / kind / description (80 chars) / status.                                        |
 | `okf_schema` | `type?`, `diagnostics?` | The map before searching: concept types with counts, predicates with carriers and observed from → to types, hubs, orphans, section tree. |
 | `okf_query`  | `from?`, `via?`, `direction?`, `depth?`, `current?`, `types?`, `max?`, `to?`, `impact?` | Traversal without reading bodies: a predicate-filtered neighborhood, the shortest chains between two concepts, what points at a concept, or the directory tree around it. |
-| `okf_scaffold` | `title`, `type?`, `section?`, `root?`, `name?`, `format?`, `description?`, `tags?`, `links?`, `actor?`, `write?` | Proposes a new concept from the live bundle (path, slug, type like its neighbours; Markdown, or OKF-HTML on request) and renders its skeleton with honest provenance (`status: draft`, `generated.by/at`, no `verified`). Writes only on request, never overwrites; the body stays yours. |
-| `okf_check`   | `path`                                            | The gate before a draft enters the bundle: required type, provenance, lifecycle values, links, predicates, name shadowing. Advisory; nothing is modified. |
+| `okf_scaffold` (deferred) | `title`, `type?`, `section?`, `root?`, `name?`, `format?`, `description?`, `tags?`, `links?`, `actor?`, `write?` | Proposes a new concept from the live bundle (path, slug, type like its neighbours; Markdown, or OKF-HTML on request) and renders its skeleton with honest provenance (`status: draft`, `generated.by/at`, no `verified`). Writes only on request, never overwrites; the body stays yours. |
+| `okf_check` (deferred) | `path` | The gate before a draft enters the bundle: required type, provenance, lifecycle values, links, predicates, name shadowing. Advisory; nothing is modified. |
+
+**Deferred tools.** `okf_scaffold` and `okf_check` are for writing documentation, so they are not declared
+in every prompt; the six other tools cost about 1,060 tokens per request. Activate them with
+`pi --tools +okf_scaffold,+okf_check`, or once in settings (`"defaultTools": ["+okf_scaffold", "+okf_check"]`);
+when the built-in `tool_search` is active the model can find them too. `/okf-check` always works.
 
 `okf_read` truncates long files and appends an explicit marker naming the file path so the model can
 read the rest itself.
@@ -130,7 +135,7 @@ Predicates are normalized through a small vocabulary (`src/vocabulary.ts`): `dep
 declared, never authored (`supersedes` is the inverse of `superseded_by`, so `okf_query` with
 `via: superseded_by, direction: in` finds what a concept replaces). Unknown predicates keep their
 spelling. OKF v0.3 defers typed relationships (§12.2); this is the experiment it asks for, and the
-rationale is in [docs/research/knowledge-graph-ontology-layer.md](docs/research/knowledge-graph-ontology-layer.md).
+rationale is in the [knowledge-graph research note](https://github.com/nsanta/okf-god/blob/main/docs/research/knowledge-graph-ontology-layer.md).
 
 - `okf_schema` is the map before searching: concept types with counts, predicates with their
   carriers and observed from → to types, hubs, orphans, and the section tree (the only hierarchy
@@ -188,7 +193,11 @@ The API token or password come from the environment only (`OKF_ARCADEDB_TOKEN`,
 nothing flows back into the bundle. Inside ArcadeDB the OKF `type` of a concept is its vertex type
 (`Reference EXTENDS Concept`), each predicate is an edge type, and Cypher answers what the bundle
 only implied: `MATCH (a:Concept {id: 'ingestion'})-[:depends_on*2]->(c) RETURN c`.
-`scripts/arcadedb-smoke.ts` runs the whole round trip against a live server.
+`scripts/arcadedb-smoke.ts` runs the whole round trip against a live server. From a git checkout:
+`node --experimental-strip-types scripts/arcadedb-smoke.ts`; from an installed package (Node refuses to strip
+types under `node_modules`), use the TypeScript loader pi ships: `~/.pi/agent/npm/node_modules/.bin/tsx
+~/.pi/agent/npm/node_modules/pi-okf-god/scripts/arcadedb-smoke.ts`. Set `ARCADEDB_URL`,
+`ARCADEDB_USER` and `ARCADEDB_PASSWORD` and pass the workspace directory to project.
 
 ### Contract and gate: scaffold and check
 
@@ -203,7 +212,7 @@ okf-god will read it once cataloged and reports what a consumer would trip over:
 malformed `stale_after`, a `superseded_by` that does not resolve, links that break, predicates nothing
 declares, a name another concept would shadow. Nothing is modified and nothing is rejected. Why
 okf-god stops at the gate instead of generating documentation:
-[docs/research/doc-generation-and-artifact-forger.md](docs/research/doc-generation-and-artifact-forger.md).
+[doc-generation assessment](https://github.com/nsanta/okf-god/blob/main/docs/research/doc-generation-and-artifact-forger.md).
 
 ## Usage display & persistence
 
@@ -240,7 +249,7 @@ and shows `type: unknown`.
 ## Development
 
 ```bash
-npm test          # vitest — 312 tests, 32 files
+npm test          # vitest — 313 tests, 32 files
 npm run typecheck # tsc --noEmit (strict)
 ```
 
