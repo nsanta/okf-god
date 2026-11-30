@@ -1,5 +1,5 @@
 {
-  "name": "okf-god",
+  "name": "pi-okf-god",
   "version": "0.1.1",
   "description": "Pi extension: OKF-format skills, docs, and agents catalog with requirement-based lazy loading and usage display.",
   "type": "module",

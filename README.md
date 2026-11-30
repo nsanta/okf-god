@@ -23,9 +23,11 @@ graph**, tracks which resources the agent actually used, and displays that usage
 
 ## Install
 
+The npm package is `pi-okf-god` (pi packages take the `pi-` prefix); the extension is okf-god.
+
 ```bash
 # from npm (recommended)
-pi install npm:okf-god
+pi install npm:pi-okf-god
 
 # or the one-liner from GitHub: pi clones the repo, installs runtime deps, registers the extension
 pi install https://github.com/nsanta/okf-god

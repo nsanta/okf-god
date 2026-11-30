@@ -6,6 +6,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- The npm package is named `pi-okf-god` (`pi install npm:pi-okf-god`), following the `pi-` prefix of pi packages; it was never published under the old name `okf-god`.
 - `okf_scaffold` renders Markdown by default, the canonical OKF format; OKF-HTML only on request. OKF-HTML profile rule 7 and its status (v0.1.2) follow.
 - OKF v0.3 §5.3: trust tiers count only verification events at or after `generated.at`; every `verified` entry needs `by` and `at` (§5.2). Tiers can only go down.
 - OKF v0.3 §5.4: only `stable` and `draft` are current; any other status is kept as written and marked `(not current)`; `okf_search` gains `current: true`.
