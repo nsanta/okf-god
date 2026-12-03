@@ -1,0 +1,4 @@
+#!/bin/sh
+# The launcher: Node runs the TypeScript source beside this file directly.
+dir=$(dirname "$0")
+exec node "$dir/gate.ts" "$@"

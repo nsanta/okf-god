@@ -1,0 +1,75 @@
+{
+  "concurrency": 3,
+  "max_rounds": 3,
+  "base_branch": "main",
+  "merge_method": "merge",
+  "labels": {
+    "queue": "factory",
+    "needs_info": "factory:needs-info",
+    "needs_human": "factory:needs-human"
+  },
+  "models": {
+    "intake": "inherit",
+    "spec": "inherit",
+    "builder": "inherit",
+    "approver": "inherit",
+    "drift": "inherit",
+    "forger": "inherit"
+  },
+  "routing": {
+    "low": {
+      "code": "zai/glm-5.3-flash"
+    },
+    "medium": {
+      "code": "inherit"
+    },
+    "high": {
+      "code": "inherit"
+    }
+  },
+  "surface_reviewers": {
+    "ui": {
+      "ux": "zai/glm-5.3-flash",
+      "ui": "zai/glm-5.3-flash"
+    },
+    "security": {
+      "security": "inherit"
+    }
+  },
+  "protected_paths": [
+    "factory/checks.sh",
+    "factory/config.json",
+    "factory/project.md"
+  ],
+  "ports": {
+    "base": 5100,
+    "step": 10
+  },
+  "egm": {
+    "spec": {
+      "enabled": true,
+      "reviewers": [
+        "zoom_out",
+        "codebase_details",
+        "comprehension"
+      ],
+      "standards": {
+        "zoom_out": "zoom-out-standard"
+      },
+      "reaudit": true
+    },
+    "code_review": {
+      "low": [],
+      "medium": [],
+      "high": [
+        "codebase_details"
+      ]
+    },
+    "drift": {
+      "after_merge": false,
+      "issue_label": "factory:drift"
+    },
+    "context": []
+  },
+  "reports": []
+}

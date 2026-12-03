@@ -8,3 +8,6 @@ bench/results/
 
 # Local pi runtime state
 .pi/
+/factory/jobs/
+/.worktrees/
+/factory/egm/
