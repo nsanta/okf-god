@@ -1546,6 +1546,182 @@ describe("okf-god wiring", () => {
     }
   });
 
+  // --- okf_search: the body scope over the same lazy index (fixtures after the reload-count test) ----
+
+  const searchWith =
+    (tools: Map<string, any>) =>
+    async (params: Record<string, unknown>): Promise<any> =>
+      tools.get("okf_search").execute("id", params, undefined, undefined, mockCtx());
+
+  it("okf_search declares an optional scope with a description, and an unknown scope is a plain error", async () => {
+    const { tools } = await setup();
+    const parameters = tools.get("okf_search").parameters;
+    expect(parameters.properties.scope.anyOf.map((option: any) => option.const)).toEqual(["frontmatter", "body"]);
+    expect(parameters.properties.scope.description).toEqual(expect.stringMatching(/\S/));
+    expect(parameters.required ?? []).not.toContain("scope");
+
+    const ctx = mockCtx();
+    const result = await tools
+      .get("okf_search")
+      .execute("id", { query: "usage", scope: "everything" }, undefined, undefined, ctx);
+    expect(result.details.error).toBe('Unknown scope "everything" for okf_search: use "frontmatter" or "body".');
+    expect(result.content[0].text).toBe(result.details.error);
+    expect(result.content[0].text).not.toContain("okf_search failed");
+    expect(ctx.ui.notify).not.toHaveBeenCalled();
+  });
+
+  it("okf_search with the scope unset or frontmatter is today's search, and never asks for a section index", async () => {
+    write("docs/usage-guide.md", USAGE_GUIDE);
+    const { tools, appended } = await setup();
+    const search = searchWith(tools);
+    const requested = vi.spyOn(SectionIndexCache.prototype, "get");
+    try {
+      const unset = await search({ query: "usage" });
+      const frontmatter = await search({ query: "usage", scope: "frontmatter" });
+      expect(frontmatter.content[0].text).toBe(unset.content[0].text);
+      expect(frontmatter.details).toEqual(unset.details);
+      expect(firstLine(unset)).toMatch(/^OKF search "usage" — \d+ matches?:$/); // no scope note
+      expect(unset.content[0].text).toContain("1. doc/usage-guide · stable · unverified · score 2.5");
+      expect(unset.content[0].text).not.toContain(" › ");
+      expect(unset.details.results[0]).toEqual({ kind: "doc", name: "usage-guide", path: join(CWD, "docs/usage-guide.md") });
+      expect(requested).not.toHaveBeenCalled();
+      expect(appended).toHaveLength(0); // a search records no usage
+    } finally {
+      requested.mockRestore();
+    }
+  });
+
+  it("okf_search with the body scope names the best section on the line, under a header that notes the scope", async () => {
+    write("docs/usage-guide.md", USAGE_GUIDE);
+    const { tools, appended } = await setup();
+    const search = searchWith(tools);
+
+    // A word of a section's second sentence is beyond the body scope: a miss.
+    expect((await search({ query: "detail", scope: "body" })).content[0].text).toBe('No OKF resources match "detail".');
+    // A word of a section's first sentence: found with the body scope only, under the second Options heading.
+    const third = await search({ query: "third", scope: "body" });
+    expect(third.content[0].text).toBe(
+      'OKF search "third" (scope: body) — 1 match:\n1. doc/usage-guide · stable · unverified › Usage#2 > Options · L16-17 · score 1.0',
+    );
+    expect(third.details).toEqual({
+      results: [{ kind: "doc", name: "usage-guide", path: join(CWD, "docs/usage-guide.md") }],
+    });
+    expect((await search({ query: "third" })).content[0].text).toBe('No OKF resources match "third".');
+
+    // The printed heading path is a `section` argument okf_read resolves to that very slice.
+    const headingPath = third.content[0].text.split(" › ")[1].split(" · L")[0];
+    const read = await tools
+      .get("okf_read")
+      .execute("id", { name: "usage-guide", section: headingPath }, undefined, undefined, mockCtx());
+    expect(read.content[0].text).toBe("Usage#2 > Options · L16-17\n\n### Options\n- third option");
+
+    // A word in the name and in a section: the second Usage heading scores 3 over the name's 2.5.
+    const usage = await search({ query: "usage", scope: "body" });
+    expect(usage.content[0].text).toContain(" › Usage#2 · L13-17 · score 5.5");
+    const plain = await search({ query: "usage" });
+    expect(plain.content[0].text).toContain("1. doc/usage-guide · stable · unverified · score 2.5");
+
+    // The scope note follows the kind and current notes; only docs were read.
+    const docs = await search({ query: "usage", scope: "body", kind: "doc", current: true });
+    expect(firstLine(docs)).toMatch(/^OKF search "usage" \(docs only\) \(current only\) \(scope: body\) — \d+ matches?:$/);
+    expect(docs.content[0].text).toContain(" › Usage#2 · L13-17 · score 5.5");
+    // No search recorded usage; the one section read above did.
+    expect(appended).toHaveLength(1);
+  });
+
+  it("the body scope requests one index per pool entry through the memo, reuses it, and follows a rewritten file", async () => {
+    write("docs/usage-guide.md", USAGE_GUIDE);
+    const { tools } = await setup();
+    const search = searchWith(tools);
+    const requested = vi.spyOn(SectionIndexCache.prototype, "get");
+    try {
+      await search({ query: "usage", scope: "body" });
+      // Every entry okf_list returns was requested, once, and nothing else.
+      const listed = await tools.get("okf_list").execute("id", {}, undefined, undefined, mockCtx());
+      const paths = () => requested.mock.calls.map(([entry]) => entry.path);
+      expect([...paths()].sort()).toEqual(listed.details.entries.map((entry: any) => entry.path).sort());
+      expect(new Set(paths()).size).toBe(requested.mock.calls.length);
+
+      // A second identical search asks again for each entry, and every call resolves to the first search's index.
+      const first = await Promise.all(requested.mock.results.map((result) => result.value));
+      requested.mockClear();
+      await search({ query: "usage", scope: "body" });
+      const second = await Promise.all(requested.mock.results.map((result) => result.value));
+      expect(second).toHaveLength(first.length);
+      for (const [index, entry] of second.entries()) expect(entry).toBe(first[index]);
+
+      // A rewrite between two searches is seen by the second, without a reload.
+      write("docs/usage-guide.md", "---\ntype: Reference\n---\n## Renamed\nA zephyr section now.\n");
+      const afterRewrite = await search({ query: "zephyr", scope: "body" });
+      expect(afterRewrite.content[0].text).toContain(" › Renamed · L4-5 · score 1.0");
+    } finally {
+      requested.mockRestore();
+    }
+  });
+
+  it("the body scope requests only the entries it ranks: kind and current filter the request and the result", async () => {
+    write("docs/legacy-notes.md", "---\ntype: Reference\nstatus: deprecated\n---\n## Legacy usage\nThe legacy usage notes of the old way.\n");
+    const { tools } = await setup();
+    const search = searchWith(tools);
+    const requested = vi.spyOn(SectionIndexCache.prototype, "get");
+    const paths = () => requested.mock.calls.map(([entry]) => entry.path);
+    try {
+      const skill = await search({ query: "deploy", scope: "body", kind: "skill" });
+      expect(paths()).toEqual([join(CWD, "skills/deploy/SKILL.md")]);
+      expect(firstLine(skill)).toBe('OKF search "deploy" (skills only) (scope: body) — 1 match:');
+      expect(skill.details.results.map((result: any) => result.name)).toEqual(["deploy"]);
+
+      requested.mockClear();
+      const current = await search({ query: "legacy", scope: "body", current: true });
+      expect(paths()).not.toContain(join(CWD, "docs/legacy-notes.md"));
+      expect(current.content[0].text).toBe('No OKF resources match "legacy".');
+
+      requested.mockClear();
+      const all = await search({ query: "legacy", scope: "body" });
+      expect(paths()).toContain(join(CWD, "docs/legacy-notes.md"));
+      // Four frontmatter lines, so the body's heading is at line 5.
+    expect(all.content[0].text).toContain("doc/legacy-notes · deprecated · unverified › Legacy usage · L5-6 · score 5.5");
+    } finally {
+      requested.mockRestore();
+    }
+  });
+
+  it("a body search with no query tokens returns the no-match text without requesting an index", async () => {
+    const { tools } = await setup();
+    const requested = vi.spyOn(SectionIndexCache.prototype, "get");
+    try {
+      const result = await searchWith(tools)({ query: "!!! ... ---", scope: "body" });
+      expect(result.content[0].text).toBe('No OKF resources match "!!! ... ---".');
+      expect(result.details).toEqual({ results: [] });
+      expect(requested).not.toHaveBeenCalled();
+    } finally {
+      requested.mockRestore();
+    }
+  });
+
+  it("a body search names a heading and a line range of an OKF-HTML page for a word the default does not find", async () => {
+    write("docs/setup-page.html", HTML_PAGE);
+    const { tools } = await setup();
+    const search = searchWith(tools);
+    const page = await search({ query: "more", scope: "body" });
+    expect(page.content[0].text).toContain("doc/setup-page · stable · unverified › Usage#2 · L13-15 · score 1.0");
+    expect((await search({ query: "more" })).content[0].text).toBe('No OKF resources match "more".');
+  });
+
+  it("a body search returns normally once a cataloged file is gone, without that entry and without okf_search failed", async () => {
+    write("docs/gone.md", "---\ntype: Reference\n---\n## Fading\nThe evanescent token lives here.\n");
+    const { tools } = await setup();
+    const ctx = mockCtx();
+    const search = () => searchWith(tools)({ query: "evanescent", scope: "body" });
+    expect((await search()).content[0].text).toContain("doc/gone · stable · unverified › Fading · L4-5 · score 1.0");
+
+    rmSync(join(CWD, "docs/gone.md"));
+    const after = await search();
+    expect(after.content[0].text).toBe('No OKF resources match "evanescent".');
+    expect(after.details).toEqual({ results: [] });
+    expect(ctx.ui.notify).not.toHaveBeenCalled();
+  });
+
   // --- prompt budget and tool exposure ---
 
   it("keeps a prompt budget: five tools are deferred, every declaration stays short", async () => {
@@ -1578,22 +1754,28 @@ describe("okf-god wiring", () => {
     // shortened tools → 1,448 chars (≈362 tokens) with okf_read's `links` parameter: a pin moves
     // by exactly a parameter's measured cost (44 chars + its 23-char description) → 1,822 chars
     // (≈456 tokens) with okf_read's `view` and `section`: the two properties add 374 chars
-    // (≈94 tokens), no description, snippet or guideline was rewritten to make room → 2,163 chars
-    // (≈541 tokens) with okf_read's `maxTokens`, its `auto` and `skeleton` literals and three
-    // descriptions rewritten to stay true: okf_read 923 → 1,264, i.e. +341 = the `maxTokens`
-    // property (120) + the two enum literals (70) + the `view` description (+89) + the `maxChars`
-    // description (+44) + the tool description (+18); okf_search and okf_list measure as on the base.
+    // (≈94 tokens), no description, snippet or guideline was rewritten to make room → 2,074 chars
+    // (≈519 tokens) with okf_search's `scope`: the property adds 252 chars (110 + its 142-char
+    // description) → 2,415 chars (≈604 tokens) with okf_read's `maxTokens`, its `auto` and
+    // `skeleton` literals and three descriptions rewritten to stay true: okf_read 923 → 1,264, i.e.
+    // +341 = the `maxTokens` property (120) + the two enum literals (70) + the `view` description
+    // (+89) + the `maxChars` description (+44) + the tool description (+18); okf_list measures as
+    // on the base.
     const read = tools.get("okf_read");
     const { view, section, maxTokens, ...before } = read.parameters.properties;
     const grown = JSON.stringify(read.parameters.properties).length - JSON.stringify(before).length;
     expect(grown).toBe(653); // view (with its description) + section + maxTokens
     expect(size(read) - grown).toBe(611); // 549 + the maxChars and tool descriptions
     expect(size(read)).toBe(1264);
-    expect(size(tools.get("okf_search"))).toBe(559);
+    const search = tools.get("okf_search");
+    const { scope, ...searchBefore } = search.parameters.properties;
+    const scopeCost = JSON.stringify(search.parameters.properties).length - JSON.stringify(searchBefore).length;
+    expect(scopeCost).toBe(252);
+    expect(size(search) - scopeCost).toBe(559);
     expect(size(tools.get("okf_list"))).toBe(340);
     const total = declared.reduce((sum: number, tool: any) => sum + size(tool), 0);
-    expect(total).toBe(size(read) + size(tools.get("okf_search")) + size(tools.get("okf_list")));
-    expect(total).toBe(2163);
+    expect(total).toBe(size(read) + size(search) + size(tools.get("okf_list")));
+    expect(total).toBe(2415);
   });
 
   // --- token ledger: returned vs counterfactual tokens (fixtures after every count-sensitive test) ---

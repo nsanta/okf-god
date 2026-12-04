@@ -80,7 +80,7 @@ Relative paths resolve against cwd; `~` is expanded; missing roots are skipped s
 
 | Tool         | Parameters                                        | What it does                                                                                         |
 | ------------ | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `okf_search` | `query`, `kind?`, `current?` | Weighted ranking (tags ×3, name ×2.5, title ×2, description/section ×1), top 8, with trust/status.   |
+| `okf_search` | `query`, `kind?`, `current?`, `scope?` (`frontmatter` \| `body`) | Weighted ranking (tags ×3, name ×2.5, title ×2, description/section ×1), top 8, with trust/status. `scope: "body"` also scores each document's sections (heading path ×2, first sentence ×1; the best section's score is added to the entry's) and names that section on the line, `doc/usage-guide · stable · unverified › Usage > Options · L9-11 · score 3.0` — a heading path `okf_read` takes as `section`; a body hit needs the word in a heading or in a section's first sentence. |
 | `okf_read`   | `path`/`name?`, `view?` (`auto` (default) \| `full` \| `outline` \| `skeleton` \| `section`), `section?`, `maxChars?`/`maxTokens?` (one budget per view: 20,000 characters for `full`, `outline` and `skeleton`, 6,000 for `auto`, 12,000 for `section`; a token is 4 characters), `links?` (default true) | Resolves entry by exact path or unique name; returns the view's text with the OKF summary (type/status/trust/stale/sources) + `Links:` section (dropped with `links: false`); records usage. `view: "auto"` is the summary, the outline (one line per heading section: label, file lines, chars, lead) and the opening text — the preamble and the first heading section — within the budget; `view: "skeleton"` is the summary plus the document's skeleton (headings, first sentence per paragraph, list heads, `lang: first line` per code block, table header rows); `view: "full"` the whole body without its frontmatter block; `view: "outline"` the outline alone; `view: "section"` (or `section` alone) one section's slice only — a heading path such as `Usage > Options`, or a heading text unique in the document — and a miss returns the outline. Every view but `full` that leaves text out ends with a report naming the sections left out and the `okf_read` call that gets each. |
 | `okf_links` (deferred) | `path?`/`name?`, `direction?`, `type?` (predicate or `link`), `max?` (10) | Graph navigation: every edge with its predicate (path fields); `broken` and `not a concept` targets marked.                     |
 | `okf_list`   | `kind?`                                           | Compact table: name / kind / description (80 chars) / status.                                        |
@@ -93,8 +93,8 @@ Relative paths resolve against cwd; `~` is expanded; missing roots are skipped s
 `okf_scaffold` and `okf_check` write documentation, so all five are not declared in every prompt. They
 stay registered and unchanged, but in a default session the system prompt does not name them and the
 model gets no hint that they exist. The three declared tools (`okf_search`, `okf_read`, `okf_list`) cost
-about 541 tokens per request (2,163 chars, pinned by a test; 1,822 before `okf_read`'s `maxTokens`, `auto` and
-`skeleton`), against about 1,060 with six tools. To reach a
+about 604 tokens per request (2,415 chars, pinned by a test; 1,822 before `okf_read`'s `maxTokens`, `auto` and
+`skeleton` and `okf_search`'s `scope`), against about 1,060 with six tools. To reach a
 deferred tool:
 
 - `pi --tools +okf_links,+okf_schema,+okf_query` (likewise `+okf_scaffold,+okf_check`), or once in
@@ -281,7 +281,7 @@ and shows `type: unknown`.
 ## Development
 
 ```bash
-npm test          # vitest — 396 tests, 33 files
+npm test          # vitest — 430 tests, 33 files
 npm run typecheck # tsc --noEmit (strict)
 ```
 
