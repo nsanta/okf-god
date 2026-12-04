@@ -2,6 +2,7 @@
 
 ### Added
 
+- Token ledger (`src/usage.ts`): every documentation read books `tokensReturned` — an estimate, characters ÷ 4, of the complete text `okf_read` returned — against `counterfactual`, the whole file as it sits on disk, from the one read the reader already makes; a native `read` and a bash-matched file are whole-file reads with `saved = 0`, measured by the length the catalog scan now records per entry. A file's counterfactual is credited once per session (by the first call that surfaces it), at most 8 files per call, and a read of unknown length books nothing. `/okf-usage` and the usage popup show `saved X / Y tokens (Z%)` when a read is booked; the numbers ride the `okf-god:usage` session entries, survive a resume, and never enter a tool result.
 - Benchmark: `--docs S|L` selects the fixture's document flavour (default `S`, unchanged); `--docs L` writes 6,000–30,000-character concept documents with the gold fact in an H3 whose titles do not reveal it, and every dry-run and live run writes `manifest.json` — the gold section per task (file, heading path, line range, chars) — beside `tasks.json`.
 
 ### Changed
