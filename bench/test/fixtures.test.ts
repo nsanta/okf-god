@@ -11,6 +11,7 @@ import { neighborhood } from "../../src/traverse.ts";
 import {
   chainCountFor,
   generateFixture,
+  generateTypedFixture,
   SIZE_CONCEPTS,
   type FixtureSize,
   type FixtureSpec,
@@ -241,6 +242,44 @@ describe("typed fixture (typed-multihop, in-force, negative-control suites)", ()
     for (const chain of spec.typed.chains) expect(docsEntities.has(chain.entity)).toBe(false);
     for (const pair of spec.typed.superseded) expect(docsEntities.has(pair.entity)).toBe(false);
   });
+
+  // One case per (size, seed), so the output shows the pattern the fix restored:
+  // a chain j ≡ 5 (mod 6) used to ask for its own A concept's base metric, so
+  // the M and L cases failed here while the S cases (no such chain) passed.
+  for (const size of ["S", "M", "L"] as FixtureSize[]) {
+    for (const seed of [7, 11]) {
+      it(`keeps each chain's metric out of A's own # Facts (${size}, seed ${seed})`, () => {
+        const dir = freshDir();
+        const spec = generateTypedFixture({ size, seed, dir });
+        const typedDir = join(dir, "typed");
+        const files = new Map(
+          readdirSync(typedDir).map((name) => [
+            name,
+            readFileSync(join(typedDir, name), "utf8"),
+          ]),
+        );
+        for (const chain of spec.chains) {
+          const label = `${chain.id} (${size}, seed ${seed})`;
+          const a = files.get(`${chain.aSlug}.md`) ?? "";
+          // A's `# Facts` section runs from its heading line to the end of the file.
+          const factsStart = a.indexOf("\n# Facts\n") + 1;
+          expect(factsStart, `${label}: A has a # Facts section`).toBeGreaterThan(0);
+          expect(
+            a.slice(factsStart),
+            `${label}: A's own # Facts states the chain's metric`,
+          ).not.toContain(`The ${chain.metric} of `);
+          // The chain's question key is stated in C (the gold) and the decoy only.
+          const prefix = `The ${chain.metric} of ${chain.entity} is`;
+          const holders = [...files]
+            .filter(([, text]) => text.includes(prefix))
+            .map(([name]) => name);
+          expect(holders.sort(), `${label}: files stating the chain's question key`).toEqual(
+            [`${chain.cSlug}.md`, `${chain.decoySlug}.md`].sort(),
+          );
+        }
+      });
+    }
+  }
 
   it("okf-god itself answers every typed suite from the fixture (cross-check with src/)", async () => {
     const dir = freshDir();

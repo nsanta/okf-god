@@ -14,6 +14,10 @@
 - `okf_read` sends a document's body without its frontmatter block: `readResource` (`src/reader.ts`) strips a leading block that parses and returns it as `frontmatter`, the summary header (type, status, trust, staleness, `Replaced by:`, the `sources:` count) is built from that single parse, and `maxChars` and the truncation marker count the stripped body. A file whose block does not parse (none, unclosed, invalid YAML, non-map root) and every OKF-HTML entry are returned as before.
 - `okf_read` gains an optional `links` parameter (default `true`): `links: false` omits the `Links:` line and skips the link-graph build; `details` is unchanged. With the parameter the three declared tools measure 1,448 chars (≈362 tokens) per request, and the pin rose by exactly its cost.
 
+### Fixed
+
+- Benchmark: a `typed-multihop` chain could ask for the base metric of its own A concept, so A's `# Facts` stated a third value for the chain's question key before a single hop and the task was ill-posed. Affected chains: `typed-chain-6` and `typed-chain-12` at `--size M`; `typed-chain-6`, `-12`, `-18`, `-24`, `-30`, `-36`, `-42` and `-48` at `--size L`; each now asks for `capacity` instead of `quota`. `--size S` has no such chain and its `typed/` tree is unchanged, while the M and L `typed/` trees change by design: `typed-multihop` results recorded at M and L before this fix were read from an ill-posed suite.
+
 ## [0.1.3] - 2026-11-30
 
 ### Changed
