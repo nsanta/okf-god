@@ -8,21 +8,27 @@ import {
   armOrderForRep,
   buildPiArgs,
   CSV_FIELDS,
+  createSettledWatcher,
   csvEscape,
   csvRow,
   FALLBACK_PI_CLI,
   mean,
   mungeTimestamp,
+  neededTokensByTask,
   parseArgs,
   planCounts,
+  readingEfficiency,
+  renderPlan,
   renderSummary,
   resolvePiBinary,
   runRecordToCsvRow,
   stddev,
   summarize,
   UsageError,
+  WARM_UP_PROMPT,
+  wallMsOf,
 } from "../run.ts";
-import type { RunRecord, SummaryInfo } from "../run.ts";
+import type { PlanInfo, RunRecord, SummaryInfo } from "../run.ts";
 
 /** Build a fully-populated RunRecord with benign defaults + overrides. */
 function rec(overrides: Partial<RunRecord> & Pick<RunRecord, "arm" | "suite">): RunRecord {
@@ -52,6 +58,13 @@ function rec(overrides: Partial<RunRecord> & Pick<RunRecord, "arm" | "suite">): 
     finalTextChars: 50,
     prompt: "p",
     argv: ["-p", "p"],
+    contentTokens: 0,
+    neededTokens: null,
+    readingEfficiency: null,
+    toolCalls: 0,
+    readCalls: 0,
+    tools: {},
+    warm: false,
     ...overrides,
   };
 }
@@ -73,6 +86,16 @@ describe("parseArgs", () => {
     expect(o.piFlag).toBe("pi");
     expect(o.yes).toBe(false);
     expect(o.dryRun).toBe(false);
+    expect(o.warm).toBe(false);
+  });
+
+  it("--warm is a boolean flag: set when given, takes no value", () => {
+    const o = parseArgs(["--dry-run", "--warm", "--out", "/tmp/x"]);
+    expect(o.warm).toBe(true);
+    expect(o.dryRun).toBe(true);
+    expect(o.outDir).toBe("/tmp/x");
+    expect(parseArgs(["--warm", "--yes"]).warm).toBe(true);
+    expect(() => parseArgs(["--warm=1"])).toThrow(/--warm takes no value/);
   });
 
   it("parses --flag value and --flag=value, canonicalizes suites, resolves arms", () => {
@@ -214,6 +237,23 @@ describe("buildPiArgs", () => {
     expect(okf[okf.indexOf("-p") + 1]).toBe(prompt);
     expect(std).not.toContain("-e");
   });
+
+  it("--warm inserts the -p WARM_UP_PROMPT pair right before the final -p pair, for both arms", () => {
+    // pi only takes a message that starts with neither `-` nor `@`.
+    expect(WARM_UP_PROMPT.startsWith("-")).toBe(false);
+    expect(WARM_UP_PROMPT.startsWith("@")).toBe(false);
+    for (const arm of ["standard", "okf-god"] as const) {
+      const cold = buildPiArgs(arm, "PROMPT", argOpts);
+      const warm = buildPiArgs(arm, "PROMPT", argOpts, true);
+      const cut = cold.length - 2;
+      expect(warm).toEqual([...cold.slice(0, cut), "-p", WARM_UP_PROMPT, ...cold.slice(cut)]);
+      expect(warm.slice(-2)).toEqual(["-p", "PROMPT"]);
+      expect(warm.filter((a) => a === "-p")).toHaveLength(2);
+    }
+    // The default regime keeps today's argv byte for byte.
+    expect(buildPiArgs("standard", "PROMPT", argOpts, false)).toEqual(buildPiArgs("standard", "PROMPT", argOpts));
+    expect(buildPiArgs("okf-god", "PROMPT", argOpts, true)).toContain("--no-session");
+  });
 });
 
 describe("armOrderForRep", () => {
@@ -254,7 +294,82 @@ describe("csv rendering", () => {
     expect(fields[2]).toBe("standard");
     expect(fields[3]).toBe("fact-qa");
     expect(fields[12]).toBe("42, maybe"); // quoted, not split
-    expect(fields[fields.length - 1]).toBe("m");
+    expect(fields[23]).toBe("m"); // `model`, no longer the last column
+    expect(fields.slice(24)).toEqual(["0", "", "", "0", "0", "{}", "false"]);
+  });
+
+  it("CSV_FIELDS keeps today's 24 names in order and appends the seven new ones", () => {
+    expect(CSV_FIELDS).toHaveLength(31);
+    expect(CSV_FIELDS.slice(0, 24)).toEqual([
+      "runId",
+      "ts",
+      "arm",
+      "suite",
+      "taskId",
+      "rep",
+      "order",
+      "exitCode",
+      "signal",
+      "timedOut",
+      "stopReason",
+      "correct",
+      "extracted",
+      "usedFallback",
+      "inputTokens",
+      "outputTokens",
+      "cacheReadTokens",
+      "cacheWriteTokens",
+      "totalTokens",
+      "modelCalls",
+      "rounds",
+      "wallMs",
+      "finalTextChars",
+      "model",
+    ]);
+    expect(CSV_FIELDS.slice(24)).toEqual([
+      "contentTokens",
+      "neededTokens",
+      "readingEfficiency",
+      "toolCalls",
+      "readCalls",
+      "tools",
+      "warm",
+    ]);
+  });
+
+  it("runRecordToCsvRow emits the new fields: null → empty, tools as quoted JSON, warm as true/false", () => {
+    const tools = { okf_read: { calls: 1, chars: 400, tokens: 100 }, read: { calls: 1, chars: 80, tokens: 20 } };
+    const row = splitCsvLine(
+      runRecordToCsvRow(
+        rec({
+          arm: "okf-god",
+          suite: "fact-qa",
+          contentTokens: 120,
+          neededTokens: 50,
+          readingEfficiency: 5 / 12,
+          toolCalls: 2,
+          readCalls: 2,
+          tools,
+          warm: true,
+        }),
+      ),
+    );
+    expect(row).toHaveLength(31);
+    expect(row.slice(24)).toEqual(["120", "50", String(5 / 12), "2", "2", JSON.stringify(tools), "true"]);
+    expect(row[29]).toBe('{"okf_read":{"calls":1,"chars":400,"tokens":100},"read":{"calls":1,"chars":80,"tokens":20}}');
+    // A comma inside a tool name keeps the row at 31 fields: the JSON is quoted.
+    const quoted = splitCsvLine(
+      runRecordToCsvRow(
+        rec({
+          arm: "standard",
+          suite: "fact-qa",
+          tools: { "a,b": { calls: 1, chars: 8, tokens: 2 } },
+        }),
+      ),
+    );
+    expect(quoted).toHaveLength(31);
+    expect(quoted[29]).toBe('{"a,b":{"calls":1,"chars":8,"tokens":2}}');
+    expect(quoted.slice(24)).toEqual(["0", "", "", "0", "0", '{"a,b":{"calls":1,"chars":8,"tokens":2}}', "false"]);
   });
 
   /** Minimal CSV field splitter honoring double-quote escaping (test-only). */
@@ -349,6 +464,64 @@ describe("summarize", () => {
     ]);
     expect(rows.map((r) => r.suite).sort()).toEqual(["fact-qa", "multi-hop"]);
   });
+
+  it("aggregates the four reading-efficiency pairs; the nullable ones are null when no record has a value", () => {
+    const rows = summarize([
+      rec({
+        arm: "standard",
+        suite: "fact-qa",
+        contentTokens: 100,
+        neededTokens: 50,
+        readingEfficiency: 0.5,
+        toolCalls: 2,
+      }),
+      rec({
+        arm: "standard",
+        suite: "fact-qa",
+        contentTokens: 300,
+        neededTokens: 150,
+        readingEfficiency: 0.5,
+        toolCalls: 4,
+      }),
+      rec({
+        arm: "okf-god",
+        suite: "fact-qa",
+        contentTokens: 0,
+        neededTokens: null,
+        readingEfficiency: null,
+        toolCalls: 0,
+      }),
+    ]);
+    const std = rows.find((r) => r.arm === "standard")!;
+    expect(std.contentTokensMean).toBe(200);
+    expect(std.contentTokensStddev).toBeCloseTo(Math.SQRT2 * 100, 9);
+    expect(std.neededTokensMean).toBe(100);
+    expect(std.neededTokensStddev).toBeCloseTo(Math.SQRT2 * 50, 9);
+    expect(std.readingEfficiencyMean).toBe(0.5);
+    expect(std.readingEfficiencyStddev).toBe(0);
+    expect(std.toolCallsMean).toBe(3);
+    expect(std.toolCallsStddev).toBeCloseTo(Math.SQRT2, 12);
+    const okf = rows.find((r) => r.arm === "okf-god")!;
+    expect(okf.runs).toBe(1);
+    expect(okf.contentTokensMean).toBe(0);
+    expect(okf.toolCallsMean).toBe(0);
+    expect(okf.neededTokensMean).toBeNull();
+    expect(okf.neededTokensStddev).toBeNull();
+    expect(okf.readingEfficiencyMean).toBeNull();
+    expect(okf.readingEfficiencyStddev).toBeNull();
+  });
+
+  it("averages needed tokens and efficiency over the records that have a value only", () => {
+    const [mixed] = summarize([
+      rec({ arm: "standard", suite: "multi-hop", neededTokens: 40, readingEfficiency: 2 }),
+      rec({ arm: "standard", suite: "multi-hop" }), // null: no manifest entry
+    ]);
+    expect(mixed!.runs).toBe(2);
+    expect(mixed!.neededTokensMean).toBe(40);
+    expect(mixed!.neededTokensStddev).toBe(0);
+    expect(mixed!.readingEfficiencyMean).toBe(2);
+    expect(mixed!.readingEfficiencyStddev).toBe(0);
+  });
 });
 
 describe("renderSummary", () => {
@@ -363,6 +536,7 @@ describe("renderSummary", () => {
     suites: ["fact-qa", "multi-hop"],
     totalRuns: 4,
     outDir: "/out",
+    warm: false,
   };
 
   it("renders the table, delta rows, and all three honesty notes", () => {
@@ -387,6 +561,99 @@ describe("renderSummary", () => {
     const md = renderSummary(info, summarize([rec({ arm: "standard", suite: "fact-qa" })]));
     expect(md).not.toContain("Two-arm delta");
     expect(md).toContain("indicative, not statistically conclusive");
+  });
+
+  const twoArmRows = () =>
+    summarize([
+      rec({
+        arm: "standard",
+        suite: "fact-qa",
+        contentTokens: 100,
+        neededTokens: 50,
+        readingEfficiency: 0.5,
+        toolCalls: 2,
+      }),
+      rec({
+        arm: "okf-god",
+        suite: "fact-qa",
+        contentTokens: 60,
+        neededTokens: 50,
+        readingEfficiency: 5 / 6,
+        toolCalls: 1,
+      }),
+    ]);
+
+  it("keeps the eleven columns and appends the four new ones to both tables (cold regime)", () => {
+    const md = renderSummary(info, twoArmRows());
+    const lines = md.split("\n");
+    expect(lines[6]).toBe("- Runs recorded: 4 (raw data: `raw.jsonl` / `raw.csv` here)");
+    expect(lines[7]).toBe("- Regime: cache-cold");
+    expect(md).not.toContain("cache-warm");
+    expect(lines.find((l) => l.startsWith("| Arm |"))).toBe(
+      "| Arm | Suite | Runs | Completed | Timed out | Accuracy | Input tok | Output tok | CacheRead tok | Total tok | Wall ms (mean) | Content tok | Needed tok | Efficiency | Calls/run |",
+    );
+    expect(lines.find((l) => l.startsWith("| Suite |"))).toBe(
+      "| Suite | Accuracy | Input tok | Output tok | CacheRead tok | Total tok | Wall ms | Content tok | Needed tok | Efficiency | Calls/run |",
+    );
+    // Tokens rounded like the token columns, efficiency at three decimals, calls at two.
+    expect(md).toContain("| 100 ± 0 | 50 ± 0 | 0.500 ± 0.000 | 2.00 ± 0.00 |");
+    expect(md).toContain("| 60 ± 0 | 50 ± 0 | 0.833 ± 0.000 | 1.00 ± 0.00 |");
+    // Delta: okf-god − standard, — when a cell has no value.
+    expect(md).toContain("| fact-qa | +0.000 | +0 | +0 | +0 | +0 | +0 | -40 | +0 | +0.333 | -1.00 |");
+  });
+
+  it("names the cache-warm regime in the header and replaces the cold note with the warm one", () => {
+    const md = renderSummary({ ...info, warm: true }, twoArmRows());
+    const lines = md.split("\n");
+    expect(lines[7]).toBe("- Regime: cache-warm");
+    expect(md).not.toContain("cache-cold");
+    expect(md).not.toContain("--no-session` keeps both arms cache-cold");
+    const note = lines.find((l) => l.startsWith("- Regime cache-warm"))!;
+    expect(note).toContain("(`--warm`)");
+    expect(note).toContain("warm-up prompt preceded every measured prompt in the same session");
+    expect(note).toContain("no tool use");
+    expect(note).toContain("fixed prefix (system prompt and tool declarations)");
+    expect(note).toContain("`cacheRead` tokens are the evidence of what was warm");
+    expect(note).toContain("`--no-session` stays in the argv and only disables persistence");
+  });
+
+  it("shows — for a cell whose records all have neededTokens null, in both tables and both regimes", () => {
+    const rows = summarize([
+      rec({ arm: "standard", suite: "fact-qa", neededTokens: null, readingEfficiency: null }),
+      rec({ arm: "okf-god", suite: "fact-qa", neededTokens: null, readingEfficiency: null }),
+    ]);
+    for (const warm of [false, true]) {
+      const md = renderSummary({ ...info, warm }, rows);
+      expect(md).toContain("- Regime: cache-");
+      // Both per-arm rows: content 0, needed —, efficiency —, calls 0.
+      expect(md.match(/\| 0 ± 0 \| — \| — \| 0\.00 ± 0\.00 \|/g)).toHaveLength(2);
+      // Delta row: content and calls are numbers, needed and efficiency —.
+      expect(md).toContain("| fact-qa | +0.000 | +0 | +0 | +0 | +0 | +0 | +0 | — | — | +0.00 |");
+    }
+  });
+
+  it("renders the four new honesty notes in both regimes", () => {
+    const rows = summarize([rec({ arm: "standard", suite: "fact-qa" })]);
+    for (const warm of [false, true]) {
+      const md = renderSummary({ ...info, warm }, rows);
+      expect(md).toContain(
+        "- `Content tok`, `Needed tok` and `Efficiency` are chars/4 estimates, not the provider's tokenizer.",
+      );
+      expect(md).toContain(
+        "- `Efficiency` is undefined (`—`) for an invocation that returned no document content.",
+      );
+      expect(md).toContain(
+        "- `Needed tok` come from `manifest.json` (issue #3) and are unavailable (`—`) without it.",
+      );
+      expect(md).toContain("- `Content tok` counts whole tool results: an `okf_read` result carries its summary header");
+      expect(md).toContain(
+        "so an efficiency below 1 does not by itself mean the arm read more than the gold section.",
+      );
+      expect(md).toContain("okf-god's tool declarations are part of the treatment");
+      expect(md).toContain("- Small N — treat numbers as indicative, not statistically conclusive.");
+    }
+    // The cold regime keeps today's note unchanged.
+    expect(renderSummary(info, rows)).toContain("- `--no-session` keeps both arms cache-cold.");
   });
 });
 
@@ -426,5 +693,122 @@ describe("plan helpers", () => {
     ]);
     expect(parseArgs(["--tasks", "in-force"]).suites).toEqual(["in-force"]);
     expect(parseArgs([]).suites).toEqual(["fact-qa", "multi-hop"]);
+  });
+
+  it("renderPlan prints the regime: cache-cold by default, cache-warm naming the warm-up prompt with --warm", () => {
+    const planInfo: PlanInfo = {
+      size: "S",
+      seed: 42,
+      k: 8,
+      reps: 3,
+      suites: ["fact-qa", "multi-hop"],
+      armsMode: "both",
+      arms: ["standard", "okf-god"],
+      model: "zai/glm-5.3-flash",
+      thinking: "off",
+      warm: false,
+      timeoutMs: 180_000,
+      outDir: "/out",
+      pi: { file: "pi", prefixArgs: [], isFallback: false },
+      extensionPath: "/repo/src/index.ts",
+      concepts: 30,
+      chains: 4,
+      factQa: 8,
+      multiHop: 4,
+      typedMultihop: 0,
+      inForce: 0,
+      negativeControl: 0,
+      countsExact: false,
+    };
+    const cold = renderPlan(planInfo);
+    expect(cold.split("\n")).toContain(
+      "  regime:   cache-cold (the measured prompt is the session's first)",
+    );
+    expect(cold).not.toContain("cache-warm");
+    const warm = renderPlan({ ...planInfo, warm: true });
+    expect(warm.split("\n")).toContain(
+      "  regime:   cache-warm (--warm: a warm-up prompt precedes every measured prompt in the same session)",
+    );
+    expect(warm).not.toContain("cache-cold");
+    // Only the regime line differs.
+    expect(warm.split("\n").filter((l) => !l.includes("regime:"))).toEqual(
+      cold.split("\n").filter((l) => !l.includes("regime:")),
+    );
+  });
+});
+
+describe("neededTokensByTask", () => {
+  it("maps id → floor(gold.chars / 4) and skips every entry without a usable gold section", () => {
+    const manifest = {
+      tasks: [
+        {
+          id: "fact-qa-a",
+          suite: "fact-qa",
+          gold: { file: "docs/a.md", headingPath: ["A", "Facts"], startLine: 3, endLine: 5, chars: 811 },
+        },
+        { id: "negative-control-x", suite: "negative-control", gold: null },
+        { id: "fact-qa-b", suite: "fact-qa", gold: "docs/b.md" }, // not an object
+        { id: "fact-qa-c", suite: "fact-qa", gold: { chars: 0 } }, // not positive
+        { id: "fact-qa-d", suite: "fact-qa", gold: { chars: -4 } },
+        { id: "fact-qa-e", suite: "fact-qa", gold: { chars: "800" } }, // not a number
+        { id: "fact-qa-f", suite: "fact-qa", gold: { chars: Number.POSITIVE_INFINITY } },
+        { suite: "fact-qa", gold: { chars: 800 } }, // no id
+      ],
+    };
+    expect(neededTokensByTask(manifest)).toEqual(new Map([["fact-qa-a", 202]]));
+    expect(neededTokensByTask({ tasks: [{ id: "l", gold: { chars: 4000.9 } }] })).toEqual(
+      new Map([["l", 1000]]),
+    );
+  });
+
+  it("returns an empty lookup for a missing value or a foreign shape, nothing for an unknown id", () => {
+    for (const foreign of [undefined, null, "manifest", [], { tasks: "x" }, { tasks: [null, "x", []] }, {}]) {
+      expect(neededTokensByTask(foreign)).toEqual(new Map());
+    }
+    const lookup = neededTokensByTask({ tasks: [{ id: "a", gold: { chars: 8 } }] });
+    expect(lookup.get("other")).toBeUndefined();
+    expect(lookup.get("a")).toBe(2);
+  });
+});
+
+describe("readingEfficiency", () => {
+  it("is needed / content, null when needed tokens are unknown or no content was returned", () => {
+    expect(readingEfficiency(202, 100)).toBe(2.02);
+    expect(readingEfficiency(50, 200)).toBe(0.25);
+    expect(readingEfficiency(null, 100)).toBeNull();
+    expect(readingEfficiency(202, 0)).toBeNull();
+    expect(readingEfficiency(null, 0)).toBeNull();
+  });
+});
+
+describe("warm-regime wall clock", () => {
+  it("wallMsOf runs from the first agent_settled to close only under --warm, and only when one was seen", () => {
+    expect(wallMsOf({ startedAt: 1000, endedAt: 5000, firstSettledAt: 3000, warm: true })).toBe(2000);
+    expect(wallMsOf({ startedAt: 1000, endedAt: 5000, firstSettledAt: 3000, warm: false })).toBe(4000);
+    expect(wallMsOf({ startedAt: 1000, endedAt: 5000, firstSettledAt: null, warm: true })).toBe(4000);
+  });
+
+  it("createSettledWatcher times the first complete agent_settled even when its bytes arrive in two chunks", () => {
+    const record = `${JSON.stringify({ type: "agent_settled", aborted: false })}\n`;
+    const cut = Math.floor(record.length / 2);
+    const stamps = [11, 22, 33];
+    const watcher = createSettledWatcher(() => stamps.shift() ?? -1);
+    watcher.push(`${JSON.stringify({ type: "turn_end" })}\n${record.slice(0, cut)}`);
+    expect(watcher.firstSettledAt).toBeNull(); // half a record is not a record yet
+    watcher.push(record.slice(cut));
+    expect(watcher.firstSettledAt).toBe(11);
+    watcher.push(`${record}${record}`);
+    expect(watcher.firstSettledAt).toBe(11); // the first one wins; later ones are not timed
+    expect(stamps).toEqual([22, 33]);
+  });
+
+  it("ignores other records, malformed lines and a CR before the LF", () => {
+    const watcher = createSettledWatcher(() => 7);
+    watcher.push(
+      `${JSON.stringify({ type: "agent_end", messages: [] })}\nnot json\n{"type":"agent_settled"`,
+    );
+    expect(watcher.firstSettledAt).toBeNull(); // the settled record is still incomplete
+    watcher.push(',"aborted":false}\r\n');
+    expect(watcher.firstSettledAt).toBe(7);
   });
 });

@@ -8,6 +8,7 @@
  *   node --experimental-strip-types bench/run.ts --dry-run \
  *        --out /tmp/okf-bench-dry                                # + fixture/tasks into --out
  *   node --experimental-strip-types bench/run.ts --yes           # live run (real API tokens)
+ *   node --experimental-strip-types bench/run.ts --yes --warm    # live run, cache-warm regime
  *
  * Verified pi contract (pi 1.2.0; see bench/README.md):
  * - Base flags BOTH arms: -ne -ns -nc --no-session --offline --mode json
@@ -20,6 +21,12 @@
  *   partial events. Every run is parsed (parseEventStream) and scored
  *   (scoreRun) from whatever stdout was produced; exitCode and stopReason are
  *   recorded either way.
+ * - --warm adds a fixed warm-up prompt (WARM_UP_PROMPT) before the measured
+ *   prompt, as a second `-p` pair: print mode runs every supplied message as
+ *   a prompt of one session. The stats are those of the last segment with
+ *   records (split at `agent_settled`) and wallMs runs from that first
+ *   `agent_settled` to process close, so both cover the measured prompt alone;
+ *   the kill timeout still covers the whole process.
  *
  * Outputs under --out: raw.jsonl (one record per run, flushed per run so
  * partial results survive a crash), raw.csv (same data, quoted), summary.md
@@ -35,7 +42,7 @@
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { accessSync, constants as fsConstants, existsSync } from "node:fs";
-import { appendFile, mkdir, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -45,6 +52,7 @@ import { scoreRun } from "./lib/score.ts";
 import { parseEventStream } from "./lib/usage.ts";
 import type { FixtureSize } from "./lib/fixtures.ts";
 import { ALL_SUITES, DEFAULT_SUITES, type Suite, type TaskSpec } from "./lib/tasks.ts";
+import type { ToolStat } from "./lib/usage.ts";
 
 /** Repo root: parent of bench/ (this file lives at <repo>/bench/run.ts). */
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -118,16 +126,36 @@ export interface PiArgOptions {
 }
 
 /**
+ * Warm-up prompt of the `--warm` regime: the same bytes for both arms and
+ * for every invocation of a comparison. It asks for a one-word reply and no
+ * tool use, so at most the fixed prefix (system prompt and tool declarations)
+ * can be served from the provider's prompt cache on the measured prompt. It
+ * starts with neither `-` nor `@`, which pi would not take as a message.
+ */
+export const WARM_UP_PROMPT = "Reply with exactly the one word OK. Do not call any tool.";
+
+/**
  * Exact pi argv for one arm. Base hygiene flags are shared by BOTH arms; the
  * okf-god arm inserts the extension pair (`-e <path>`). The prompt is passed
  * through unchanged, so callers guarantee byte-identical prompts across arms.
+ * With `warm`, the pair `-p WARM_UP_PROMPT` is inserted immediately before the
+ * final `-p <prompt>` pair: print mode runs every supplied message as a prompt
+ * of one session, so the warm-up precedes the measured prompt and the cold
+ * and warm argv differ by exactly that pair.
  */
-export function buildPiArgs(arm: Arm, prompt: string, opts: PiArgOptions): string[] {
+export function buildPiArgs(
+  arm: Arm,
+  prompt: string,
+  opts: PiArgOptions,
+  warm: boolean = false,
+): string[] {
   const args: string[] = ["-ne", "-ns", "-nc", "--no-session", "--offline"];
   if (arm === "okf-god") {
     args.push("-e", opts.extensionPath);
   }
-  args.push("--mode", "json", "--model", opts.model, "--thinking", opts.thinking, "-p", prompt);
+  args.push("--mode", "json", "--model", opts.model, "--thinking", opts.thinking);
+  if (warm) args.push("-p", WARM_UP_PROMPT);
+  args.push("-p", prompt);
   return args;
 }
 
@@ -230,6 +258,20 @@ export interface RunRecord {
   prompt: string;
   /** Full spawn argv (including the node prefix when the cli.js fallback is used). */
   argv: string[];
+  /** chars/4 of the text of every `okf_read` and `read` result the model received. */
+  contentTokens: number;
+  /** chars/4 of the task's gold section (manifest.json); null when unavailable. */
+  neededTokens: number | null;
+  /** neededTokens / contentTokens; null when either is unknown. */
+  readingEfficiency: number | null;
+  /** Every tool result, all tools. */
+  toolCalls: number;
+  /** `okf_read` and `read` results. */
+  readCalls: number;
+  /** Per tool name: `calls`, `chars` and chars/4 `tokens` of its results. */
+  tools: Record<string, ToolStat>;
+  /** True under `--warm` (a warm-up prompt preceded the measured prompt). */
+  warm: boolean;
 }
 
 export const CSV_FIELDS = [
@@ -257,6 +299,13 @@ export const CSV_FIELDS = [
   "wallMs",
   "finalTextChars",
   "model",
+  "contentTokens",
+  "neededTokens",
+  "readingEfficiency",
+  "toolCalls",
+  "readCalls",
+  "tools",
+  "warm",
 ] as const;
 
 export function runRecordToCsvRow(rec: RunRecord): string {
@@ -285,7 +334,119 @@ export function runRecordToCsvRow(rec: RunRecord): string {
     rec.wallMs,
     rec.finalTextChars,
     rec.model,
+    rec.contentTokens,
+    rec.neededTokens,
+    rec.readingEfficiency,
+    rec.toolCalls,
+    rec.readCalls,
+    JSON.stringify(rec.tools),
+    rec.warm,
   ]);
+}
+
+/**
+ * Time of the first complete `agent_settled` record on a child's stdout, the
+ * end of the warm-up prompt under `--warm`. stdout is a byte stream, so a
+ * record whose bytes arrive in more than one chunk is still detected: an
+ * unterminated tail is carried to the next chunk, and a record counts only
+ * once its LF has arrived. `now` is injected for testability.
+ */
+export function createSettledWatcher(now: () => number = () => Date.now()): {
+  push(chunk: string): void;
+  readonly firstSettledAt: number | null;
+} {
+  let pending = "";
+  let firstSettledAt: number | null = null;
+  return {
+    push(chunk: string): void {
+      if (firstSettledAt !== null) return;
+      pending += chunk;
+      const lines = pending.split("\n");
+      pending = lines.pop() ?? "";
+      for (const line of lines) {
+        if (isAgentSettledRecord(line)) {
+          firstSettledAt = now();
+          return;
+        }
+      }
+    },
+    get firstSettledAt(): number | null {
+      return firstSettledAt;
+    },
+  };
+}
+
+/** True when one JSONL record is a well-formed `agent_settled` event. */
+function isAgentSettledRecord(rawLine: string): boolean {
+  const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+  try {
+    const event: unknown = JSON.parse(line);
+    return (
+      typeof event === "object" &&
+      event !== null &&
+      (event as Record<string, unknown>)["type"] === "agent_settled"
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * wallMs of one invocation: close minus spawn, except under `--warm` where it
+ * runs from the first `agent_settled` (the end of the warm-up prompt) to
+ * close, so that it covers the measured prompt alone. A cold capture ends
+ * with `agent_settled` too, but without `--warm` wallMs stays spawn-to-close.
+ */
+export function wallMsOf(opts: {
+  startedAt: number;
+  endedAt: number;
+  firstSettledAt: number | null;
+  warm: boolean;
+}): number {
+  const from = opts.warm && opts.firstSettledAt !== null ? opts.firstSettledAt : opts.startedAt;
+  return opts.endedAt - from;
+}
+
+/**
+ * Per-task needed tokens from a parsed `manifest.json` (the fixture manifest
+ * of issue #3 writes it beside tasks.json): `id → Math.floor(gold.chars / 4)`.
+ * An entry yields nothing when it has no string `id`, when its `gold` is null
+ * (negative-control) or not an object, or when `gold.chars` is not a positive
+ * finite number; a value of any other shape yields an empty lookup.
+ */
+export function neededTokensByTask(manifest: unknown): Map<string, number> {
+  const lookup = new Map<string, number>();
+  if (typeof manifest !== "object" || manifest === null || Array.isArray(manifest)) {
+    return lookup;
+  }
+  const tasks = (manifest as Record<string, unknown>)["tasks"];
+  if (!Array.isArray(tasks)) return lookup;
+  for (const entry of tasks) {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
+    const { id, gold } = entry as Record<string, unknown>;
+    const chars =
+      typeof gold === "object" && gold !== null && !Array.isArray(gold)
+        ? (gold as Record<string, unknown>)["chars"]
+        : undefined;
+    if (
+      typeof id === "string" &&
+      typeof chars === "number" &&
+      Number.isFinite(chars) &&
+      chars > 0
+    ) {
+      lookup.set(id, Math.floor(chars / 4));
+    }
+  }
+  return lookup;
+}
+
+/** readingEfficiency = neededTokens / contentTokens; null when either is unknown. */
+export function readingEfficiency(
+  neededTokens: number | null,
+  contentTokens: number,
+): number | null {
+  if (neededTokens === null || contentTokens === 0) return null;
+  return neededTokens / contentTokens;
 }
 
 /** Aggregated stats for one (arm x suite) cell. */
@@ -306,6 +467,21 @@ export interface CellSummary {
   totalTokensMean: number;
   totalTokensStddev: number;
   wallMsMean: number;
+  contentTokensMean: number;
+  contentTokensStddev: number;
+  /** Over the cell's invocations that have a value; null when none does. */
+  neededTokensMean: number | null;
+  neededTokensStddev: number | null;
+  readingEfficiencyMean: number | null;
+  readingEfficiencyStddev: number | null;
+  toolCallsMean: number;
+  toolCallsStddev: number;
+}
+
+/** mean ± sample stddev over the values that are not null; null when there are none. */
+function nullableStats(values: readonly (number | null)[]): { mean: number; stddev: number } | null {
+  const present = values.filter((v): v is number => v !== null);
+  return present.length === 0 ? null : { mean: mean(present), stddev: stddev(present) };
 }
 
 /** Group run records by (arm, suite) and aggregate means/stddevs. */
@@ -323,6 +499,8 @@ export function summarize(records: readonly RunRecord[]): CellSummary[] {
     const completed = list.filter((r) => !r.timedOut && r.exitCode === 0).length;
     const timedOut = list.filter((r) => r.timedOut).length;
     const correctness = list.map((r) => (r.correct ? 1 : 0));
+    const neededTokens = nullableStats(list.map((r) => r.neededTokens));
+    const readingEfficiency = nullableStats(list.map((r) => r.readingEfficiency));
     rows.push({
       arm,
       suite,
@@ -340,6 +518,14 @@ export function summarize(records: readonly RunRecord[]): CellSummary[] {
       totalTokensMean: mean(list.map((r) => r.totalTokens)),
       totalTokensStddev: stddev(list.map((r) => r.totalTokens)),
       wallMsMean: mean(list.map((r) => r.wallMs)),
+      contentTokensMean: mean(list.map((r) => r.contentTokens)),
+      contentTokensStddev: stddev(list.map((r) => r.contentTokens)),
+      neededTokensMean: neededTokens?.mean ?? null,
+      neededTokensStddev: neededTokens?.stddev ?? null,
+      readingEfficiencyMean: readingEfficiency?.mean ?? null,
+      readingEfficiencyStddev: readingEfficiency?.stddev ?? null,
+      toolCallsMean: mean(list.map((r) => r.toolCalls)),
+      toolCallsStddev: stddev(list.map((r) => r.toolCalls)),
     });
   }
   rows.sort((a, b) => a.arm.localeCompare(b.arm) || a.suite.localeCompare(b.suite));
@@ -357,18 +543,25 @@ export interface SummaryInfo {
   suites: Suite[];
   totalRuns: number;
   outDir: string;
+  /** True when every invocation ran under `--warm` (cache-warm regime). */
+  warm: boolean;
 }
 
-function fmtPair(m: number, sd: number, digits: number): string {
-  return `${m.toFixed(digits)} ± ${sd.toFixed(digits)}`;
+function fmtPair(m: number | null, sd: number | null, digits: number): string {
+  return m === null || sd === null ? "—" : `${m.toFixed(digits)} ± ${sd.toFixed(digits)}`;
 }
 
-function fmtTokens(m: number, sd: number): string {
-  return `${Math.round(m)} ± ${Math.round(sd)}`;
+function fmtTokens(m: number | null, sd: number | null): string {
+  return m === null || sd === null ? "—" : `${Math.round(m)} ± ${Math.round(sd)}`;
 }
 
 function fmtDelta(v: number, digits: number): string {
   return `${v >= 0 ? "+" : ""}${v.toFixed(digits)}`;
+}
+
+/** okf-god − standard for a nullable pair, `—` when either cell shows `—`. */
+function fmtDeltaOrDash(okf: number | null, std: number | null, digits: number): string {
+  return okf === null || std === null ? "—" : fmtDelta(okf - std, digits);
 }
 
 /** Render summary.md: per arm x suite table, two-arm deltas, honesty notes. */
@@ -380,12 +573,13 @@ export function renderSummary(info: SummaryInfo, rows: readonly CellSummary[]): 
   lines.push(`- Fixture: ${info.size}, seed ${info.seed} (kept under \`workspace/\`)`);
   lines.push(`- Reps per (arm, task): ${info.reps}; arm order alternates per rep`);
   lines.push(`- Runs recorded: ${info.totalRuns} (raw data: \`raw.jsonl\` / \`raw.csv\` here)`);
+  lines.push(`- Regime: ${info.warm ? "cache-warm" : "cache-cold"}`);
   lines.push("");
   lines.push("## Per arm × suite", "");
   lines.push(
-    "| Arm | Suite | Runs | Completed | Timed out | Accuracy | Input tok | Output tok | CacheRead tok | Total tok | Wall ms (mean) |",
+    "| Arm | Suite | Runs | Completed | Timed out | Accuracy | Input tok | Output tok | CacheRead tok | Total tok | Wall ms (mean) | Content tok | Needed tok | Efficiency | Calls/run |",
   );
-  lines.push("| --- | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: |");
+  lines.push("| --- | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
   for (const r of rows) {
     lines.push(
       `| ${r.arm} | ${r.suite} | ${r.runs} | ${r.completed} | ${r.timedOut} | ` +
@@ -394,7 +588,11 @@ export function renderSummary(info: SummaryInfo, rows: readonly CellSummary[]): 
         `${fmtTokens(r.outputTokensMean, r.outputTokensStddev)} | ` +
         `${fmtTokens(r.cacheReadTokensMean, r.cacheReadTokensStddev)} | ` +
         `${fmtTokens(r.totalTokensMean, r.totalTokensStddev)} | ` +
-        `${Math.round(r.wallMsMean)} |`,
+        `${Math.round(r.wallMsMean)} | ` +
+        `${fmtTokens(r.contentTokensMean, r.contentTokensStddev)} | ` +
+        `${fmtTokens(r.neededTokensMean, r.neededTokensStddev)} | ` +
+        `${fmtPair(r.readingEfficiencyMean, r.readingEfficiencyStddev, 3)} | ` +
+        `${fmtPair(r.toolCallsMean, r.toolCallsStddev, 2)} |`,
     );
   }
   lines.push("");
@@ -406,9 +604,9 @@ export function renderSummary(info: SummaryInfo, rows: readonly CellSummary[]): 
   if (sharedSuites.length > 0) {
     lines.push("## Two-arm delta (okf-god − standard, per suite)", "");
     lines.push(
-      "| Suite | Accuracy | Input tok | Output tok | CacheRead tok | Total tok | Wall ms |",
+      "| Suite | Accuracy | Input tok | Output tok | CacheRead tok | Total tok | Wall ms | Content tok | Needed tok | Efficiency | Calls/run |",
     );
-    lines.push("| --- | ---: | ---: | ---: | ---: | ---: | ---: |");
+    lines.push("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
     for (const suite of sharedSuites) {
       const std = byKey.get(`standard|${suite}`)!;
       const okf = byKey.get(`okf-god|${suite}`)!;
@@ -418,7 +616,11 @@ export function renderSummary(info: SummaryInfo, rows: readonly CellSummary[]): 
           `${fmtDelta(okf.outputTokensMean - std.outputTokensMean, 0)} | ` +
           `${fmtDelta(okf.cacheReadTokensMean - std.cacheReadTokensMean, 0)} | ` +
           `${fmtDelta(okf.totalTokensMean - std.totalTokensMean, 0)} | ` +
-          `${fmtDelta(okf.wallMsMean - std.wallMsMean, 0)} |`,
+          `${fmtDelta(okf.wallMsMean - std.wallMsMean, 0)} | ` +
+          `${fmtDelta(okf.contentTokensMean - std.contentTokensMean, 0)} | ` +
+          `${fmtDeltaOrDash(okf.neededTokensMean, std.neededTokensMean, 0)} | ` +
+          `${fmtDeltaOrDash(okf.readingEfficiencyMean, std.readingEfficiencyMean, 3)} | ` +
+          `${fmtDelta(okf.toolCallsMean - std.toolCallsMean, 2)} |`,
       );
     }
     lines.push("");
@@ -428,8 +630,24 @@ export function renderSummary(info: SummaryInfo, rows: readonly CellSummary[]): 
   lines.push(
     "- okf-god's tool declarations are part of the treatment and cost input tokens even when unused.",
   );
-  lines.push("- `--no-session` keeps both arms cache-cold.");
+  lines.push(
+    info.warm
+      ? "- Regime cache-warm (`--warm`): a fixed warm-up prompt preceded every measured prompt in the same session. It asks for a one-word reply and no tool use, so at most the fixed prefix (system prompt and tool declarations) is served from the provider's prompt cache; the measured prompt's `cacheRead` tokens are the evidence of what was warm. `--no-session` stays in the argv and only disables persistence."
+      : "- `--no-session` keeps both arms cache-cold.",
+  );
   lines.push("- Small N — treat numbers as indicative, not statistically conclusive.");
+  lines.push(
+    "- `Content tok`, `Needed tok` and `Efficiency` are chars/4 estimates, not the provider's tokenizer.",
+  );
+  lines.push(
+    "- `Efficiency` is undefined (`—`) for an invocation that returned no document content.",
+  );
+  lines.push(
+    "- `Needed tok` come from `manifest.json` (issue #3) and are unavailable (`—`) without it.",
+  );
+  lines.push(
+    "- `Content tok` counts whole tool results: an `okf_read` result carries its summary header, links section and frontmatter, a `read` result the file's lines and any truncation notice, so an efficiency below 1 does not by itself mean the arm read more than the gold section.",
+  );
   lines.push("");
   return lines.join("\n");
 }
@@ -444,6 +662,8 @@ export interface PlanInfo {
   arms: Arm[];
   model: string;
   thinking: string;
+  /** True under `--warm`: the cache-warm regime. */
+  warm: boolean;
   timeoutMs: number;
   outDir: string;
   pi: PiCommand;
@@ -485,6 +705,9 @@ export function renderPlan(info: PlanInfo): string {
     `  cells:     ${maybe}${info.arms.length} arms × ${tasks} tasks × ${info.reps} reps = ${maybe}${cells} pi invocations`,
     `  arms:      ${info.armsMode} (${info.arms.join(", ")})`,
     `  model:     ${info.model} (thinking: ${info.thinking})`,
+    info.warm
+      ? "  regime:   cache-warm (--warm: a warm-up prompt precedes every measured prompt in the same session)"
+      : "  regime:   cache-cold (the measured prompt is the session's first)",
     `  pi:        ${piLabel}`,
     `  out:       ${info.outDir}`,
     `  timeout:   ${info.timeoutMs} ms per invocation`,
@@ -519,6 +742,7 @@ flags:
   --out DIR             output directory (default bench/results/<timestamp>)
   --timeout-ms N        per-invocation kill timeout (default 180000)
   --pi PATH             pi binary or cli.js (default: pi on PATH, else installed cli.js via node)
+  --warm                cache-warm regime: a fixed warm-up prompt in the same session before every measured prompt (default off)
   --yes                 execute the plan (spends real API tokens)
   --dry-run             validate + generate fixture/tasks into --out, then exit (never spawns pi)`;
 
@@ -539,7 +763,7 @@ const VALUE_FLAGS = new Set([
   "timeout-ms",
   "pi",
 ]);
-const BOOLEAN_FLAGS = new Set(["yes", "dry-run"]);
+const BOOLEAN_FLAGS = new Set(["yes", "dry-run", "warm"]);
 
 export interface Options {
   size: FixtureSize;
@@ -556,6 +780,7 @@ export interface Options {
   piFlag: string;
   yes: boolean;
   dryRun: boolean;
+  warm: boolean;
 }
 
 function parseIntOpt(raw: string, flag: string, min: number): number {
@@ -645,6 +870,7 @@ export function parseArgs(argv: readonly string[]): Options {
     piFlag: values.get("pi") ?? DEFAULTS.piFlag,
     yes: booleans.has("yes"),
     dryRun: booleans.has("dry-run"),
+    warm: booleans.has("warm"),
   };
 }
 
@@ -658,6 +884,33 @@ function canExecute(path: string): boolean {
     return true;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Read `<out>/manifest.json` and return its needed-tokens lookup. The metrics
+ * are optional: an absent or unparseable file is one stderr line, never a
+ * fatal error, and every invocation then records `neededTokens: null`.
+ */
+async function readNeededTokens(path: string): Promise<Map<string, number>> {
+  let text: string;
+  try {
+    text = await readFile(path, "utf8");
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    console.error(
+      `needed tokens unavailable: ${path} cannot be read (${detail}); Needed tok and Efficiency will be —`,
+    );
+    return new Map();
+  }
+  try {
+    return neededTokensByTask(JSON.parse(text));
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    console.error(
+      `needed tokens unavailable: ${path} is not valid JSON (${detail}); Needed tok and Efficiency will be —`,
+    );
+    return new Map();
   }
 }
 
@@ -682,6 +935,10 @@ interface RunOneOptions {
   extensionPath: string;
   workspaceDir: string;
   timeoutMs: number;
+  /** True under `--warm`: a warm-up prompt precedes the measured prompt. */
+  warm: boolean;
+  /** The task's needed tokens (manifest.json), null when unavailable. */
+  neededTokens: number | null;
   setChild: (child: ChildProcess | null) => void;
 }
 
@@ -689,16 +946,24 @@ interface RunOneOptions {
  * Spawn pi once for one (arm, task, rep), parse + score whatever stdout was
  * produced, and return the run record. stdin is ignored; on timeout the child
  * gets SIGTERM (SIGKILL escalation after 5 s) and the partial stdout is still
- * parsed and scored.
+ * parsed and scored. Under `--warm` the stats are the last segment's (the
+ * measured prompt's) and wallMs runs from the first `agent_settled` to close.
  */
 async function runOne(o: RunOneOptions): Promise<RunRecord> {
-  const args = buildPiArgs(o.arm, o.task.prompt, {
-    model: o.model,
-    thinking: o.thinking,
-    extensionPath: o.extensionPath,
-  });
+  const args = buildPiArgs(
+    o.arm,
+    o.task.prompt,
+    {
+      model: o.model,
+      thinking: o.thinking,
+      extensionPath: o.extensionPath,
+    },
+    o.warm,
+  );
   const argv = [...o.pi.prefixArgs, ...args];
   const startedAt = Date.now();
+  // Only --warm needs the first agent_settled (the warm-up prompt's end).
+  const settled = o.warm ? createSettledWatcher() : null;
 
   const child = spawn(o.pi.file, argv, {
     cwd: o.workspaceDir,
@@ -709,7 +974,9 @@ async function runOne(o: RunOneOptions): Promise<RunRecord> {
   let stdout = "";
   let stderr = "";
   child.stdout?.on("data", (chunk: Buffer) => {
-    stdout += chunk.toString("utf8");
+    const text = chunk.toString("utf8");
+    stdout += text;
+    settled?.push(text);
   });
   child.stderr?.on("data", (chunk: Buffer) => {
     stderr += chunk.toString("utf8");
@@ -750,7 +1017,12 @@ async function runOne(o: RunOneOptions): Promise<RunRecord> {
     throw new Error(`failed to spawn pi (${o.pi.file} ${argv.join(" ")}): ${detail}`);
   }
 
-  const wallMs = Date.now() - startedAt;
+  const wallMs = wallMsOf({
+    startedAt,
+    endedAt: Date.now(),
+    firstSettledAt: settled?.firstSettledAt ?? null,
+    warm: o.warm,
+  });
   const stats = parseEventStream(stdout);
   const score = scoreRun(stats, o.task);
   if (stderr.trim().length > 0 && (exitCode !== 0 || timedOut)) {
@@ -786,6 +1058,13 @@ async function runOne(o: RunOneOptions): Promise<RunRecord> {
     finalTextChars: stats.finalText.length,
     prompt: o.task.prompt,
     argv,
+    contentTokens: stats.contentTokens,
+    neededTokens: o.neededTokens,
+    readingEfficiency: readingEfficiency(o.neededTokens, stats.contentTokens),
+    toolCalls: stats.toolCalls,
+    readCalls: stats.readCalls,
+    tools: stats.tools,
+    warm: o.warm,
   };
 }
 
@@ -822,6 +1101,7 @@ async function main(argv: readonly string[]): Promise<number> {
         arms: opts.arms,
         model: opts.model,
         thinking: opts.thinking,
+        warm: opts.warm,
         timeoutMs: opts.timeoutMs,
         outDir,
         pi: piCmd,
@@ -872,6 +1152,7 @@ async function main(argv: readonly string[]): Promise<number> {
     arms: opts.arms,
     suites: opts.suites,
     model: opts.model,
+    warm: opts.warm,
     thinking: opts.thinking,
     timeoutMs: opts.timeoutMs,
     pi: piCmd,
@@ -889,6 +1170,11 @@ async function main(argv: readonly string[]): Promise<number> {
     "utf8",
   );
 
+  // Needed tokens come from manifest.json, written beside tasks.json by the
+  // fixture manifest of issue #3. Read once on every dry and live invocation,
+  // so that a dry run shows whether the figures will be available.
+  const neededTokens = await readNeededTokens(join(outDir, "manifest.json"));
+
   const planInfo: PlanInfo = {
     size: opts.size,
     seed: opts.seed,
@@ -899,6 +1185,7 @@ async function main(argv: readonly string[]): Promise<number> {
     arms: opts.arms,
     model: opts.model,
     thinking: opts.thinking,
+    warm: opts.warm,
     timeoutMs: opts.timeoutMs,
     outDir,
     pi: piCmd,
@@ -979,6 +1266,8 @@ async function main(argv: readonly string[]): Promise<number> {
             extensionPath,
             workspaceDir,
             timeoutMs: opts.timeoutMs,
+            warm: opts.warm,
+            neededTokens: neededTokens.get(task.id) ?? null,
             setChild: (child) => {
               currentChild = child;
             },
@@ -1013,6 +1302,7 @@ async function main(argv: readonly string[]): Promise<number> {
         suites: opts.suites,
         totalRuns: records.length,
         outDir,
+        warm: opts.warm,
       },
       summarize(records),
     ),
