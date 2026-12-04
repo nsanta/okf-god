@@ -175,6 +175,16 @@ describe("parseSections: heading text and lead", () => {
     expect(sectionLabel(["A", "B#2"])).toBe("A > B#2");
   });
 
+  it("collapses and trims heading text, so trailing whitespace cannot change a label or its ordinal", () => {
+    const spaced = parseSections("## See  the   guide \t\n## See <b>the</b>  guide\n## ** **\n");
+    expect(spaced.map((section) => section.label)).toEqual(["See the guide", "See the guide#2", "(untitled)"]);
+    // Two `## Usage ` lines that differ only by invisible whitespace are one text: same ordinal, both reachable.
+    const usage = parseSections("## Usage \nFirst.\n## Usage \t\nSecond.\n");
+    expect(usage.map((section) => section.label)).toEqual(["Usage", "Usage#2"]);
+    expect(findSection(usage, "Usage")).toMatchObject({ status: "found", section: { firstLine: 1 } });
+    expect(findSection(usage, "Usage#2")).toMatchObject({ status: "found", section: { firstLine: 3 } });
+  });
+
   it("takes the lead from the first prose line of the section's own text, cut after the first sentence", () => {
     const sections = parseSections(
       "## Usage\nUse it *gently*. See [runbook](./runbook.md) and run `npm ci`. Next sentence.\n",

@@ -304,15 +304,18 @@ function dropMarkers(line: string): string {
 
 /**
  * Inline markdown to plain text: a link or image keeps its text, emphasis
- * marks, code backticks and HTML tags go, whitespace collapses.
+ * marks, code backticks and HTML tags go, whitespace collapses. Collapsing
+ * is part of the contract: a heading's label is an address, so `## Usage `
+ * and `## Usage` must be the same text and take the same ordinal.
  */
 function stripInline(text: string): string {
-  return text
+  const plain = text
     .replace(/(!?)\[((?:\\.|[^\\\[\]])*)\]\([ \t]*(<[^>]*>|(?:\\.|[^\s()\\]|\([^)]*\))*)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*\)/g, "$2")
     .replace(/(!?)\[((?:\\.|[^\\\[\]])*)\](?:\[[^\]]*\])?/g, "$2")
     .replace(/<[^>]*>/g, "")
     .replace(/\*{1,3}|~~|`/g, "")
     .replace(/(?<![\w\\])_+|_+(?![\w])/g, "");
+  return collapse(plain);
 }
 
 function collapse(text: string): string {
