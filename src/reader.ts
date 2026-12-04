@@ -1,7 +1,8 @@
-import { readFile } from "node:fs/promises";
-import type { CatalogEntry } from "./catalog.ts";
+import { readFile, stat } from "node:fs/promises";
+import type { CatalogCacheStat, CatalogEntry } from "./catalog.ts";
 import { parseFrontmatter, type FrontmatterResult } from "./frontmatter.ts";
-import { isHtmlPath, parseHtmlMeta } from "./htmlmeta.ts";
+import { extractHtmlHeadings, isHtmlPath, parseHtmlMeta } from "./htmlmeta.ts";
+import { htmlSections, parseSections, type SectionIndex } from "./sections.ts";
 
 export interface ReadResult {
   text: string;
@@ -46,20 +47,111 @@ export async function readResource(
     frontmatter = parseFrontmatter(raw);
     text = frontmatter.ok ? frontmatter.body : raw;
   }
+  const result = limitText(text, entry.path, maxChars);
+  if (frontmatter) result.frontmatter = frontmatter;
+  return result;
+}
+
+/**
+ * Bound `text` to `maxChars` characters with the marker that names `path`.
+ * One spelling for every text okf_read returns: the full view's body, an
+ * outline and a section slice.
+ */
+export function limitText(
+  text: string,
+  path: string,
+  maxChars: number = DEFAULT_MAX_CHARS,
+): ReadResult {
   const totalChars = text.length;
   const bounded =
     Number.isFinite(maxChars) && maxChars > 0 ? Math.floor(maxChars) : DEFAULT_MAX_CHARS;
 
-  const result: ReadResult = { text, truncated: false, totalChars };
-  if (totalChars > bounded) {
-    const marker =
-      `\n\n[... truncated ${totalChars - bounded} of ${totalChars} characters. ` +
-      `The full file is at ${entry.path} — read it from there for the rest.]\n`;
-    result.text = text.slice(0, bounded) + marker;
-    result.truncated = true;
+  if (totalChars <= bounded) {
+    return { text, truncated: false, totalChars };
   }
-  if (frontmatter) result.frontmatter = frontmatter;
-  return result;
+
+  const head = text.slice(0, bounded);
+  const marker =
+    `\n\n[... truncated ${totalChars - bounded} of ${totalChars} characters. ` +
+    `The full file is at ${path} — read it from there for the rest.]\n`;
+  return { text: head + marker, truncated: true, totalChars };
+}
+
+/** A catalog entry's section index: the sections, the text they address, and the frontmatter the full view summarizes. */
+export interface EntryIndex extends SectionIndex {
+  /** Frontmatter as the full view reads it (its summary counts `sources`); `{}` when there is no block. */
+  data: Record<string, unknown>;
+}
+
+/**
+ * Per-entry section index memo keyed by entry path, following the
+ * `{mtimeMs, size}` fingerprints of CatalogCache and LinkGraph: an entry is
+ * reused only while the file is unchanged. The index is built from one read
+ * of the untruncated file — the same read yields the frontmatter, the body
+ * lines and the sections — and only when a caller asks (okf_read's outline
+ * and section views), never at scan time. Markdown sections are numbered
+ * from the file line the body starts at, so they match pi's `read`; an
+ * unreadable or vanished file yields an empty index and caches nothing.
+ */
+export class SectionIndexCache {
+  private readonly entries = new Map<string, { stat: CatalogCacheStat; index: EntryIndex }>();
+
+  async get(entry: CatalogEntry): Promise<EntryIndex> {
+    let current: CatalogCacheStat;
+    try {
+      const info = await stat(entry.path);
+      current = { mtimeMs: info.mtimeMs, size: info.size };
+    } catch {
+      return EMPTY_INDEX;
+    }
+
+    const cached = this.entries.get(entry.path);
+    if (cached && cached.stat.mtimeMs === current.mtimeMs && cached.stat.size === current.size) {
+      return cached.index;
+    }
+
+    let raw: string;
+    try {
+      raw = await readFile(entry.path, "utf8");
+    } catch {
+      return EMPTY_INDEX;
+    }
+    const index = indexEntry(entry.path, raw);
+    this.entries.set(entry.path, { stat: current, index });
+    return index;
+  }
+
+  /** Drop every index; the next call reads again. */
+  clear(): void {
+    this.entries.clear();
+  }
+}
+
+const EMPTY_INDEX: EntryIndex = { text: "", firstLine: 1, sections: [], data: {} };
+
+/** The section index of one file, from its raw text. */
+function indexEntry(path: string, raw: string): EntryIndex {
+  if (isHtmlPath(path)) {
+    // Headings come from the catalog's own extractor over the body region of
+    // the file just read: the list the catalog carries for an unchanged file,
+    // never stale after an edit. Lines count the extracted text, from line 1.
+    const text = htmlToReadableText(raw);
+    const meta = parseHtmlMeta(raw);
+    const headings = extractHtmlHeadings(meta.ok ? meta.body : "");
+    const parsed = parseFrontmatter(text); // the full view reads the readable text
+    return { text, firstLine: 1, sections: htmlSections(text, headings), data: parsed.ok ? parsed.data : {} };
+  }
+  // Markdown: the parsed block's body, numbered where it starts in the file
+  // (the lines before it, plus one); a block that does not parse leaves the
+  // whole file from line 1.
+  const parsed = parseFrontmatter(raw);
+  if (!parsed.ok) return { text: raw, firstLine: 1, sections: parseSections(raw, 1), data: {} };
+  const head = raw.length - parsed.body.length;
+  let firstLine = 1;
+  for (let i = 0; i < head; i++) {
+    if (raw.charCodeAt(i) === 10) firstLine += 1;
+  }
+  return { text: parsed.body, firstLine, sections: parseSections(parsed.body, firstLine), data: parsed.data };
 }
 
 /** Tags whose boundaries become newlines in readable text (block-level + br). */

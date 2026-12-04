@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import type { CatalogEntry } from "../src/catalog.ts";
 import { parseFrontmatter } from "../src/frontmatter.ts";
-import { readResource } from "../src/reader.ts";
+import { limitText, readResource, SectionIndexCache } from "../src/reader.ts";
+import { sliceSection } from "../src/sections.ts";
 
 const DIR = mkdtempSync(join(tmpdir(), "okf-reader-"));
 afterAll(() => {
@@ -110,5 +111,105 @@ describe("readResource", () => {
     const result = await readResource(entryAt("page.html"), 1000);
     expect(result.text).toBe("Hi.");
     expect("frontmatter" in result).toBe(false);
+  });
+});
+
+describe("limitText", () => {
+  it("is the one cut every okf_read view shares: a head of maxChars and the marker naming the path", () => {
+    const result = limitText("abcdefghij", join(DIR, "x.md"), 4);
+    expect(result.text.startsWith("abcd\n\n[... truncated 6 of 10 characters.")).toBe(true);
+    expect(result.text).toContain(join(DIR, "x.md"));
+    expect(result.truncated).toBe(true);
+    expect(limitText("abc", "p", 4)).toEqual({ text: "abc", truncated: false, totalChars: 3 });
+    expect(limitText("abc", "p", 0).text).toBe("abc"); // 0 is not a bound: the default applies
+  });
+});
+
+describe("SectionIndexCache (lazy per-entry section index)", () => {
+  const GUIDE = ["---", "type: Reference", "---", "Before any heading.", "", "## Usage", "Use it gently. Next.", ""].join("\n");
+  const labels = (index: { sections: Array<{ label: string }> }): string[] => index.sections.map((section) => section.label);
+
+  it("indexes a markdown file from the body after the block, with the body's first line numbered in the file", async () => {
+    const entry = entryAt("guide.md");
+    writeFileSync(entry.path, GUIDE, "utf8");
+    const index = await new SectionIndexCache().get(entry);
+    expect(index.firstLine).toBe(4);
+    expect(index.text.startsWith("Before any heading.")).toBe(true);
+    expect(labels(index)).toEqual(["(preamble)", "Usage"]);
+    // No section touches the block's lines: the preamble is line 4, Usage runs 6–7.
+    expect(index.sections.map((section) => [section.firstLine, section.lastLine])).toEqual([[4, 4], [6, 7]]);
+    expect(index.sections[0]!.lead).toBe("Before any heading.");
+    expect(sliceSection(index, index.sections[1]!)).toBe("## Usage\nUse it gently. Next.");
+    // The one read also supplies the frontmatter the full view summarizes.
+    expect(index.data["type"]).toBe("Reference");
+  });
+
+  it("numbers a file without a frontmatter block from line 1 and keeps its frontmatter empty", async () => {
+    const entry = entryAt("bare.md");
+    writeFileSync(entry.path, "# Title\nBody.\n", "utf8");
+    const index = await new SectionIndexCache().get(entry);
+    expect(index.firstLine).toBe(1);
+    expect(labels(index)).toEqual(["Title"]);
+    expect(index.data).toEqual({});
+  });
+
+  it("returns the same index object for an unchanged file and rebuilds after a rewrite", async () => {
+    const entry = entryAt("memo.md");
+    writeFileSync(entry.path, GUIDE, "utf8");
+    const cache = new SectionIndexCache();
+    const first = await cache.get(entry);
+    expect(await cache.get(entry)).toBe(first);
+
+    writeFileSync(entry.path, "---\ntype: Reference\n---\n## Changed\nOnly heading now, and a longer body.\n", "utf8");
+    const rebuilt = await cache.get(entry);
+    expect(rebuilt).not.toBe(first);
+    expect(labels(rebuilt)).toEqual(["Changed"]);
+    expect(await cache.get(entry)).toBe(rebuilt);
+  });
+
+  it("drops every index on clear, so the next call reads again", async () => {
+    const entry = entryAt("dropped.md");
+    writeFileSync(entry.path, GUIDE, "utf8");
+    const cache = new SectionIndexCache();
+    const first = await cache.get(entry);
+    cache.clear();
+    const again = await cache.get(entry);
+    expect(again).not.toBe(first);
+    expect(again).toEqual(first);
+  });
+
+  it("slices an .html entry at the headings of the file it just read, numbered from line 1", async () => {
+    const entry = entryAt("page.html");
+    writeFileSync(
+      entry.path,
+      [
+        "<!doctype html><html><head><meta name=\"okf:type\" content=\"Reference\"></head><body>",
+        "<h1>Page title</h1><p>Intro prose.</p>",
+        "<h2>Usage</h2><p>Usage prose.</p>",
+        "<h2>Usage</h2><p>More usage.</p>",
+        "</body></html>",
+      ].join("\n"),
+      "utf8",
+    );
+    const cache = new SectionIndexCache();
+    const index = await cache.get(entry);
+    expect(index.firstLine).toBe(1);
+    expect(labels(index)).toEqual(["Page title", "Usage", "Usage#2"]);
+    expect(index.sections.map((section) => [section.firstLine, section.lastLine])).toEqual([[1, 3], [5, 7], [9, 11]]);
+    expect(sliceSection(index, index.sections[2]!)).toBe("Usage\n\nMore usage.");
+    // An edit is seen on the next call: the headings come from the file, never from a stale list.
+    writeFileSync(entry.path, "<body><h1>New title</h1><p>Text.</p></body>", "utf8");
+    expect(labels(await cache.get(entry))).toEqual(["New title"]);
+  });
+
+  it("yields an empty index for a missing file without throwing and caches nothing", async () => {
+    const entry = entryAt("vanishing.md");
+    const cache = new SectionIndexCache();
+    const empty = await cache.get(entry);
+    expect(empty.sections).toEqual([]);
+    expect(empty.text).toBe("");
+    // Nothing was cached: once the file exists the next call reads it.
+    writeFileSync(entry.path, GUIDE, "utf8");
+    expect(labels(await cache.get(entry))).toEqual(["(preamble)", "Usage"]);
   });
 });
