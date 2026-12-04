@@ -448,6 +448,14 @@ describe("skeletonLines", () => {
         .map((line) => line.line),
     ).toEqual(headings.map((section) => section.firstLine));
     expect(headings.map((section) => lines[section.firstLine - 1])).toEqual(["# Guide", "## Install"]);
+    // A backtick fence whose info text has a backtick opens nothing, as in `maskCode`: the `#` after it is a heading.
+    const odd = of("```a`b\n# real heading\n```\nnot a paragraph");
+    expect(odd.sections.map((section) => section.label)).toEqual(["(preamble)", "real heading"]);
+    expect(shape(skeletonLines(odd))).toEqual([
+      [1, "```a`b"],
+      [2, "# real heading"],
+      [3, "code: not a paragraph"],
+    ]);
   });
 
   it("numbers its lines from the index's first line, so a body after a frontmatter block keeps its file lines", () => {
