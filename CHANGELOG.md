@@ -1,3 +1,9 @@
+## [Unreleased]
+
+### Changed
+
+- Prompt cost: `okf_links`, `okf_schema` and `okf_query` are registered `deferred` (declared only when made active with `--tools +name`, the `defaultTools` setting or `tool_search`; callable from codemode; not named in a default session's system prompt; `/okf-links`, `/okf-types` and `/okf-graph` unchanged). The declared set is `okf_search`, `okf_read` and `okf_list`, with shorter descriptions: 1,381 chars (≈350 tokens) per request, down from 4,229 (≈1,060). The sizes are pinned by a test.
+
 ## [0.1.3] - 2026-11-30
 
 ### Changed
