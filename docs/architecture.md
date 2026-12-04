@@ -196,11 +196,11 @@ Details worth noting:
   index is parsed by the pure `src/sections.ts` from one read per `{mtimeMs, size}` change, only when
   a view asks for it, and is dropped by `/okf-reload` and a scaffold write with the other caches.
   `outline` prints the header the full view prints (summary, and `Links:` unless `links: false`), a
-  blank line and one
-  line per section, capped at 100 lines; `section` prints `label · L<first>-<last>` and the slice only,
-  with no summary; a miss (not found, ambiguous, or no `section` given) is an error line followed by
-  `Outline:` and the same section lines, and records no usage. With `view` unset the output is the
-  full view's, byte for byte, and the index is never requested.
+  blank line and one line per section, capped at 100 lines; `section` prints
+  `label · L<first>-<last>` and the slice only, with no summary; a miss (not found, ambiguous, or no
+  `section` given) is an error line followed by `Outline:` and the same section lines, and records no
+  usage. With `view` unset the output is the full view's, byte for byte, and the index is never
+  requested.
 - Section line numbers are lines of the file on disk — the body is numbered from the line after the
   frontmatter block — so they match pi's `read` on the same path; for OKF-HTML they count the
   extracted readable text, from line 1. `maxChars` bounds the slice and the whole outline text with
@@ -431,7 +431,7 @@ flowchart TB
 - **Wiring** (`tests/wiring.test.ts`) installs the factory against a mock `ExtensionAPI`
   (captured tools, commands, event handlers, `appendEntry` calls, and UI calls) and drives tools,
   commands, and events end-to-end.
-- Current state: **360 tests green across 33 files** (`npm test`), and `npm run typecheck`
+- Current state: **361 tests green across 33 files** (`npm test`), and `npm run typecheck`
   (`tsc --noEmit`, strict) is clean.
 - Known non-blocking advisories from the approved native review — all informational, tracked as
   follow-up hygiene (line numbers as of this revision):

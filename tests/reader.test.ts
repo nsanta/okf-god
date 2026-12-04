@@ -197,6 +197,8 @@ describe("SectionIndexCache (lazy per-entry section index)", () => {
     expect(labels(index)).toEqual(["Page title", "Usage", "Usage#2"]);
     expect(index.sections.map((section) => [section.firstLine, section.lastLine])).toEqual([[1, 3], [5, 7], [9, 11]]);
     expect(sliceSection(index, index.sections[2]!)).toBe("Usage\n\nMore usage.");
+    // No frontmatter for an .html entry, as in the full view, whose reader returns no block for them.
+    expect(index.data).toEqual({});
     // An edit is seen on the next call: the headings come from the file, never from a stale list.
     writeFileSync(entry.path, "<body><h1>New title</h1><p>Text.</p></body>", "utf8");
     expect(labels(await cache.get(entry))).toEqual(["New title"]);

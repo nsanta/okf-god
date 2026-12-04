@@ -264,7 +264,7 @@ and shows `type: unknown`.
 ## Development
 
 ```bash
-npm test          # vitest — 360 tests, 33 files
+npm test          # vitest — 361 tests, 33 files
 npm run typecheck # tsc --noEmit (strict)
 ```
 

@@ -1449,7 +1449,8 @@ function sectionLine(section: Section): string {
 function outlineLines(sections: Section[]): { lines: string[]; dropped: number } {
   const shown = sections.slice(0, OUTLINE_CAP).map(sectionLine);
   const dropped = sections.length - shown.length;
-  return { lines: dropped > 0 ? [...shown, `… and ${dropped} more sections`] : shown, dropped };
+  const unit = dropped === 1 ? "section" : "sections";
+  return { lines: dropped > 0 ? [...shown, `… and ${dropped} more ${unit}`] : shown, dropped };
 }
 
 /** The one-line error of a section view that resolved to no single section. */

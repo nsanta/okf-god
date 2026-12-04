@@ -138,8 +138,8 @@ function indexEntry(path: string, raw: string): EntryIndex {
     const text = htmlToReadableText(raw);
     const meta = parseHtmlMeta(raw);
     const headings = extractHtmlHeadings(meta.ok ? meta.body : "");
-    const parsed = parseFrontmatter(text); // the full view reads the readable text
-    return { text, firstLine: 1, sections: htmlSections(text, headings), data: parsed.ok ? parsed.data : {} };
+    // As in the full view: the reader returns no frontmatter block for .html, so the summary reads none.
+    return { text, firstLine: 1, sections: htmlSections(text, headings), data: {} };
   }
   // Markdown: the parsed block's body, numbered where it starts in the file
   // (the lines before it, plus one); a block that does not parse leaves the

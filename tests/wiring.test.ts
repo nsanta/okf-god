@@ -1136,6 +1136,16 @@ describe("okf-god wiring", () => {
     expect(lines[99]).toBe("Part 100 · L301-302 · 21 chars · Text 100.");
     expect(lines[100]).toBe("… and 5 more sections");
     expect(result.details.truncated).toBe(true);
+
+    // One dropped section reads in the singular; the rewrite is seen without a reload.
+    const oneOver = Array.from({ length: 101 }, (_, i) => `## Part ${i + 1}\nText ${i + 1}.`).join("\n\n");
+    write("docs/many-parts.md", `---\ntype: Reference\n---\n${oneOver}\n`);
+    const single = await tools
+      .get("okf_read")
+      .execute("id", { name: "many-parts", view: "outline" }, undefined, undefined, mockCtx());
+    const singleLines = afterBlank(single.content[0].text);
+    expect(singleLines).toHaveLength(101);
+    expect(singleLines[100]).toBe("… and 1 more section");
   });
 
   it("okf_read views record one usage each and carry exactly four details keys", async () => {
