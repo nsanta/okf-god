@@ -3,6 +3,8 @@
 ### Changed
 
 - Prompt cost: `okf_links`, `okf_schema` and `okf_query` are registered `deferred` (declared only when made active with `--tools +name`, the `defaultTools` setting or `tool_search`; callable from codemode; not named in a default session's system prompt; `/okf-links`, `/okf-types` and `/okf-graph` unchanged). The declared set is `okf_search`, `okf_read` and `okf_list`, with shorter descriptions: 1,381 chars (≈350 tokens) per request, down from 4,229 (≈1,060). The sizes are pinned by a test.
+- `okf_read` sends a document's body without its frontmatter block: `readResource` (`src/reader.ts`) strips a leading block that parses and returns it as `frontmatter`, the summary header (type, status, trust, staleness, `Replaced by:`, the `sources:` count) is built from that single parse, and `maxChars` and the truncation marker count the stripped body. A file whose block does not parse (none, unclosed, invalid YAML, non-map root) and every OKF-HTML entry are returned as before.
+- `okf_read` gains an optional `links` parameter (default `true`): `links: false` omits the `Links:` line and skips the link-graph build; `details` is unchanged. With the parameter the three declared tools measure 1,448 chars (≈362 tokens) per request, and the pin rose by exactly its cost.
 
 ## [0.1.3] - 2026-11-30
 

@@ -126,7 +126,7 @@ All export names below are verified against `grep '^export' src/*.ts`.
 | `catalog.ts` | `scanCatalog`, `CatalogCache`, `buildEntry`, `entryIsStale`, `readString`, `readMap`, `readTags`, `CATALOG_KINDS`, `EXCLUDED_SEGMENTS`, `RESERVED_FILENAMES`, types `CatalogEntry`, `CatalogKind`, `CatalogRoots`, `ScanOptions`, `CatalogCacheStat`, `TrustTier` | Recursive per-kind walk. Skips hidden dirs, `node_modules/`, `99-archive/`, config `exclude` segments, and reserved `index.md`/`log.md` (§3.1); only `.md` files; skills only `SKILL.md`. Name resolution: skill → frontmatter `name` else directory name (degenerate root-level `SKILL.md` → root basename); agent → `name` else filename slug; doc → filename slug. Duplicates keyed `kind:name`, **first wins**. Extracts `okfType` (`type`), `resource`, `staleAfter`, `generatedAt` (`generated.at`), `trustTier` (`verified`, current events only), `supersededBy` (`superseded_by`), `section`, `root`. A scalar list value (`tags: sales`) is one item (§11.2). `CatalogEntry.status`/`trustTier` are optional **only at the type level** (so hand-built test/tooling entries type-check); `scanCatalog` always populates them via `buildEntry`. `CatalogCache` reuses parsed entries while `{mtimeMs, size}` is unchanged. |
 | `roots.ts` | `defaultRoots`, `resolveRoots`, `loadConfig`, `configExclude`, `OkfConfig` | Default roots mirror pi's discovery: skill `<cwd>/.pi/skills`, `<cwd>/.agents/skills`, `~/.pi/agent/skills`, `~/.agents/skills`; doc `<cwd>/docs`; agent `<cwd>/.pi/agents`, `~/.pi/agent/agents`, `~/.agents` (project pi-native first, Agent Skills/agents spec locations last). `loadConfig` reads `<cwd>/.pi/okf.json` then `~/.pi/agent/okf.json` (first existing wins) and returns the root overrides, `exclude`, and the optional `graph` backend settings (secrets never: those are environment-only); `resolveRoots` overrides a kind only when its array is non-empty, expands `~`, and resolves relative paths against cwd. Missing/malformed config is ignored. |
 | `search.ts` | `searchEntries`, `tokenize`, `DEFAULT_SEARCH_LIMIT`, `SearchMatch`, `SearchOptions` | Weighted ranking: tags ×3, name ×2.5 (whole-token exact), title ×2, description/section ×1 (token prefix), summed per query token. Predicate split: **identity fields (tags/name) own exact words**; prose fields contribute prefix (inflection) hits, and an exact-word prose hit is suppressed when an identity field already claimed that token. This set is contract-derived and documented in the `src/search.ts` doc comment. Zero-token queries match nothing; results sort by score desc, capped at 8. |
-| `reader.ts` | `readResource`, `DEFAULT_MAX_CHARS`, `ReadResult` | Reads a body, truncating to `maxChars` (default 20000). Truncated output ends with an explicit marker naming the file path: `[... truncated N of M characters. The full file is at <path> — read it from there for the rest.]` |
+| `reader.ts` | `readResource`, `DEFAULT_MAX_CHARS`, `ReadResult` | Reads a body, truncating to `maxChars` (default 20000). A markdown file's leading frontmatter block is stripped when `parseFrontmatter` parses it and returned as `ReadResult.frontmatter` (one read, one parse; the caller builds the summary header from it); a block that does not parse is returned as read, and `.html` entries are unchanged (readable text, no `frontmatter`). Truncated output ends with an explicit marker naming the file path: `[... truncated N of M characters. The full file is at <path> — read it from there for the rest.]` |
 | `graph.ts` | `extractLinkOccurrences`, `extractLinks`, `extractHtmlLinkOccurrences`, `extractHtmlLinks`, `extractPathFields`, `maskCode`, `LinkGraph`, `buildLinkGraph`, `LinkEdge`, `LinkOccurrence`, `HtmlLinkOccurrence`, `PathFieldSeed`, `GraphStats`, `BuildGraphOptions`, `TargetState`, `EdgeCarrier` | OKF §6 directed graph per v0.3 (see [Link graph](#link-graph)): CommonMark-shaped concept links to `.md` and `.html` targets (inline + reference style; code and images excluded), OKF-HTML `<a href>` with `rel`, §6.4 path-field edges, and `relations:` lists. Link titles are read as predicates (PGM flow mappings; `token:` titles for known predicates) through the vocabulary; every edge carries `carrier`, `kind`, `kindSource`, `props` and a file-relative `line`. Occurrences are preserved; unresolved targets are kept as `missing` or `non-concept`. `toMermaid` renders a bounded `flowchart LR`, optionally with typed edges. Exports also `extractRelations`, `parseLinkTitle`, `kindFromRel`, `TypedCarrier`, `RelationSeed`, `KindSource`. |
 | `bundle.ts` | `readBundleMeta`, `readBundleMetaAll`, `bundleAllowsRootFallback`, `versionAtLeast`, types `BundleMeta`, `BundleMetaOptions` | OKF v0.3 §8.1 bundle metadata: the frontmatter of a scan root's `index.md` (or the `okf:` metas of `index.html`), never indexed as a concept. `okf_version` gates the §6.2/§12.1 bundle-root fallback for path fields. Missing, unreadable, or frontmatter-less indexes yield `undefined`; never throws. |
 | `policy.ts` | `isCurrent`, `isCurrentStatus`, `replacementFor`, type `Replacement` | OKF v0.3 §5.4 lifecycle policy: which concepts are current (`stable`, `draft`) and what replaces a retired one (`replacementFor` resolves `superseded_by` against the catalog without a graph build). Nothing is excluded here; callers decide. |
@@ -154,15 +154,15 @@ sequenceDiagram
     Note over X: first use: ensureCatalog()<br/>loadConfig → resolveRoots → scanCatalog (frontmatter only)
     X-->>M: ranked entries (score · status · trust)
 
-    M->>X: okf_read { path | name, maxChars? }
+    M->>X: okf_read { path | name, maxChars?, links? }
     X->>X: resolveEntry (exact path, else unique name)
     par body
-        X->>F: readResource(entry, maxChars)
-    and graph (failure tolerated → undefined)
+        X->>F: readResource(entry, maxChars) → body without its frontmatter block + its parse
+    and graph (skipped when links: false, failure tolerated → undefined)
         X->>X: ensureGraph()
     end
     X->>S: recordUsage(okf_read) → appendEntry + widget
-    X-->>M: OKF summary (type/status/trust/Replaced by/stale/sources)<br/>+ Links: →out / ←back + body
+    X-->>M: OKF summary (type/status/trust/Replaced by/stale/sources)<br/>+ Links: →out / ←back (unless links: false) + body
 
     M->>X: okf_links { path | name, direction?, max? }
     X->>X: ensureGraph()
@@ -173,8 +173,12 @@ Details worth noting:
 
 - `resolveEntry` matches exact path first, then unique `name`; ambiguous names return an error
   listing `kind:name (path)` so the model can fall back to an exact path.
-- `okf_read` re-parses frontmatter from the (top of the) returned text — frontmatter sits at the
-  top, so truncation never hides it — and summarizes the `sources` count there (§5.1).
+- `okf_read` parses frontmatter once, in the reader: `readResource` strips the block when it
+  parses, returns it as `frontmatter`, and sends the body without it; the summary header —
+  including the `sources` count (§5.1) — is built from that parse, and `maxChars` and the
+  truncation marker count the stripped body. A file whose block does not parse goes out as read.
+- `links: false` omits the `Links:` line and never requests the graph; `details` is
+  `{ kind, name, path, truncated }` either way.
 - The `Links:` section caps names at 5 per direction (`LINK_NAME_CAP`); `okf_links` caps per
   direction at `max` (default 10) and marks unresolved targets `(broken)`.
 
@@ -348,7 +352,7 @@ flowchart TB
 
 | Decision | Rationale / trade-off |
 | --- | --- |
-| `sources` (§5.1) not retained at scan | Keeps the catalog frontmatter-only and small regardless of bundle size; `okf_read` re-parses frontmatter from the returned text and summarizes the source count. |
+| `sources` (§5.1) not retained at scan | Keeps the catalog frontmatter-only and small regardless of bundle size; `okf_read` reads the block once, in the reader (`readResource` returns it as `frontmatter`), builds its summary header from that parse and sends the body without the block. |
 | Search predicate split (identity exact vs prose prefix) | Keeps "test" from double-crediting "tests" via two fields at once; the set is contract-derived and pinned by `tests/search.test.ts`, documented in `src/search.ts`. |
 | `/okf-graph` degrades to a bounded notify | pi 1.2.0 command handlers return `Promise<void>` (no model-facing return channel), so the Mermaid source is surfaced via `ctx.ui.notify`, text-capped at 1200 chars. |
 | Tool results carry `details` `{kind, name, path}` | Programmatic consumers (and codemode) get stable structured identity alongside the model-facing text. |
@@ -369,7 +373,7 @@ flowchart TB
 | Concept IDs are made unique across bundles | An OKF Concept ID is bundle-relative; two roots can both hold `notes.md`, so colliding ids get their bundle directory as a prefix (`docs/notes`, `typed/notes`). |
 | Markdown is canonical; OKF-HTML is an exception | Owner decision (2026-11-29): the OKF spec, its skills and every other consumer read Markdown; OKF-HTML stays a per-document exception and an export target. The scaffold therefore defaults to Markdown, and okf-god does not orchestrate a renderer (a renderer, if ever, is selected explicitly per call or in config). |
 | Scaffold proposes, it never authors | The skeleton carries a placeholder body and only the metadata the bundle or the caller supplied; nothing is guessed (`stale_after`, sources, verification). The content remains the author's responsibility under `okf-generate` rules. |
-| Graph and writing tools are deferred; the three lookup tools stay short | `okf_links`, `okf_schema`, `okf_query`, `okf_scaffold` and `okf_check` are declared only when activated (`--tools +name`, `defaultTools`, `tool_search`), because declarations are paid in every prompt of every session; pi's system prompt lists only active tools, so a default session gets no hint of the deferred tools and the slash commands are the always-on route. The three declared tools are pinned at 1,381 chars (≈350 tokens; ≈1,060 with six declared tools; ≈1,930 tokens before 0.1.3) by `tests/wiring.test.ts`. |
+| Graph and writing tools are deferred; the three lookup tools stay short | `okf_links`, `okf_schema`, `okf_query`, `okf_scaffold` and `okf_check` are declared only when activated (`--tools +name`, `defaultTools`, `tool_search`), because declarations are paid in every prompt of every session; pi's system prompt lists only active tools, so a default session gets no hint of the deferred tools and the slash commands are the always-on route. The three declared tools are pinned at 1,448 chars (≈362 tokens; 1,381 before `okf_read`'s `links` parameter; ≈1,060 with six declared tools; ≈1,930 tokens before 0.1.3) by `tests/wiring.test.ts`. |
 | The gate is advice before the fact | `okf_check` reports what a consumer would trip over, with the rule and section quoted, and modifies nothing; `error` means the file would not be a concept, `warning` that a consumer would misread it, `info` is advice. |
 
 ## pi API notes (v1.2.0, verified against the installed `.d.ts`)
@@ -400,7 +404,7 @@ flowchart TB
 - **Wiring** (`tests/wiring.test.ts`) installs the factory against a mock `ExtensionAPI`
   (captured tools, commands, event handlers, `appendEntry` calls, and UI calls) and drives tools,
   commands, and events end-to-end.
-- Current state: **313 tests green across 32 files** (`npm test`), and `npm run typecheck`
+- Current state: **320 tests green across 32 files** (`npm test`), and `npm run typecheck`
   (`tsc --noEmit`, strict) is clean.
 - Known non-blocking advisories from the approved native review — all informational, tracked as
   follow-up hygiene (line numbers as of this revision):

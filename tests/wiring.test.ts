@@ -165,7 +165,11 @@ describe("okf-god wiring", () => {
       .get("okf_read")
       .execute("id", { name: "runbook", maxChars: 10 }, undefined, undefined, mockCtx());
     expect(result.details.truncated).toBe(true);
-    expect(result.content[0].text).toContain(join(CWD, "docs/runbook.md"));
+    const text = result.content[0].text as string;
+    expect(text).toContain(join(CWD, "docs/runbook.md"));
+    // The marker counts the stripped body ("Runbook body.\n" is 14 chars), not the file with its block.
+    expect(text).toContain("Runbook bo\n\n[... truncated 4 of 14 characters.");
+    expect(text).not.toContain("tags: [ops]");
   });
 
   it("okf_read resolves display forms and section-qualified nested paths", async () => {
@@ -584,6 +588,49 @@ describe("okf-god wiring", () => {
     expect(current.details.results.map((r: any) => r.name)).toEqual(["deploy"]);
   });
 
+  // --- okf_read: body without its frontmatter block, optional Links: line (fixtures after the reload-count test) ---
+
+  it("okf_read declares links as an optional boolean with a description", async () => {
+    const { tools } = await setup();
+    const parameters = tools.get("okf_read").parameters;
+    expect(parameters.properties.links.type).toBe("boolean");
+    expect(parameters.properties.links.description).toEqual(expect.stringMatching(/\S/));
+    expect(parameters.required ?? []).not.toContain("links");
+  });
+
+  it("okf_read sends the body without its block, counts sources from it, and gates the Links: line on links", async () => {
+    write(
+      "docs/sourced.md",
+      "---\ntype: Reference\ntitle: Sourced\nsources:\n  - https://example.org/first\n  - { resource: https://example.org/second, note: second }\n---\nSourced body.\n",
+    );
+    const { tools } = await setup();
+    const read = (params: Record<string, unknown>) =>
+      tools.get("okf_read").execute("id", { name: "sourced", ...params }, undefined, undefined, mockCtx());
+
+    const off = await read({ links: false });
+    const on = await read({});
+    const explicit = await read({ links: true });
+    const [offText, onText, explicitText] = [off, on, explicit].map(
+      (result) => result.content[0].text as string,
+    );
+
+    // links unset and links: true print the Links: line; links: false drops exactly that line.
+    expect(onText).toMatch(/^Links: /m);
+    expect(explicitText).toBe(onText);
+    expect(offText).not.toContain("Links:");
+    expect(offText).toBe(onText.replace(/^Links: .*\n/m, ""));
+
+    // details is the same object in both modes, with exactly these keys.
+    expect(off.details).toEqual(on.details);
+    expect(Object.keys(off.details)).toEqual(["kind", "name", "path", "truncated"]);
+
+    // The header still counts sources from the block; the body carries neither the key nor the items.
+    const [header, ...body] = onText.split("\n\n");
+    expect(header).toContain("sources: 2");
+    expect(body.join("\n\n")).toBe("Sourced body.\n");
+    expect(onText).not.toContain("example.org");
+  });
+
   // --- knowledge graph and ontology surface ---
 
   it("okf_schema maps the bundle: types, predicates, hubs, orphans, sections, and one predicate in detail", async () => {
@@ -945,7 +992,9 @@ describe("okf-god wiring", () => {
       "okf_read",
       "okf_search",
     ]);
-    // Measured 2026-12-04: 4,229 chars (≈1,060 tokens) → 1,381 chars (≈350 tokens) per request.
-    expect(declared.reduce((total, tool: any) => total + size(tool), 0)).toBe(1381);
+    // Measured 2026-12-04: 4,229 chars (≈1,060 tokens) → 1,381 chars (≈350 tokens) for the three
+    // shortened tools → 1,448 chars (≈362 tokens) with okf_read's `links` parameter: a pin moves
+    // by exactly a parameter's measured cost (44 chars + its 23-char description).
+    expect(declared.reduce((total, tool: any) => total + size(tool), 0)).toBe(1448);
   });
 });
