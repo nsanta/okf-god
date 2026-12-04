@@ -81,7 +81,7 @@ Relative paths resolve against cwd; `~` is expanded; missing roots are skipped s
 | Tool         | Parameters                                        | What it does                                                                                         |
 | ------------ | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `okf_search` | `query`, `kind?`, `current?` | Weighted ranking (tags ×3, name ×2.5, title ×2, description/section ×1), top 8, with trust/status.   |
-| `okf_read`   | `path`, `maxChars?` (default 20000)               | Resolves entry by exact path or unique name; returns content + OKF summary (type/status/trust/stale/sources) + `Links:` section; records usage. |
+| `okf_read`   | `path`/`name?`, `maxChars?` (default 20000), `links?` (default true) | Resolves entry by exact path or unique name; returns the body without its frontmatter block + OKF summary (type/status/trust/stale/sources) + `Links:` section (dropped with `links: false`); records usage. |
 | `okf_links` (deferred) | `path?`/`name?`, `direction?`, `type?` (predicate or `link`), `max?` (10) | Graph navigation: every edge with its predicate (path fields); `broken` and `not a concept` targets marked.                     |
 | `okf_list`   | `kind?`                                           | Compact table: name / kind / description (80 chars) / status.                                        |
 | `okf_schema` (deferred) | `type?`, `diagnostics?` | The map before searching: concept types with counts, predicates with carriers and observed from → to types, hubs, orphans, section tree. |
@@ -93,7 +93,7 @@ Relative paths resolve against cwd; `~` is expanded; missing roots are skipped s
 `okf_scaffold` and `okf_check` write documentation, so all five are not declared in every prompt. They
 stay registered and unchanged, but in a default session the system prompt does not name them and the
 model gets no hint that they exist. The three declared tools (`okf_search`, `okf_read`, `okf_list`) cost
-about 350 tokens per request, against about 1,060 with six tools. To reach a deferred tool:
+about 360 tokens per request, against about 1,060 with six tools. To reach a deferred tool:
 
 - `pi --tools +okf_links,+okf_schema,+okf_query` (likewise `+okf_scaffold,+okf_check`), or once in
   settings (`"defaultTools": ["+okf_links", "+okf_schema", "+okf_query"]`).
@@ -106,8 +106,10 @@ about 350 tokens per request, against about 1,060 with six tools. To reach a def
 - The slash commands always work without activation: `/okf-links`, `/okf-types`, `/okf-graph`,
   `/okf-check`.
 
-`okf_read` truncates long files and appends an explicit marker naming the file path so the model can
-read the rest itself.
+`okf_read` summarizes a document's frontmatter block once, in the header, and sends the body without
+the block; `maxChars` and the truncation marker count that body. Long files end with an explicit
+marker naming the file path so the model can read the rest itself. `links: false` drops the `Links:`
+line.
 
 Lifecycle (OKF v0.3): `okf_read` names the replacement of a deprecated concept (`Replaced by:`),
 marks a status outside `stable`/`draft` as `(not current)`, and treats a `stale_after` it cannot
@@ -261,7 +263,7 @@ and shows `type: unknown`.
 ## Development
 
 ```bash
-npm test          # vitest — 313 tests, 32 files
+npm test          # vitest — 320 tests, 32 files
 npm run typecheck # tsc --noEmit (strict)
 ```
 
