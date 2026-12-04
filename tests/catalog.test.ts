@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { CatalogCache, scanCatalog, type CatalogKind } from "../src/catalog.ts";
+import { buildEntry, CatalogCache, scanCatalog, type CatalogKind } from "../src/catalog.ts";
 
 const FIXTURES = mkdtempSync(join(tmpdir(), "okf-catalog-"));
 afterAll(() => {
@@ -164,5 +164,38 @@ describe("scanCatalog", () => {
     };
     const entries = await scanCatalog(roots);
     expect(entries.every((entry) => entry.kind === "doc")).toBe(true);
+  });
+
+  it("records each file's decoded length as the scan reads it; a hand-built entry has none", async () => {
+    const content = "---\ntype: Guide\n---\nCafé 漢字.\n";
+    const markup = "<html><body><p>Hi.</p></body></html>";
+    write("docs/length.md", content);
+    write("docs/length.html", markup);
+    const entries = await scanCatalog(fixtureRoots());
+    const byPath = new Map(entries.map((entry) => [entry.path, entry]));
+    // Characters as decoded, not the stat byte count.
+    expect(byPath.get(join(FIXTURES, "docs/length.md"))?.rawChars).toBe(content.length);
+    expect(byPath.get(join(FIXTURES, "docs/length.html"))?.rawChars).toBe(markup.length);
+    expect(
+      buildEntry("doc", join(FIXTURES, "docs/length.md"), join(FIXTURES, "docs"), undefined, {}).rawChars,
+    ).toBeUndefined();
+  });
+
+  it("carries the recorded length through the cache and refreshes it on rescan", async () => {
+    const first = "---\nname: sized\ndescription: Short.\ntags: []\n---\nShort.\n";
+    write("skills/sized/SKILL.md", first, new Date(Date.now() - 10_000));
+    const cache = new CatalogCache();
+    const sized = (entries: Awaited<ReturnType<typeof scanCatalog>>) =>
+      entries.find((entry) => entry.name === "sized");
+
+    expect(sized(await scanCatalog(fixtureRoots(), { cache }))?.rawChars).toBe(first.length);
+    // An unchanged file is served from the cache, its length with it.
+    expect(sized(await scanCatalog(fixtureRoots(), { cache }))?.rawChars).toBe(first.length);
+
+    const second = "---\nname: sized\ndescription: Longer now.\ntags: []\n---\nA longer body.\n";
+    write("skills/sized/SKILL.md", second, new Date(Date.now() + 5000));
+    const rescanned = sized(await scanCatalog(fixtureRoots(), { cache }));
+    expect(rescanned?.description).toBe("Longer now.");
+    expect(rescanned?.rawChars).toBe(second.length);
   });
 });

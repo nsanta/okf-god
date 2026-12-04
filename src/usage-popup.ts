@@ -1,6 +1,7 @@
 /**
  * Usage popup: a centered overlay listing the OKF resources (skills, docs,
- * agents) used this session, one row per distinct resource, newest first.
+ * agents) used this session, one row per distinct resource, newest first,
+ * and an optional ledger summary line above the close hint.
  */
 import { relative } from "node:path";
 import type { Theme } from "@earendil-works/pi-coding-agent";
@@ -64,12 +65,15 @@ export class UsagePopupComponent implements Component {
   private readonly rows: UsageRow[];
   private readonly theme: Theme;
   private readonly done: () => void;
+  /** The session's ledger line (`saved X / Y tokens (Z%)`); omitted when nothing is booked. */
+  private readonly summaryLine: string | undefined;
   private scroll = 0;
 
-  constructor(rows: UsageRow[], theme: Theme, done: () => void) {
+  constructor(rows: UsageRow[], theme: Theme, done: () => void, summaryLine?: string) {
     this.rows = rows;
     this.theme = theme;
     this.done = done;
+    this.summaryLine = summaryLine;
   }
 
   render(width: number): string[] {
@@ -95,6 +99,9 @@ export class UsagePopupComponent implements Component {
       const from = this.scroll + 1;
       const to = this.scroll + capacity;
       lines.push(this.padded(th.fg("dim", ` ↑/↓ ${from}-${to} of ${this.rows.length} `), innerW));
+    }
+    if (this.summaryLine) {
+      lines.push(this.padded(th.fg("dim", ` ${this.summaryLine} `), innerW));
     }
     lines.push(this.padded(th.fg("dim", HINT), innerW));
     lines.push(th.fg("border", `╰${"─".repeat(innerW)}╯`));

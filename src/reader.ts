@@ -4,10 +4,19 @@ import { parseFrontmatter, type FrontmatterResult } from "./frontmatter.ts";
 import { extractHtmlHeadings, isHtmlPath, parseHtmlMeta } from "./htmlmeta.ts";
 import { htmlSections, parseSections, type SectionIndex } from "./sections.ts";
 
-export interface ReadResult {
+/** A text bounded by `maxChars`: what `limitText` returns for every text okf_read sends. */
+export interface BoundedText {
   text: string;
   truncated: boolean;
   totalChars: number;
+}
+
+export interface ReadResult extends BoundedText {
+  /**
+   * Character length of the whole file as read, before any block is stripped
+   * or markup converted: what a native read of the path puts in context.
+   */
+  rawChars: number;
   /** The parse of a markdown file's leading block; absent for `.html` entries. */
   frontmatter?: FrontmatterResult;
 }
@@ -31,6 +40,9 @@ export const DEFAULT_MAX_CHARS = 20000;
  * become newlines (h1–h6 and li land on their own lines), and runs of
  * blank lines collapse. `maxChars` and the truncation marker then apply to
  * the extracted text.
+ *
+ * `rawChars` is the whole file's length, from the same read, while `totalChars`
+ * counts what was returned as `text`: the stripped body or the readable text.
  */
 export async function readResource(
   entry: CatalogEntry,
@@ -47,7 +59,7 @@ export async function readResource(
     frontmatter = parseFrontmatter(raw);
     text = frontmatter.ok ? frontmatter.body : raw;
   }
-  const result = limitText(text, entry.path, maxChars);
+  const result: ReadResult = { ...limitText(text, entry.path, maxChars), rawChars: raw.length };
   if (frontmatter) result.frontmatter = frontmatter;
   return result;
 }
@@ -61,7 +73,7 @@ export function limitText(
   text: string,
   path: string,
   maxChars: number = DEFAULT_MAX_CHARS,
-): ReadResult {
+): BoundedText {
   const totalChars = text.length;
   const bounded =
     Number.isFinite(maxChars) && maxChars > 0 ? Math.floor(maxChars) : DEFAULT_MAX_CHARS;

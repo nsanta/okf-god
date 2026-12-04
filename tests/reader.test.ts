@@ -112,6 +112,32 @@ describe("readResource", () => {
     expect(result.text).toBe("Hi.");
     expect("frontmatter" in result).toBe(false);
   });
+
+  it("reports the whole file's length beside the body count: the stripped body, the readable text", async () => {
+    // Characters as decoded, not bytes: the block and the multi-byte characters count once each.
+    const raw = "---\ntype: Guide\n---\nCafé 漢字.\n";
+    writeFileSync(join(DIR, "raw-length.md"), raw, "utf8");
+    const result = await readResource(entryAt("raw-length.md"), 1000);
+    expect(result.text).toBe("Café 漢字.\n");
+    expect(result.totalChars).toBe("Café 漢字.\n".length);
+    expect(result.rawChars).toBe(raw.length);
+    expect(Buffer.byteLength(raw, "utf8")).toBeGreaterThan(raw.length);
+
+    const markup = "<html><body><p>Hi.</p></body></html>";
+    writeFileSync(join(DIR, "raw-length.html"), markup, "utf8");
+    const page = await readResource(entryAt("raw-length.html"), 1000);
+    expect(page.totalChars).toBe(3);
+    expect(page.rawChars).toBe(markup.length);
+  });
+
+  it("keeps rawChars at the whole file when the body is cut", async () => {
+    const raw = "---\ntype: Guide\n---\n" + "b".repeat(500);
+    writeFileSync(join(DIR, "raw-cut.md"), raw, "utf8");
+    const cut = await readResource(entryAt("raw-cut.md"), 200);
+    expect(cut.truncated).toBe(true);
+    expect(cut.totalChars).toBe(500);
+    expect(cut.rawChars).toBe(raw.length);
+  });
 });
 
 describe("limitText", () => {
