@@ -1165,6 +1165,46 @@ describe("okf-god wiring", () => {
     expect(appended.map((entry) => (entry.data as any).source)).toEqual(["okf_read", "okf_read"]);
   });
 
+  it("the outline and section views book the text they return against the whole file, as the full view does", async () => {
+    write("docs/usage-guide.md", USAGE_GUIDE);
+    const path = join(CWD, "docs/usage-guide.md");
+    const counterfactual = Math.floor(readFileSync(path, "utf8").length / 4);
+    const tokens = (text: string): number => Math.floor(text.length / 4);
+
+    for (const params of [{ view: "outline" }, { section: "Usage > Options" }]) {
+      // A fresh session each time: a file's credit is given once per session.
+      const { tools, appended, commands } = await setup();
+      const result = await readWith(tools)(params);
+      const returned = tokens(result.content[0].text);
+      expect(appended).toHaveLength(1);
+      expect(appended[0]?.data).toEqual({
+        kind: "doc",
+        name: "usage-guide",
+        path,
+        source: "okf_read",
+        ts: expect.any(Number),
+        tokensReturned: returned,
+        counterfactual,
+      });
+      // The ledger sums it: what the view returned, against the whole file it stands in for.
+      const ctx = mockCtx();
+      await commands.get("okf-usage")!.handler("", ctx);
+      const saved = counterfactual - returned;
+      expect(ctx.ui.notify.mock.calls[0][0].split("\n")[1]).toBe(
+        `saved ${saved} / ${counterfactual} tokens (${Math.round((saved / counterfactual) * 100)}%)`,
+      );
+      // The credit is spent, as after a full read: a second view of the file is usage without numbers.
+      await readWith(tools)({ section: "Usage" });
+      expect(appended).toHaveLength(2);
+      expect(appended[1]?.data).toEqual({ kind: "doc", name: "usage-guide", path, source: "okf_read", ts: expect.any(Number) });
+    }
+
+    // A section slice stands in for far less than its file: the saving the ledger is for.
+    const { tools } = await setup();
+    const slice = await readWith(tools)({ section: "Usage#2 > Options" });
+    expect(tokens(slice.content[0].text)).toBeLessThan(counterfactual);
+  });
+
   it("okf_read outlines and slices an OKF-HTML entry at its headings", async () => {
     write("docs/setup-page.html", HTML_PAGE);
     const { tools } = await setup();

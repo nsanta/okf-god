@@ -241,8 +241,8 @@ a bash-shaped command names) and `agent_spawn` (subagent-style tool calls naming
 Detection is defensive: unknown event shapes never throw.
 
 **Token ledger.** Every read is booked against the whole file it stands in for, as an estimate of
-characters ÷ 4: `okf_read` counts the complete text it returns (summary, `Links:` line, body) against
-the file as it sits on disk; a native or bash read is a whole-file read with `saved = 0`. A file's
+characters ÷ 4: `okf_read` counts the complete text it returns (summary, `Links:` line, body — or,
+for its `outline` and `section` views, the outline or the slice) against the file as it sits on disk; a native or bash read is a whole-file read with `saved = 0`. A file's
 counterfactual is credited once per session — by the first call that surfaces it, at most 8 files
 per call — and a read of unknown length books nothing, so the ledger under-reports rather than
 invents savings. `/okf-usage` shows `saved X / Y tokens (Z%)` (X saved of Y counterfactual, Z a whole
@@ -274,7 +274,7 @@ and shows `type: unknown`.
 ## Development
 
 ```bash
-npm test          # vitest — 395 tests, 33 files
+npm test          # vitest — 396 tests, 33 files
 npm run typecheck # tsc --noEmit (strict)
 ```
 

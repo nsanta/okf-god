@@ -89,10 +89,18 @@ export function limitText(
   return { text: head + marker, truncated: true, totalChars };
 }
 
-/** A catalog entry's section index: the sections, the text they address, and the frontmatter the full view summarizes. */
+/**
+ * A catalog entry's section index: the sections, the text they address, the
+ * frontmatter the full view summarizes, and the file's length for the ledger.
+ */
 export interface EntryIndex extends SectionIndex {
   /** Frontmatter as the full view reads it (its summary counts `sources`); `{}` when there is no block. */
   data: Record<string, unknown>;
+  /**
+   * Character length of the whole file as read (the usage ledger's counterfactual
+   * for the outline and section views); absent for an empty index, which books nothing.
+   */
+  rawChars?: number;
 }
 
 /**
@@ -151,19 +159,19 @@ function indexEntry(path: string, raw: string): EntryIndex {
     const meta = parseHtmlMeta(raw);
     const headings = extractHtmlHeadings(meta.ok ? meta.body : "");
     // As in the full view: the reader returns no frontmatter block for .html, so the summary reads none.
-    return { text, firstLine: 1, sections: htmlSections(text, headings), data: {} };
+    return { text, firstLine: 1, sections: htmlSections(text, headings), data: {}, rawChars: raw.length };
   }
   // Markdown: the parsed block's body, numbered where it starts in the file
   // (the lines before it, plus one); a block that does not parse leaves the
   // whole file from line 1.
   const parsed = parseFrontmatter(raw);
-  if (!parsed.ok) return { text: raw, firstLine: 1, sections: parseSections(raw, 1), data: {} };
+  if (!parsed.ok) return { text: raw, firstLine: 1, sections: parseSections(raw, 1), data: {}, rawChars: raw.length };
   const head = raw.length - parsed.body.length;
   let firstLine = 1;
   for (let i = 0; i < head; i++) {
     if (raw.charCodeAt(i) === 10) firstLine += 1;
   }
-  return { text: parsed.body, firstLine, sections: parseSections(parsed.body, firstLine), data: parsed.data };
+  return { text: parsed.body, firstLine, sections: parseSections(parsed.body, firstLine), data: parsed.data, rawChars: raw.length };
 }
 
 /** Tags whose boundaries become newlines in readable text (block-level + br). */

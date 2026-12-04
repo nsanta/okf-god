@@ -377,7 +377,8 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
           return textResult(text, readDetails(entry, read.truncated));
         }
 
-        // outline and section views: the lazy section index, one read per (re)build.
+        // outline and section views: the lazy section index, one read per (re)build. Each
+        // books the text it returns against the whole file, as the full view does.
         const index = await sectionIndexes.get(entry);
         const outline = outlineLines(index.sections);
         if (view === "section") {
@@ -389,7 +390,7 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
           }
           const slice = limitText(sliceSection(index, found.section), entry.path, maxChars);
           const text = `${sectionRange(found.section)}\n\n${slice.text}`;
-          recordUsage([readUsage(entry, text)], ctx);
+          recordUsage([readUsage(entry, text, index.rawChars)], ctx);
           return textResult(text, readDetails(entry, slice.truncated));
         }
 
@@ -404,7 +405,7 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
         }
         lines.push("", ...outline.lines);
         const bounded = limitText(lines.join("\n"), entry.path, maxChars);
-        recordUsage([readUsage(entry, bounded.text)], ctx);
+        recordUsage([readUsage(entry, bounded.text, index.rawChars)], ctx);
         return textResult(bounded.text, readDetails(entry, bounded.truncated || outline.dropped > 0));
       } catch (error) {
         warn(ctx, error);
