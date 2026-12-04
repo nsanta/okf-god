@@ -160,11 +160,11 @@ describe("okf-god wiring", () => {
     expect(appended[0]?.data).toMatchObject({ kind: "doc", name: "runbook", source: "okf_read" });
   });
 
-  it("okf_read marks truncation and appends a path marker", async () => {
+  it("okf_read marks truncation and appends a path marker (the full view only)", async () => {
     const { tools } = await setup();
     const result = await tools
       .get("okf_read")
-      .execute("id", { name: "runbook", maxChars: 10 }, undefined, undefined, mockCtx());
+      .execute("id", { name: "runbook", view: "full", maxChars: 10 }, undefined, undefined, mockCtx());
     expect(result.details.truncated).toBe(true);
     const text = result.content[0].text as string;
     expect(text).toContain(join(CWD, "docs/runbook.md"));
@@ -1020,6 +1020,8 @@ describe("okf-god wiring", () => {
   ].join("\n");
   // The lines after the header's blank line: what an outline prints, or the lines after `Outline:` on a miss.
   const afterBlank = (text: string): string[] => text.split("\n").slice(text.split("\n").indexOf("") + 1);
+  // The header's own lines, up to its blank line.
+  const linesOfHeader = (text: string): string[] => text.split("\n").slice(0, text.split("\n").indexOf(""));
   const readWith =
     (tools: Map<string, any>) =>
     async (params: Record<string, unknown>): Promise<any> =>
@@ -1103,27 +1105,56 @@ describe("okf-god wiring", () => {
     expect(none.content[0].text).not.toContain("# usage-guide"); // no summary header on a miss
     expect(none.content[0].text).not.toContain("type: Reference");
 
-    const badView = await read({ view: "skeleton" });
+    const badView = await read({ view: "summary" });
     expect(badView.details.error).toBe(
-      'Unknown view "skeleton" for okf_read: use "full", "outline" or "section".',
+      'Unknown view "summary" for okf_read: use "auto", "full", "outline", "skeleton" or "section".',
     );
+    expect(badView.content[0].text).toBe(badView.details.error);
     expect(appended).toHaveLength(0);
   });
 
-  it("okf_read maxChars bounds a section slice and an outline with the full view's marker", async () => {
+  it("okf_read maxChars bounds a section slice with a tail naming what is left, and an outline or a skeleton with a report: no path", async () => {
     write("docs/usage-guide.md", USAGE_GUIDE);
     const { tools } = await setup();
     const read = readWith(tools);
+    const path = join(CWD, "docs/usage-guide.md");
     const slice = await read({ view: "section", section: "Usage > Options", maxChars: 10 });
     expect(slice.details.truncated).toBe(true);
-    expect(slice.content[0].text).toContain("### Option");
-    expect(slice.content[0].text).not.toContain("### Options");
-    expect(slice.content[0].text).toContain(join(CWD, "docs/usage-guide.md"));
-    expect(slice.content[0].text).toMatch(/\[\.\.\. truncated 32 of 42 characters\./);
+    expect(slice.content[0].text).toBe(
+      "Usage > Options · L9-11\n\n### Option\n\n[... 32 of 42 characters of this section are left after L9. " +
+        'Call again with a larger maxTokens or maxChars, or with view: "full".]\n',
+    );
 
+    // The header sits outside the cap; no outline line fits in 10 characters, so every section is left out.
+    const sections = [
+      "(preamble) · L4-4 · 19 chars",
+      "Usage · L6-11 · 98 chars",
+      "Usage > Options · L9-11 · 42 chars",
+      "Usage#2 · L13-17 · 76 chars",
+      "Usage#2 > Options · L16-17 · 26 chars",
+    ];
+    const closing = 'For the whole document, call okf_read with view: "full".';
     const outline = await read({ view: "outline", maxChars: 10 });
     expect(outline.details.truncated).toBe(true);
-    expect(outline.content[0].text).toMatch(/^# usage-gu\n\n\[\.\.\. truncated /);
+    expect(outline.content[0].text.startsWith("# usage-guide (doc)\ntype: Reference")).toBe(true);
+    expect(afterBlank(outline.content[0].text)).toEqual([
+      '[... 5 lines of the outline left out (244 characters). Each line below is a section whose lines were left out; ask for it with okf_read { section: "<label>" }:]',
+      ...sections,
+      closing,
+    ]);
+
+    // A skeleton's dropped lines name the innermost section each sits in: here every one, the preamble included.
+    const skeleton = await read({ view: "skeleton", maxChars: 10 });
+    expect(skeleton.details.truncated).toBe(true);
+    expect(afterBlank(skeleton.content[0].text)).toEqual([
+      '[... 9 lines of the skeleton left out (123 characters). Each line below is a section whose lines were left out; ask for it with okf_read { section: "<label>" }:]',
+      ...sections,
+      closing,
+    ]);
+    for (const result of [slice, outline, skeleton]) {
+      expect(result.content[0].text).not.toContain(path);
+      expect(result.content[0].text).not.toContain("read it from there");
+    }
   });
 
   it("okf_read caps an outline at 100 section lines and reports the dropped sections as truncated", async () => {
@@ -1163,6 +1194,263 @@ describe("okf-god wiring", () => {
     }
     expect(appended).toHaveLength(2);
     expect(appended.map((entry) => (entry.data as any).source)).toEqual(["okf_read", "okf_read"]);
+  });
+
+  // --- okf_read: auto by default, the skeleton view, the budget and the reports (same fixtures) ---
+
+  const REPORT_HEAD =
+    'Each line below is a section left out; ask for it with okf_read { section: "<label>" }:]';
+  const WHOLE_FILE = 'For the whole document, call okf_read with view: "full".';
+
+  it("okf_read with view unset is auto: the header, the outline, the opening text, then a report of the sections left out", async () => {
+    write("docs/usage-guide.md", USAGE_GUIDE);
+    const { tools, appended } = await setup();
+    const result = await readWith(tools)({});
+    const text = result.content[0].text as string;
+    const lines = text.split("\n");
+    expect(lines[0]).toBe("# usage-guide (doc)");
+    expect(lines[1]).toContain("type: Reference");
+    expect(lines[lines.indexOf("") - 1]).toBe("Links: → runbook | ← none");
+    expect(afterBlank(text)).toEqual([
+      ...OUTLINE_LINES,
+      "",
+      ...USAGE_GUIDE.split("\n").slice(3, 11), // L4-11: the preamble and the whole first `Usage` section, nested lines included
+      "",
+      `[... 76 characters left out after L11. ${REPORT_HEAD}`,
+      "Usage#2 · L13-17 · 76 chars",
+      "Usage#2 > Options · L16-17 · 26 chars",
+      WHOLE_FILE,
+    ]);
+    expect(result.details).toEqual({
+      kind: "doc",
+      name: "usage-guide",
+      path: join(CWD, "docs/usage-guide.md"),
+      truncated: true,
+    });
+    expect(text).not.toContain("read it from there");
+    expect(text).not.toContain(join(CWD, "docs/usage-guide.md"));
+    expect(appended).toHaveLength(1);
+
+    // An explicit auto is the same call; a section without view still means the section view.
+    expect((await readWith(tools)({ view: "auto" })).content[0].text).toBe(text);
+    expect((await readWith(tools)({ section: "Usage#2" })).content[0].text).toContain("Usage#2 · L13-17");
+  });
+
+  it("okf_read auto cut inside a section keeps whole lines and says where the section's text stopped", async () => {
+    write("docs/usage-guide.md", USAGE_GUIDE);
+    const { tools } = await setup();
+    const read = readWith(tools);
+    const result = await read({ maxChars: 60 });
+    const text = result.content[0].text as string;
+    // L4-6 fit ("Before any heading.", a blank line, "## Usage"); L7's 45 characters do not.
+    expect(afterBlank(text).slice(5, 9)).toEqual(["", "Before any heading.", "", "## Usage"]);
+    expect(text).toContain(`[... ${USAGE_GUIDE.split("\n").slice(6).join("\n").length} characters left out after L6. ${REPORT_HEAD}`);
+    expect(text).toContain("Usage · L6-11 · 98 chars · shown to L6\n"); // the section the cut falls in
+    expect(text).toContain("Usage > Options · L9-11 · 42 chars\n"); // the nested one, no text shown
+    expect(text).toContain("Usage#2 · L13-17 · 76 chars\nUsage#2 > Options · L16-17 · 26 chars\n");
+    expect(text.endsWith(`${WHOLE_FILE}`)).toBe(true);
+    expect(result.details.truncated).toBe(true);
+
+    // A first line longer than the cap keeps nothing: the cut is before the preamble, which is listed like any other section.
+    const preamble = await read({ maxChars: 10 });
+    expect(afterBlank(preamble.content[0].text).slice(5)).toEqual([
+      "",
+      `[... ${USAGE_BODY.length} characters left out after L3. ${REPORT_HEAD}`,
+      "(preamble) · L4-4 · 19 chars",
+      "Usage · L6-11 · 98 chars",
+      "Usage > Options · L9-11 · 42 chars",
+      "Usage#2 · L13-17 · 76 chars",
+      "Usage#2 > Options · L16-17 · 26 chars",
+      WHOLE_FILE,
+    ]);
+  });
+
+  it("okf_read auto on a one-heading document keeps everything and prints no report; the outline's cap still marks it truncated", async () => {
+    // An H2's section runs to the next H2: with 101 headings the opening text is the first
+    // part alone, and the report is bounded like the outline.
+    const parts = Array.from({ length: 101 }, (_, i) => `## Part ${i + 1}\nText ${i + 1}.`).join("\n\n");
+    write("docs/many-parts.md", `---\ntype: Reference\n---\n${parts}\n`);
+    write("docs/one-heading.md", "---\ntype: Reference\n---\n# Only\nShort body that fits.\n");
+    const { tools } = await setup();
+    const read = async (params: Record<string, unknown>) =>
+      tools.get("okf_read").execute("id", { name: "one-heading", ...params }, undefined, undefined, mockCtx());
+    const result = await read({});
+    expect(afterBlank(result.content[0].text)).toEqual(["Only · L4-5 · 28 chars · Short body that fits.", "", "# Only", "Short body that fits."]);
+    expect(result.details.truncated).toBe(false);
+    expect(result.content[0].text).not.toContain("left out");
+
+    const many = await tools
+      .get("okf_read")
+      .execute("id", { name: "many-parts", maxChars: 40 }, undefined, undefined, mockCtx());
+    const lines = afterBlank(many.content[0].text);
+    // 101 outline lines, a blank, the first part's two lines, a blank, the report's first line, 100 sections, the closing line.
+    expect(lines).toHaveLength(207);
+    expect(lines.slice(0, 100)).toEqual(
+      Array.from({ length: 100 }, (_, i) => `Part ${i + 1} · L${3 * i + 4}-${3 * i + 5} · ${`## Part ${i + 1}\nText ${i + 1}.`.length} chars · Text ${i + 1}.`),
+    );
+    expect(lines.slice(100, 107)).toEqual([
+      "… and 1 more section",
+      "",
+      "## Part 1",
+      "Text 1.",
+      "",
+      expect.stringMatching(/^\[\.\.\. \d+ characters left out after L5\. Each line below is a section left out; /),
+      "Part 2 · L7-8 · 17 chars",
+    ]);
+    expect(lines.slice(205)).toEqual(["Part 101 · L304-305 · 21 chars", WHOLE_FILE]);
+    expect(many.details.truncated).toBe(true);
+  });
+
+  it("okf_read auto on a document without a heading is the full view, byte for byte; a cut gets the short report, never the path", async () => {
+    const { tools } = await setup();
+    const read = (params: Record<string, unknown>) =>
+      tools.get("okf_read").execute("id", { name: "runbook", ...params }, undefined, undefined, mockCtx());
+    const auto = await read({});
+    const full = await read({ view: "full" });
+    expect(auto.content[0].text).toBe(full.content[0].text);
+    expect(auto.details).toEqual(full.details);
+    expect(auto.content[0].text).toContain("\n\nRunbook body.\n");
+    expect(auto.content[0].text).not.toContain("left out");
+    expect(auto.details.truncated).toBe(false);
+
+    // The body's first line does not fit 10 characters: nothing is kept, and the cut is after the
+    // line before the body (the block's last line).
+    const path = join(CWD, "docs/runbook.md");
+    const beforeBody = readFileSync(path, "utf8").split("\n").indexOf("Runbook body.");
+    const cut = await read({ maxChars: 10 });
+    const text = cut.content[0].text as string;
+    expect(text.endsWith(
+      `[... 14 characters left out after L${beforeBody}. Call again with a larger maxTokens or maxChars, or with view: "full".]`,
+    )).toBe(true);
+    expect(text).not.toContain(path);
+    expect(text).not.toContain("Runbook body.");
+    expect(text).toContain("Links:");
+    expect(cut.details.truncated).toBe(true);
+
+    // The full view keeps today's marker, byte for byte.
+    const marked = await read({ view: "full", maxChars: 10 });
+    expect(marked.content[0].text.endsWith(`Runbook bo\n\n[... truncated 4 of 14 characters. The full file is at ${path} — read it from there for the rest.]\n`)).toBe(true);
+  });
+
+  it("okf_read auto on an OKF-HTML page prints its outline, its first section and the report", async () => {
+    write("docs/setup-page.html", HTML_PAGE);
+    const { tools } = await setup();
+    const result = await tools
+      .get("okf_read")
+      .execute("id", { name: "setup-page" }, undefined, undefined, mockCtx());
+    const lines = afterBlank(result.content[0].text);
+    expect(lines.slice(0, 8)).toEqual([
+      "Page title · L1-3 · 24 chars · Intro prose.",
+      "Setup · L5-7 · 19 chars · Setup prose.",
+      "Usage · L9-11 · 19 chars · Usage prose.",
+      "Usage#2 · L13-15 · 18 chars · More usage.",
+      "",
+      "Page title",
+      "",
+      "Intro prose.",
+    ]);
+    expect(lines.slice(9)).toEqual([
+      `[... 60 characters left out after L3. ${REPORT_HEAD}`,
+      "Setup · L5-7 · 19 chars",
+      "Usage · L9-11 · 19 chars",
+      "Usage#2 · L13-15 · 18 chars",
+      WHOLE_FILE,
+    ]);
+    expect(result.details.truncated).toBe(true);
+
+    // The skeleton of a page: heading lines as written, one sentence per other block.
+    const skeleton = await tools
+      .get("okf_read")
+      .execute("id", { name: "setup-page", view: "skeleton" }, undefined, undefined, mockCtx());
+    expect(afterBlank(skeleton.content[0].text)).toEqual(["Page title", "Intro prose.", "Setup", "Setup prose.", "Usage", "Usage prose.", "Usage", "More usage."]);
+    expect(skeleton.details.truncated).toBe(false);
+  });
+
+  it("okf_read view=skeleton prints the header and the nine skeleton lines; links: false drops exactly the Links: line", async () => {
+    write("docs/usage-guide.md", USAGE_GUIDE);
+    const { tools, appended } = await setup();
+    const read = readWith(tools);
+    const result = await read({ view: "skeleton" });
+    const text = result.content[0].text as string;
+    expect(linesOfHeader(text)).toEqual(["# usage-guide (doc)", expect.stringContaining("type: Reference"), expect.stringContaining("stale:"), "sources: 0", "Links: → runbook | ← none"]);
+    expect(afterBlank(text)).toEqual([
+      "Before any heading.",
+      "## Usage",
+      "Use it *gently*.",
+      "### Options",
+      "first option",
+      "## Usage",
+      "Second usage text.",
+      "### Options",
+      "third option",
+    ]);
+    expect(result.details).toEqual({ kind: "doc", name: "usage-guide", path: join(CWD, "docs/usage-guide.md"), truncated: false });
+    const noLinks = await read({ view: "skeleton", links: false });
+    expect(noLinks.content[0].text).toBe(text.replace(/^Links: .*\n/m, ""));
+    expect(appended).toHaveLength(2);
+    for (const entry of appended) {
+      expect(entry.data).toMatchObject({ kind: "doc", name: "usage-guide", source: "okf_read" });
+    }
+  });
+
+  it("maxTokens and maxChars bound one cap: 4 characters per token, the smaller of the two, an invalid value nothing", async () => {
+    write("docs/usage-guide.md", USAGE_GUIDE);
+    const { tools } = await setup();
+    const read = readWith(tools);
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [{}, "auto"],
+      [{ section: "Usage" }, "section"],
+      [{ view: "outline" }, "outline"],
+    ];
+    for (const [params, label] of cases) {
+      const byTokens = (await read({ ...params, maxTokens: 15 })).content[0].text;
+      const byChars = (await read({ ...params, maxChars: 60 })).content[0].text;
+      expect(byTokens, label).toBe(byChars);
+      // Both valid: the smaller wins, whichever parameter carries it.
+      expect((await read({ ...params, maxTokens: 15, maxChars: 80 })).content[0].text, label).toBe(byChars);
+      expect((await read({ ...params, maxTokens: 20, maxChars: 60 })).content[0].text, label).toBe(byChars);
+      expect((await read({ ...params, maxTokens: 15, maxChars: 40 })).content[0].text, label).toBe(
+        (await read({ ...params, maxChars: 40 })).content[0].text,
+      );
+      // Invalid values change nothing.
+      const plain = (await read(params)).content[0].text;
+      expect((await read({ ...params, maxTokens: 0 })).content[0].text, label).toBe(plain);
+      expect((await read({ ...params, maxChars: -1 })).content[0].text, label).toBe(plain);
+      expect((await read({ ...params, maxTokens: 0, maxChars: -1 })).content[0].text, label).toBe(plain);
+    }
+    // Each view cuts under its cap: the section slice ends with its tail, the others with a report.
+    expect((await read({ section: "Usage", maxTokens: 15 })).content[0].text).toMatch(/\[\.\.\. 38 of 98 characters of this section are left after L9\. /);
+    expect((await read({ view: "outline", maxTokens: 15 })).content[0].text).toContain("4 lines of the outline left out");
+    expect((await read({ maxTokens: 15 })).content[0].text).toContain("left out after L6.");
+    // A budget on the full view is its maxChars, mapped: 2 tokens are 8 characters of its body.
+    expect((await read({ view: "full", maxTokens: 2 })).content[0].text).toMatch(
+      new RegExp(`^# usage-guide \\(doc\\)[\\s\\S]*\\n\\nBefore a\\n\\n\\[\\.\\.\\. truncated ${USAGE_BODY.length - 8} of ${USAGE_BODY.length} characters\\. The full file is at `),
+    );
+  });
+
+  it("the auto and skeleton views book the text they return against the whole file, with exactly four details keys", async () => {
+    write("docs/usage-guide.md", USAGE_GUIDE);
+    const path = join(CWD, "docs/usage-guide.md");
+    const counterfactual = Math.floor(readFileSync(path, "utf8").length / 4);
+    for (const params of [{}, { view: "skeleton" }]) {
+      // A fresh session each time: a file's credit is given once per session.
+      const { tools, appended } = await setup();
+      const result = await readWith(tools)(params);
+      const text = result.content[0].text as string;
+      expect(Object.keys(result.details).sort()).toEqual(["kind", "name", "path", "truncated"]);
+      expect(appended).toHaveLength(1);
+      expect(appended[0]?.data).toEqual({
+        kind: "doc",
+        name: "usage-guide",
+        path,
+        source: "okf_read",
+        ts: expect.any(Number),
+        tokensReturned: Math.floor(text.length / 4),
+        counterfactual,
+      });
+      expect(JSON.stringify(result.details)).not.toMatch(/tokensReturned|counterfactual/);
+      expect(text).not.toMatch(/saved -?\d+ \/ \d+ tokens/);
+    }
   });
 
   it("the outline and section views book the text they return against the whole file, as the full view does", async () => {
@@ -1225,18 +1513,20 @@ describe("okf-god wiring", () => {
     expect(section.content[0].text).toBe("Usage#2 · L13-15\n\nUsage\n\nMore usage.");
   });
 
-  it("the section index is requested only by the two views, follows the file, and is dropped on reload", async () => {
+  it("the section index is requested by every view but full, follows the file, and is dropped on reload", async () => {
     write("docs/usage-guide.md", USAGE_GUIDE);
     const { tools, commands } = await setup();
     const read = readWith(tools);
     const requested = vi.spyOn(SectionIndexCache.prototype, "get");
     const dropped = vi.spyOn(SectionIndexCache.prototype, "clear");
     try {
-      await read({}); // the full view never asks for the index
+      await read({ view: "full" }); // the full view never asks for the index
       expect(requested).not.toHaveBeenCalled();
       await read({ view: "outline" });
       await read({ section: "Usage" });
-      expect(requested).toHaveBeenCalledTimes(2);
+      await read({ view: "skeleton" });
+      await read({}); // auto, the default
+      expect(requested).toHaveBeenCalledTimes(4);
 
       // A rewrite is seen by the next view with no reload ({mtimeMs, size} fingerprint).
       write("docs/usage-guide.md", "---\ntype: Reference\n---\n## Changed\nOnly one heading now, with more text.\n");
@@ -1288,16 +1578,22 @@ describe("okf-god wiring", () => {
     // shortened tools → 1,448 chars (≈362 tokens) with okf_read's `links` parameter: a pin moves
     // by exactly a parameter's measured cost (44 chars + its 23-char description) → 1,822 chars
     // (≈456 tokens) with okf_read's `view` and `section`: the two properties add 374 chars
-    // (≈94 tokens), no description, snippet or guideline was rewritten to make room, so the other
-    // two tools measure as on the base.
+    // (≈94 tokens), no description, snippet or guideline was rewritten to make room → 2,163 chars
+    // (≈541 tokens) with okf_read's `maxTokens`, its `auto` and `skeleton` literals and three
+    // descriptions rewritten to stay true: okf_read 923 → 1,264, i.e. +341 = the `maxTokens`
+    // property (120) + the two enum literals (70) + the `view` description (+89) + the `maxChars`
+    // description (+44) + the tool description (+18); okf_search and okf_list measure as on the base.
     const read = tools.get("okf_read");
-    const { view, section, ...before } = read.parameters.properties;
+    const { view, section, maxTokens, ...before } = read.parameters.properties;
     const grown = JSON.stringify(read.parameters.properties).length - JSON.stringify(before).length;
-    expect(grown).toBe(374);
-    expect(size(read) - grown).toBe(549);
+    expect(grown).toBe(653); // view (with its description) + section + maxTokens
+    expect(size(read) - grown).toBe(611); // 549 + the maxChars and tool descriptions
+    expect(size(read)).toBe(1264);
     expect(size(tools.get("okf_search"))).toBe(559);
     expect(size(tools.get("okf_list"))).toBe(340);
-    expect(declared.reduce((total: number, tool: any) => total + size(tool), 0)).toBe(1822);
+    const total = declared.reduce((sum: number, tool: any) => sum + size(tool), 0);
+    expect(total).toBe(size(read) + size(tools.get("okf_search")) + size(tools.get("okf_list")));
+    expect(total).toBe(2163);
   });
 
   // --- token ledger: returned vs counterfactual tokens (fixtures after every count-sensitive test) ---
@@ -1308,7 +1604,7 @@ describe("okf-god wiring", () => {
     const path = join(CWD, "docs/runbook.md");
     const file = readFileSync(path, "utf8");
 
-    const first = await tools.get("okf_read").execute("id", { name: "runbook" }, undefined, undefined, ctx);
+    const first = await tools.get("okf_read").execute("id", { name: "runbook", view: "full" }, undefined, undefined, ctx);
     const text = first.content[0].text as string;
     expect(appended).toHaveLength(1);
     expect(appended[0]?.data).toEqual({
@@ -1326,7 +1622,7 @@ describe("okf-god wiring", () => {
     expect(ctx.ui.setWidget).toHaveBeenCalledTimes(1);
 
     // Same text, but the file's credit is spent: the entry carries no numbers.
-    const second = await tools.get("okf_read").execute("id", { name: "runbook" }, undefined, undefined, ctx);
+    const second = await tools.get("okf_read").execute("id", { name: "runbook", view: "full" }, undefined, undefined, ctx);
     expect(second.content[0].text).toBe(text);
     expect(appended).toHaveLength(2);
     expect(appended[1]?.data).toEqual({ kind: "doc", name: "runbook", path, source: "okf_read", ts: expect.any(Number) });
