@@ -502,8 +502,8 @@ export function summarize(records: readonly RunRecord[]): CellSummary[] {
     const completed = list.filter((r) => !r.timedOut && r.exitCode === 0).length;
     const timedOut = list.filter((r) => r.timedOut).length;
     const correctness = list.map((r) => (r.correct ? 1 : 0));
-    const neededTokens = nullableStats(list.map((r) => r.neededTokens));
-    const readingEfficiency = nullableStats(list.map((r) => r.readingEfficiency));
+    const needed = nullableStats(list.map((r) => r.neededTokens));
+    const efficiency = nullableStats(list.map((r) => r.readingEfficiency));
     rows.push({
       arm,
       suite,
@@ -523,10 +523,10 @@ export function summarize(records: readonly RunRecord[]): CellSummary[] {
       wallMsMean: mean(list.map((r) => r.wallMs)),
       contentTokensMean: mean(list.map((r) => r.contentTokens)),
       contentTokensStddev: stddev(list.map((r) => r.contentTokens)),
-      neededTokensMean: neededTokens?.mean ?? null,
-      neededTokensStddev: neededTokens?.stddev ?? null,
-      readingEfficiencyMean: readingEfficiency?.mean ?? null,
-      readingEfficiencyStddev: readingEfficiency?.stddev ?? null,
+      neededTokensMean: needed?.mean ?? null,
+      neededTokensStddev: needed?.stddev ?? null,
+      readingEfficiencyMean: efficiency?.mean ?? null,
+      readingEfficiencyStddev: efficiency?.stddev ?? null,
       toolCallsMean: mean(list.map((r) => r.toolCalls)),
       toolCallsStddev: stddev(list.map((r) => r.toolCalls)),
     });
@@ -643,13 +643,13 @@ export function renderSummary(info: SummaryInfo, rows: readonly CellSummary[]): 
     "- `Content tok`, `Needed tok` and `Efficiency` are chars/4 estimates, not the provider's tokenizer.",
   );
   lines.push(
-    "- `Efficiency` is undefined (`—`) for an invocation that returned no document content.",
+    "- `Efficiency` is `—` when an invocation returned no `okf_read` or `read` result, or when needed tokens are unavailable. Document content fetched through `bash` or another tool is not counted in `Content tok`: it shows only in that tool's entry of the raw `tools` breakdown.",
   );
   lines.push(
     "- `Needed tok` come from `manifest.json` (issue #3) and are unavailable (`—`) without it.",
   );
   lines.push(
-    "- `Content tok` counts whole tool results: an `okf_read` result carries its summary header, links section and frontmatter, a `read` result the file's lines and any truncation notice, so an efficiency below 1 does not by itself mean the arm read more than the gold section.",
+    "- `Content tok` counts whole tool results: an `okf_read` result carries its summary header and links line, a `read` result the file's lines, frontmatter included, and any truncation notice, so an efficiency below 1 does not by itself mean the arm read more than the gold section.",
   );
   lines.push("");
   return lines.join("\n");

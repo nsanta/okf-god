@@ -106,8 +106,8 @@ The gold sentence is located in the file as written on disk, never from
 generator bookkeeping. `gold` is `null` only for `negative-control`. A task that
 resolves to no record or to more than one, or whose gold sentence is not found
 exactly once in its expected file, fails the run before any plan, task or
-manifest file is written. `chars` is the needed-tokens denominator the
-reading-efficiency metric (#4) divides by.
+manifest file is written. `chars` is the source of `Needed tok` in the
+reading-efficiency metric (#4): `Math.floor(chars / 4)`, see below.
 
 ## Verified pi `--mode json` contract (pi 1.2.0, installed docs)
 
@@ -164,21 +164,25 @@ under `bench/` so the root project files stay unmodified.
 
 - **Content tok**: chars/4 of the text of every `okf_read` and `read` result the
   model received during the invocation (the measured prompt under `--warm`).
-  Each arm reads documents with its own tool, so both count. An `okf_read`
-  result is its summary header lines, its links section and the file text with
-  its frontmatter, cut at 20,000 characters; a `read` result is the requested
-  lines joined with newlines, plus a truncation notice when the tool cut the
-  file. Neither carries line numbers.
+  Each arm normally reads documents with its own tool, so both count. An
+  `okf_read` result is its summary header lines, its links line and the file's
+  body without its frontmatter block, cut at 20,000 characters; a `read` result
+  is the requested lines joined with newlines, frontmatter included, plus a
+  truncation notice when the tool cut the file. Neither carries line numbers.
+  Document content fetched through `bash` or another tool (`cat`, `sed`, …) is
+  not counted: it is visible only in that tool's entry of the raw `tools`
+  breakdown.
 - **Needed tok**: the `manifest.json` entry's `gold.chars / 4` for the task,
-  the gold section a correct answer must read. `—` without `manifest.json`
-  and for `negative-control`, whose gold is `null`. The file is written beside
-  `tasks.json` by the fixture manifest (#3); this runner reads it when present
-  and never writes it.
+  the gold section a correct answer must read. `—` for `negative-control`,
+  whose gold is `null`, and for every task when the file is absent or
+  unparseable (one stderr line, then the run continues; see Manifest above).
+  The runner writes the file and reads it back once per dry or live run.
 - **Efficiency**: needed / content. Below 1 can mean the arm read more than the
-  gold section, or only that the result carried its header and frontmatter;
-  above 1, that it read less. `—` when an invocation returned no content or
-  needed tokens are unavailable; the column averages only the invocations that
-  have a value.
+  gold section, or only that the result carried its header and links line
+  (`okf_read`) or the file's frontmatter (`read`); above 1, that it read less.
+  `—` when an invocation returned no `okf_read` or `read` result (a document
+  read through `bash` does not count) or when needed tokens are unavailable;
+  the column averages only the invocations that have a value.
 - **Calls/run**: every tool result the invocation produced, all tools. The
   per-tool breakdown (`calls`, `chars`, `tokens`) is in the raw records'
   `tools` field, sorted by tool name; `readCalls` counts the two read tools.
