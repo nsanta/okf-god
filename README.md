@@ -81,7 +81,7 @@ Relative paths resolve against cwd; `~` is expanded; missing roots are skipped s
 | Tool         | Parameters                                        | What it does                                                                                         |
 | ------------ | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `okf_search` | `query`, `kind?`, `current?` | Weighted ranking (tags ×3, name ×2.5, title ×2, description/section ×1), top 8, with trust/status.   |
-| `okf_read`   | `path`/`name?`, `maxChars?` (default 20000), `links?` (default true) | Resolves entry by exact path or unique name; returns the body without its frontmatter block + OKF summary (type/status/trust/stale/sources) + `Links:` section (dropped with `links: false`); records usage. |
+| `okf_read`   | `path`/`name?`, `maxChars?` (default 20000), `links?` (default true), `view?` (`full` \| `outline` \| `section`), `section?` | Resolves entry by exact path or unique name; returns the body without its frontmatter block + OKF summary (type/status/trust/stale/sources) + `Links:` section (dropped with `links: false`); records usage. `view: "outline"` returns the same header plus one line per heading section (label, file lines, chars, lead); `view: "section"` (or `section` alone) returns one section's slice only — a heading path such as `Usage > Options`, or a heading text unique in the document — and a miss returns the outline. |
 | `okf_links` (deferred) | `path?`/`name?`, `direction?`, `type?` (predicate or `link`), `max?` (10) | Graph navigation: every edge with its predicate (path fields); `broken` and `not a concept` targets marked.                     |
 | `okf_list`   | `kind?`                                           | Compact table: name / kind / description (80 chars) / status.                                        |
 | `okf_schema` (deferred) | `type?`, `diagnostics?` | The map before searching: concept types with counts, predicates with carriers and observed from → to types, hubs, orphans, section tree. |
@@ -93,7 +93,8 @@ Relative paths resolve against cwd; `~` is expanded; missing roots are skipped s
 `okf_scaffold` and `okf_check` write documentation, so all five are not declared in every prompt. They
 stay registered and unchanged, but in a default session the system prompt does not name them and the
 model gets no hint that they exist. The three declared tools (`okf_search`, `okf_read`, `okf_list`) cost
-about 360 tokens per request, against about 1,060 with six tools. To reach a deferred tool:
+about 456 tokens per request (1,822 chars, pinned by a test), against about 1,060 with six tools. To reach a
+deferred tool:
 
 - `pi --tools +okf_links,+okf_schema,+okf_query` (likewise `+okf_scaffold,+okf_check`), or once in
   settings (`"defaultTools": ["+okf_links", "+okf_schema", "+okf_query"]`).
@@ -109,7 +110,7 @@ about 360 tokens per request, against about 1,060 with six tools. To reach a def
 `okf_read` summarizes a document's frontmatter block once, in the header, and sends the body without
 the block; `maxChars` and the truncation marker count that body. Long files end with an explicit
 marker naming the file path so the model can read the rest itself. `links: false` drops the `Links:`
-line.
+line. `maxChars` also bounds an outline or a section slice, with the same marker.
 
 Lifecycle (OKF v0.3): `okf_read` names the replacement of a deprecated concept (`Replaced by:`),
 marks a status outside `stable`/`draft` as `(not current)`, and treats a `stale_after` it cannot
@@ -240,8 +241,8 @@ a bash-shaped command names) and `agent_spawn` (subagent-style tool calls naming
 Detection is defensive: unknown event shapes never throw.
 
 **Token ledger.** Every read is booked against the whole file it stands in for, as an estimate of
-characters ÷ 4: `okf_read` counts the complete text it returns (summary, `Links:` line, body) against
-the file as it sits on disk; a native or bash read is a whole-file read with `saved = 0`. A file's
+characters ÷ 4: `okf_read` counts the complete text it returns (summary, `Links:` line, body — or,
+for its `outline` and `section` views, the outline or the slice) against the file as it sits on disk; a native or bash read is a whole-file read with `saved = 0`. A file's
 counterfactual is credited once per session — by the first call that surfaces it, at most 8 files
 per call — and a read of unknown length books nothing, so the ledger under-reports rather than
 invents savings. `/okf-usage` shows `saved X / Y tokens (Z%)` (X saved of Y counterfactual, Z a whole
@@ -273,11 +274,11 @@ and shows `type: unknown`.
 ## Development
 
 ```bash
-npm test          # vitest — 354 tests, 32 files
+npm test          # vitest — 396 tests, 33 files
 npm run typecheck # tsc --noEmit (strict)
 ```
 
-Pure modules (`frontmatter`, `trust`, `catalog`, `roots`, `search`, `reader`, `graph`, `usage`) are
+Pure modules (`frontmatter`, `trust`, `catalog`, `roots`, `search`, `reader`, `sections`, `graph`, `usage`) are
 fully unit-tested with `mkdtemp` fixture trees; `src/index.ts` wiring is covered by mock-based
 tests. See [docs/architecture.md](docs/architecture.md) for the design, diagrams, and decisions.
 
