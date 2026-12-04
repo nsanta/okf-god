@@ -133,3 +133,43 @@ describe("UsagePopupComponent", () => {
     expect(component.render(72).join("\n")).toContain(" ↑/↓ 1-15 of 17 ");
   });
 });
+
+describe("UsagePopupComponent ledger line", () => {
+  it("shows the summary after the last row and before the close hint, padded to the inner width", () => {
+    const component = new UsagePopupComponent(
+      [row({ title: "Graph Walk", relativePath: "docs/graph.md" })],
+      theme,
+      () => {},
+      "saved 120 / 200 tokens (60%)",
+    );
+    const lines = component.render(72);
+    expect(lines).toHaveLength(5);
+    expect(lines[1]).toContain("Graph Walk");
+    expect(lines[2]).toContain("saved 120 / 200 tokens (60%)");
+    expect(lines[3]).toContain("esc close");
+    expect(lines.every((line) => line.length === 72)).toBe(true);
+  });
+
+  it("keeps the summary after the scroll indicator when the rows overflow", () => {
+    const rows = Array.from({ length: 17 }, (_, index) =>
+      row({ name: `s${index}`, title: `Skill ${index}` }),
+    );
+    const component = new UsagePopupComponent(rows, theme, () => {}, "saved -20 / 30 tokens (-67%)");
+    const lines = component.render(72);
+    expect(lines[16]).toContain(" ↑/↓ 1-15 of 17 ");
+    expect(lines[17]).toContain("saved -20 / 30 tokens (-67%)");
+    expect(lines[18]).toContain("esc close");
+    component.handleInput("j");
+    expect(component.render(72)[17]).toContain("saved -20 / 30 tokens (-67%)");
+  });
+
+  it("built without a line it renders exactly as before: no `saved`", () => {
+    const without = new UsagePopupComponent([row()], theme, () => {});
+    expect(without.render(72)).toHaveLength(4);
+    expect(without.render(72).join("\n")).not.toContain("saved");
+    // An explicit undefined is the same popup.
+    expect(new UsagePopupComponent([row()], theme, () => {}, undefined).render(72)).toEqual(
+      without.render(72),
+    );
+  });
+});
