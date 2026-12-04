@@ -127,7 +127,7 @@ statuses out.
 | `/okf-sync`      | Project the graph into the ArcadeDB server configured in `.pi/okf.json` (`graph.backend`). |
 | `/okf-check <file>` | Check a draft and print its findings (same as the tool). |
 | `/okf-graph`      | Bounded Mermaid `flowchart LR` of the bundle graph (degree-ranked; `--mermaid` labels typed edges). |
-| `/okf-usage`      | Per-kind distinct-usage counts for this session.                       |
+| `/okf-usage`      | Per-kind distinct-usage counts for this session, and the token ledger line `saved X / Y tokens (Z%)` when a read is booked. |
 | `/okf-reload`     | Invalidate catalog + graph caches and rescan.                          |
 
 ## Knowledge graph and ontology
@@ -234,9 +234,19 @@ A `belowEditor` widget shows live counts, e.g. `OKF ▸ 2 skills · 1 doc · 1 a
 hidden when zero. Every usage event is appended to the session as a custom entry
 (`okf-god:usage`) and reconstructed on `session_start` from `ctx.sessionManager.getBranch()`.
 
-Usage sources: `okf_read` (tool), `skill_read` / `agent_read` (native read-shaped tool calls whose
-path matches a cataloged `SKILL.md` / agent file), and `agent_spawn` (subagent-style tool calls
-naming a cataloged agent). Detection is defensive: unknown event shapes never throw.
+Usage sources (six): `okf_read` (tool), `skill_read` / `agent_read` / `doc_read` (native read-shaped
+tool calls whose path matches a cataloged `SKILL.md`, agent file or doc), `bash_read` (cataloged files
+a bash-shaped command names) and `agent_spawn` (subagent-style tool calls naming a cataloged agent).
+Detection is defensive: unknown event shapes never throw.
+
+**Token ledger.** Every read is booked against the whole file it stands in for, as an estimate of
+characters ÷ 4: `okf_read` counts the complete text it returns (summary, `Links:` line, body) against
+the file as it sits on disk; a native or bash read is a whole-file read with `saved = 0`. A file's
+counterfactual is credited once per session — by the first call that surfaces it, at most 8 files
+per call — and a read of unknown length books nothing, so the ledger under-reports rather than
+invents savings. `/okf-usage` shows `saved X / Y tokens (Z%)` (X saved of Y counterfactual, Z a whole
+percent) in the popup, or under the counts line without a UI, and nothing when no read is booked.
+The numbers are an estimate, never a tokenizer's count, and never appear in a tool result.
 
 ## OKF v0.3 alignment
 
@@ -263,7 +273,7 @@ and shows `type: unknown`.
 ## Development
 
 ```bash
-npm test          # vitest — 320 tests, 32 files
+npm test          # vitest — 354 tests, 32 files
 npm run typecheck # tsc --noEmit (strict)
 ```
 

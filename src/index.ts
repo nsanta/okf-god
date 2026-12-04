@@ -57,7 +57,14 @@ import {
 import { loadVocabulary, normalizePredicate, type Vocabulary } from "./vocabulary.ts";
 import { stalenessState } from "./trust.ts";
 import { buildUsageRows, UsagePopupComponent } from "./usage-popup.ts";
-import { isUsageEvent, UsageRegistry, type UsageEvent, type UsageSource } from "./usage.ts";
+import {
+  estimateTokens,
+  isUsageEvent,
+  ledgerLine,
+  UsageRegistry,
+  type UsageEvent,
+  type UsageSource,
+} from "./usage.ts";
 
 const USAGE_ENTRY_TYPE = "okf-god:usage";
 const WIDGET_ID = "okf-god";
@@ -158,12 +165,18 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
 
   // --- usage tracking and widget -----------------------------------------
 
-  function recordUsage(event: UsageEvent, ctx?: ExtensionContext): void {
-    usage.record(event);
-    try {
-      pi.appendEntry(USAGE_ENTRY_TYPE, event);
-    } catch {
-      // persistence is best-effort; never crash the session over it
+  /**
+   * The one recording path for live events: the call's events go through the
+   * registry's per-call method, each recorded event is appended to the session
+   * as recorded, and the widget is refreshed.
+   */
+  function recordUsage(events: UsageEvent[], ctx?: ExtensionContext): void {
+    for (const recorded of usage.recordCall(events)) {
+      try {
+        pi.appendEntry(USAGE_ENTRY_TYPE, recorded);
+      } catch {
+        // persistence is best-effort; never crash the session over it
+      }
     }
     if (ctx) updateUsageWidget(ctx);
   }
@@ -327,17 +340,6 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
           ensureCatalog(),
         ]);
 
-        recordUsage(
-          {
-            kind: entry.kind,
-            name: entry.name,
-            path: entry.path,
-            source: "okf_read",
-            ts: Date.now(),
-          },
-          ctx,
-        );
-
         // Frontmatter summary, built from the reader's parse: the body goes out
         // without its block, so this is the one place the block is read. Sources
         // are not kept in the catalog, so their count is summarized here (§5.1).
@@ -368,7 +370,25 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
           lines.push(linksSection(entry, graph));
         }
         lines.push("", read.text);
-        return textResult(lines.join("\n"), {
+        const text = lines.join("\n");
+        // The ledger measures the text this call returns, so the read is recorded
+        // once that text is assembled: what stands in for the file against the
+        // whole file, from the one read the reader already made.
+        recordUsage(
+          [
+            {
+              kind: entry.kind,
+              name: entry.name,
+              path: entry.path,
+              source: "okf_read",
+              ts: Date.now(),
+              tokensReturned: estimateTokens(text.length),
+              counterfactual: estimateTokens(read.rawChars),
+            },
+          ],
+          ctx,
+        );
+        return textResult(text, {
           kind: entry.kind,
           name: entry.name,
           path: entry.path,
@@ -1086,13 +1106,17 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
           // catalog unavailable — names only
         }
         const events = usage.events();
+        // Empty when nothing is booked: the popup then takes no line.
+        const summaryLine = ledgerLine(usage.ledger()) || undefined;
         if (!ctx.hasUI) {
           const recent = events
             .slice(0, 8)
             .map((event) => `${event.kind}/${event.name} (${event.source})`);
+          // The ledger line sits under the counts, ahead of the events the cap can cut.
           ctx.ui.notify(
             boundText(
               `OKF usage — ${counts.skill} skills · ${counts.doc} docs · ${counts.agent} agents\n` +
+                (summaryLine ? `${summaryLine}\n` : "") +
                 recent.join("\n"),
             ),
             "info",
@@ -1101,7 +1125,7 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
         }
         const rows = buildUsageRows(events, { cwd, titleFor: (event) => titles.get(event.path) });
         await ctx.ui.custom<void>(
-          (_tui, theme, _kb, done) => new UsagePopupComponent(rows, theme, done),
+          (_tui, theme, _kb, done) => new UsagePopupComponent(rows, theme, done, summaryLine),
           {
             overlay: true,
             overlayOptions: { anchor: "center", width: 72, maxHeight: 20 },
@@ -1265,19 +1289,29 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
                 entry.kind === "agent" && (entry.name === agentName || entry.path === agentName),
             );
             recordUsage(
-              {
-                kind: "agent",
-                name: match?.name ?? agentName,
-                path: match?.path ?? "",
-                source: "agent_spawn",
-                ts: Date.now(),
-              },
+              [
+                {
+                  kind: "agent",
+                  name: match?.name ?? agentName,
+                  path: match?.path ?? "",
+                  source: "agent_spawn",
+                  ts: Date.now(),
+                },
+              ],
               ctx,
             );
           } catch {
             // catalog unavailable: record without resolution
             recordUsage(
-              { kind: "agent", name: agentName, path: "", source: "agent_spawn", ts: Date.now() },
+              [
+                {
+                  kind: "agent",
+                  name: agentName,
+                  path: "",
+                  source: "agent_spawn",
+                  ts: Date.now(),
+                },
+              ],
               ctx,
             );
           }
@@ -1331,16 +1365,18 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
       if (!pending) return;
       pendingReads.delete(event.toolCallId);
       if (event.isError) return;
-      for (const match of pending.entries) {
-        // Bash-derived matches are read-access heuristics regardless of kind;
-        // native reads map source per entry kind.
-        const source: UsageSource =
-          pending.via === "bash" ? "bash_read" : usageSourceForKind(match.kind);
-        recordUsage(
-          { kind: match.kind, name: match.name, path: match.path, source, ts: Date.now() },
-          ctx,
-        );
-      }
+      // Whole-file reads: both numbers are the length the catalog scan recorded
+      // for the entry, so saved is 0. Nothing is opened here; an entry with no
+      // recorded length books nothing.
+      recordUsage(
+        pending.entries.map((match) =>
+          wholeFileRead(
+            match,
+            pending.via === "bash" ? "bash_read" : usageSourceForKind(match.kind),
+          ),
+        ),
+        ctx,
+      );
     } catch (error) {
       warn(ctx, error);
     }
@@ -1367,6 +1403,27 @@ function readPathFrom(input: Record<string, unknown>): string | undefined {
 
 function usageSourceForKind(kind: CatalogKind): UsageSource {
   return kind === "skill" ? "skill_read" : kind === "agent" ? "agent_read" : "doc_read";
+}
+
+/**
+ * A native or bash read of a cataloged file stands in for the whole file: its
+ * two numbers are both the length the scan recorded. Bash-derived matches are
+ * read-access heuristics regardless of kind; native reads map source per kind.
+ */
+function wholeFileRead(entry: CatalogEntry, source: UsageSource): UsageEvent {
+  const event: UsageEvent = {
+    kind: entry.kind,
+    name: entry.name,
+    path: entry.path,
+    source,
+    ts: Date.now(),
+  };
+  if (entry.rawChars !== undefined) {
+    const tokens = estimateTokens(entry.rawChars);
+    event.tokensReturned = tokens;
+    event.counterfactual = tokens;
+  }
+  return event;
 }
 
 function countSources(value: unknown): number {
