@@ -5,8 +5,11 @@ import { emptyStats, parseEventStream, type PiRunStats } from "../lib/usage.ts";
  * Test streams mirror the verified `--mode json` contract:
  * - docs/json.md: session header first; message_end carries the authoritative
  *   final message; message_update is delta-only with cumulative top-level
- *   usage (never summed); strict LF JSONL framing with optional CR.
- * - docs/message-types.md: AssistantMessage usage/stopReason/content blocks.
+ *   usage (never summed); strict LF JSONL framing with optional CR;
+ *   agent_settled closes one session-level run (one prompt).
+ * - docs/message-types.md: AssistantMessage usage/stopReason/content blocks;
+ *   ToolResultMessage (role "toolResult", toolName, content text blocks,
+ *   details not sent to the model).
  */
 function assistantMessage(overrides: Record<string, unknown>): Record<string, unknown> {
   return {
@@ -24,6 +27,26 @@ function assistantMessage(overrides: Record<string, unknown>): Record<string, un
 
 function line(record: unknown): string {
   return `${JSON.stringify(record)}\n`;
+}
+
+/** One tool result as pi emits it: `message_end` with role "toolResult". */
+function toolResult(
+  toolName: string,
+  text: string,
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    type: "message_end",
+    message: {
+      role: "toolResult",
+      toolCallId: `call_${toolName}`,
+      toolName,
+      content: [{ type: "text", text }],
+      isError: false,
+      timestamp: 1,
+      ...overrides,
+    },
+  };
 }
 
 function multiRoundStream(): string {
@@ -193,5 +216,203 @@ describe("parseEventStream", () => {
     expect(stats.modelCalls).toBe(1);
     expect(stats.rounds).toBe(0);
     expect(stats.stopReason).toBe("stop");
+  });
+});
+
+describe("parseEventStream: tool results", () => {
+  it("counts every tool result by toolName; contentTokens is the chars/4 of okf_read and read only", () => {
+    const stream = [
+      line(toolResult("okf_read", "a".repeat(400))),
+      line(toolResult("read", "b".repeat(401))),
+      line(toolResult("okf_search", "c".repeat(800))),
+      line({ type: "message_end", message: assistantMessage({}) }),
+    ].join("");
+    const stats = parseEventStream(stream);
+    expect(stats.tools).toEqual({
+      okf_read: { calls: 1, chars: 400, tokens: 100 },
+      okf_search: { calls: 1, chars: 800, tokens: 200 },
+      read: { calls: 1, chars: 401, tokens: 100 },
+    });
+    expect(Object.keys(stats.tools)).toEqual(["okf_read", "okf_search", "read"]); // sorted
+    expect(stats.toolCalls).toBe(3);
+    expect(stats.readCalls).toBe(2);
+    expect(stats.contentTokens).toBe(200); // okf_read 100 + read 100; okf_search excluded
+    // Usage is still summed over assistant messages only.
+    expect(stats.inputTokens).toBe(10);
+    expect(stats.modelCalls).toBe(1);
+  });
+
+  it("floors the summed chars per tool, not per result, and counts a string content as one text block", () => {
+    const stream = [
+      line(toolResult("read", "x".repeat(3))), // 3 chars: 0 token on its own
+      line(toolResult("read", "y".repeat(3))), // 6 chars together: floor(6 / 4) = 1
+      line(toolResult("okf_read", "", { content: "z".repeat(8) })), // string content: 2 tokens
+    ].join("");
+    const stats = parseEventStream(stream);
+    expect(stats.tools).toEqual({
+      okf_read: { calls: 1, chars: 8, tokens: 2 },
+      read: { calls: 2, chars: 6, tokens: 1 },
+    });
+    expect(stats.toolCalls).toBe(3);
+    expect(stats.readCalls).toBe(3);
+    expect(stats.contentTokens).toBe(3);
+  });
+
+  it("ignores details, image blocks and tool_execution_end; a nested usage never sums; errors count", () => {
+    const stream = [
+      line({
+        type: "message_end",
+        message: {
+          role: "toolResult",
+          toolCallId: "call_1",
+          toolName: "okf_read",
+          content: [
+            { type: "text", text: "d".repeat(12) },
+            { type: "image", data: "i".repeat(4000), mimeType: "image/png" },
+          ],
+          details: { big: "x".repeat(5000) },
+          usage: { input: 9999, output: 9999, totalTokens: 19998, cost: {} },
+          isError: false,
+          timestamp: 1,
+        },
+      }),
+      line({
+        type: "tool_execution_end",
+        toolCallId: "call_1",
+        toolName: "okf_read",
+        result: { content: [{ type: "text", text: "r".repeat(400) }], details: {} },
+        isError: false,
+        durationMs: 3,
+      }),
+      line(toolResult("okf_search", "not found", { isError: true })),
+      line(toolResult("read", "", { content: 42, isError: true })), // foreign content: 0 chars
+    ].join("");
+    const stats = parseEventStream(stream);
+    expect(stats.tools).toEqual({
+      okf_read: { calls: 1, chars: 12, tokens: 3 },
+      okf_search: { calls: 1, chars: 9, tokens: 2 },
+      read: { calls: 1, chars: 0, tokens: 0 },
+    });
+    expect(stats.toolCalls).toBe(3);
+    expect(stats.readCalls).toBe(2);
+    expect(stats.contentTokens).toBe(3);
+    expect(stats.inputTokens).toBe(0); // the tool result's nested usage is not a model call
+    expect(stats.outputTokens).toBe(0);
+    expect(stats.totalTokens).toBe(0);
+    expect(stats.modelCalls).toBe(0);
+  });
+
+  it("emptyStats zeroes the new fields", () => {
+    expect(emptyStats()).toEqual({
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      totalTokens: 0,
+      rounds: 0,
+      finalText: "",
+      stopReason: null,
+      modelCalls: 0,
+      tools: {},
+      toolCalls: 0,
+      readCalls: 0,
+      contentTokens: 0,
+    });
+  });
+});
+
+describe("parseEventStream: segments", () => {
+  const settled = line({ type: "agent_settled", aborted: false });
+  // Segment A (the warm-up prompt under --warm): its own usage and tool results.
+  const segmentA = [
+    line({ type: "session", version: 3, id: "s1", timestamp: "2026-01-01T00:00:00.000Z", cwd: "/f" }),
+    line({ type: "agent_start" }),
+    line({ type: "turn_start" }),
+    line(toolResult("okf_read", "a".repeat(40))),
+    line(toolResult("okf_search", "s".repeat(80))),
+    line({
+      type: "message_end",
+      message: assistantMessage({
+        usage: { input: 1000, output: 100, totalTokens: 1100, cost: {} },
+      }),
+    }),
+    line({ type: "turn_end" }),
+    line({ type: "agent_end", messages: [], willRetry: false }),
+    settled,
+  ].join("");
+  // Segment B (the measured prompt): different usage, different tool results.
+  const segmentB = [
+    line({ type: "turn_start" }),
+    line(toolResult("read", "b".repeat(400))),
+    line({
+      type: "message_end",
+      message: assistantMessage({
+        content: [{ type: "text", text: "ANSWER: 42 ms" }],
+        usage: { input: 40, output: 30, cacheRead: 25, totalTokens: 95, cost: {} },
+      }),
+    }),
+    line({ type: "turn_end" }),
+    line({ type: "agent_end", messages: [], willRetry: false }),
+    settled,
+  ].join("");
+
+  it("returns the last segment with records: a two-prompt capture yields the second prompt alone", () => {
+    const stats = parseEventStream(segmentA + segmentB);
+    expect(stats.inputTokens).toBe(40);
+    expect(stats.cacheReadTokens).toBe(25);
+    expect(stats.totalTokens).toBe(95);
+    expect(stats.modelCalls).toBe(1);
+    expect(stats.rounds).toBe(1);
+    expect(stats.finalText).toBe("ANSWER: 42 ms");
+    expect(stats.tools).toEqual({ read: { calls: 1, chars: 400, tokens: 100 } });
+    expect(stats.toolCalls).toBe(1);
+    expect(stats.readCalls).toBe(1);
+    expect(stats.contentTokens).toBe(100);
+  });
+
+  it("a measured prompt cut by a kill (no closing agent_settled) returns its partial figures", () => {
+    const cut = segmentA + segmentB.slice(0, -settled.length);
+    expect(parseEventStream(cut)).toEqual(parseEventStream(segmentA + segmentB));
+  });
+
+  it("an empty last segment (killed before the measured prompt's first record) yields the warm-up's figures", () => {
+    const stats = parseEventStream(segmentA);
+    expect(stats.inputTokens).toBe(1000);
+    expect(stats.modelCalls).toBe(1);
+    expect(stats.tools).toEqual({
+      okf_read: { calls: 1, chars: 40, tokens: 10 },
+      okf_search: { calls: 1, chars: 80, tokens: 20 },
+    });
+    expect(stats.toolCalls).toBe(2);
+    expect(stats.readCalls).toBe(1);
+    expect(stats.contentTokens).toBe(10);
+    // Garbage or a truncated line in the second segment leaves it empty.
+    expect(parseEventStream(`${segmentA}not json\n{"type":"turn_start"\n`)).toEqual(stats);
+  });
+
+  it("a last segment that holds only its own agent_settled parses to emptyStats()", () => {
+    // Segment B's records removed, its agent_settled kept.
+    expect(parseEventStream(segmentA + settled)).toEqual(emptyStats());
+  });
+
+  it("a capture with no agent_settled is one segment: every record adds up as today", () => {
+    const stats = parseEventStream(segmentA.replace(settled, "") + segmentB.slice(0, -settled.length));
+    expect(stats.inputTokens).toBe(1040); // A + B
+    expect(stats.modelCalls).toBe(2);
+    expect(stats.toolCalls).toBe(3);
+    expect(stats.contentTokens).toBe(110); // A's okf_read 10 + B's read 100
+  });
+
+  it("a cold capture parses the same with or without its closing agent_settled", () => {
+    const cold = [
+      line(toolResult("read", "b".repeat(400))),
+      line({ type: "message_end", message: assistantMessage({}) }),
+    ].join("");
+    const stats = parseEventStream(cold);
+    expect(stats.modelCalls).toBe(1);
+    expect(stats.inputTokens).toBe(10);
+    expect(stats.toolCalls).toBe(1);
+    expect(stats.contentTokens).toBe(100);
+    expect(parseEventStream(cold + settled)).toEqual(stats);
   });
 });

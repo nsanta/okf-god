@@ -11,6 +11,11 @@
  *   - `message_update` is delta-only and carries a top-level cumulative
  *     `usage` for the CURRENT assistant response; it must never be summed
  *     (it would double-count the completed `message_end` usage).
+ *   - `agent_settled` closes one session-level run (one `session.prompt()`);
+ *     `agent_end` only closes a low-level run, after which a retry or a
+ *     compaction can follow. A capture is split into segments at
+ *     `agent_settled`: a cold capture is one segment, and a `--warm` capture
+ *     (a warm-up prompt, then the measured prompt) has two.
  * - node_modules/@earendil-works/pi-coding-agent/docs/message-types.md
  *   - AssistantMessage: role "assistant"; content blocks TextContent
  *     {type:"text", text}, ThinkingContent, ToolCall; usage
@@ -21,11 +26,27 @@
  *   - One assistant message is emitted per tool round, so per-run usage is
  *     the sum across ALL assistant-role `message_end` messages; the final
  *     answer text comes from the LAST assistant message.
+ *   - ToolResultMessage: role "toolResult"; toolName; content
+ *     (TextContent {type:"text", text} | ImageContent)[]; details? (tool
+ *     specific, NOT sent to the model); usage? (nested model work, not a
+ *     model call); isError. pi-agent-core/dist/agent-loop.js
+ *     (createToolResultMessage, emitToolResultMessage) emits it as a
+ *     `message_end` record: the text the model received is in `content`.
+ *     `tool_execution_end` carries the same result and is not read.
  *
  * Defensive by contract: unknown event types, non-object lines, malformed or
  * truncated JSON lines, missing usage fields (treated as 0), and empty stdout
  * are all tolerated.
  */
+
+export interface ToolStat {
+  /** `message_end` records with role "toolResult" for this tool name. */
+  calls: number;
+  /** Summed text of those records' `content` text blocks. */
+  chars: number;
+  /** `Math.floor(chars / 4)`: the chars/4 token estimate. */
+  tokens: number;
+}
 
 export interface PiRunStats {
   inputTokens: number;
@@ -41,7 +62,18 @@ export interface PiRunStats {
   stopReason: string | null;
   /** Completed assistant messages (`message_end` with role "assistant"). */
   modelCalls: number;
+  /** Tool results the model received, per tool name (keys in sorted order). */
+  tools: Record<string, ToolStat>;
+  /** Every tool result, all tools: the sum of `tools[*].calls`. */
+  toolCalls: number;
+  /** The `okf_read` and `read` entries' `calls`, summed. */
+  readCalls: number;
+  /** Document content: the `okf_read` and `read` entries' `tokens`, summed. */
+  contentTokens: number;
 }
+
+/** The two tools an arm reads a document with: pi's `read`, okf-god's `okf_read`. */
+const READ_TOOLS = new Set(["okf_read", "read"]);
 
 export function emptyStats(): PiRunStats {
   return {
@@ -54,6 +86,10 @@ export function emptyStats(): PiRunStats {
     finalText: "",
     stopReason: null,
     modelCalls: 0,
+    tools: {},
+    toolCalls: 0,
+    readCalls: 0,
+    contentTokens: 0,
   };
 }
 
@@ -66,7 +102,11 @@ function tokenCount(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
 }
 
-/** Concatenated text of all text blocks in an assistant content array. */
+/**
+ * Concatenated text of the text blocks in a content value: a string is one
+ * text block; an array contributes its `{type:"text"}` blocks (joined with a
+ * newline) and skips image blocks; anything else contributes nothing.
+ */
 function textOfContent(content: unknown): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
@@ -79,29 +119,61 @@ function textOfContent(content: unknown): string {
   return parts.join("\n");
 }
 
+/** One well-formed JSON-object record of the capture, or null for any other line. */
+function parseRecord(rawLine: string): Record<string, unknown> | null {
+  // Strict LF framing per docs/json.md; strip an optional preceding CR.
+  const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+  if (line.trim().length === 0) return null;
+  let event: unknown;
+  try {
+    event = JSON.parse(line);
+  } catch {
+    return null; // Malformed or truncated line: ignore.
+  }
+  return isObject(event) ? event : null;
+}
+
 /**
- * Parse a complete `--mode json` stdout capture into per-run stats.
- * Only `message_end` assistant messages contribute usage (authoritative
- * completed messages); `message_update` cumulative usage is ignored.
+ * Split a capture into segments at `agent_settled` records: each closes the
+ * segment it belongs to; a capture with no `agent_settled` is one segment.
  */
-export function parseEventStream(stdout: string): PiRunStats {
+function splitSegments(stdout: string): Record<string, unknown>[][] {
+  const segments: Record<string, unknown>[][] = [[]];
+  for (const rawLine of stdout.split("\n")) {
+    const event = parseRecord(rawLine);
+    if (event === null) continue;
+    segments[segments.length - 1]!.push(event);
+    if (event["type"] === "agent_settled") segments.push([]);
+  }
+  return segments;
+}
+
+/** Count one tool-result message under its `toolName`. */
+function countToolResult(tools: Record<string, ToolStat>, message: Record<string, unknown>): void {
+  const toolName = message["toolName"];
+  const name = typeof toolName === "string" ? toolName : "";
+  const stat = tools[name] ?? { calls: 0, chars: 0, tokens: 0 };
+  tools[name] = stat;
+  stat.calls += 1;
+  stat.chars += textOfContent(message["content"]).length;
+  stat.tokens = Math.floor(stat.chars / 4);
+}
+
+/** Same entries with their keys in sorted order. */
+function sortedTools(tools: Record<string, ToolStat>): Record<string, ToolStat> {
+  const sorted: Record<string, ToolStat> = {};
+  for (const name of Object.keys(tools).sort()) sorted[name] = tools[name]!;
+  return sorted;
+}
+
+/** Stats of one segment's records (the body is the same for every regime). */
+function statsOfSegment(events: readonly Record<string, unknown>[]): PiRunStats {
   const stats = emptyStats();
+  const tools: Record<string, ToolStat> = {};
   let lastFinalText: string | null = null;
   let lastStopReason: string | null = null;
 
-  // Strict LF framing per docs/json.md; strip an optional preceding CR.
-  for (const rawLine of stdout.split("\n")) {
-    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
-    if (line.trim().length === 0) continue;
-
-    let event: unknown;
-    try {
-      event = JSON.parse(line);
-    } catch {
-      continue; // Malformed or truncated line: ignore.
-    }
-    if (!isObject(event)) continue;
-
+  for (const event of events) {
     const type = event["type"];
     if (type === "turn_end") {
       stats.rounds += 1;
@@ -110,7 +182,13 @@ export function parseEventStream(stdout: string): PiRunStats {
     if (type !== "message_end") continue; // Unknown/other event types tolerated.
 
     const message = event["message"];
-    if (!isObject(message) || message["role"] !== "assistant") continue;
+    if (!isObject(message)) continue;
+    if (message["role"] === "toolResult") {
+      // What the model received; `details` and a nested `usage` never count.
+      countToolResult(tools, message);
+      continue;
+    }
+    if (message["role"] !== "assistant") continue;
 
     stats.modelCalls += 1;
 
@@ -137,5 +215,31 @@ export function parseEventStream(stdout: string): PiRunStats {
 
   stats.finalText = lastFinalText ?? "";
   stats.stopReason = lastStopReason;
+  // Defined over `tools`, so a reader of the breakdown reproduces them.
+  stats.tools = sortedTools(tools);
+  for (const [name, stat] of Object.entries(stats.tools)) {
+    stats.toolCalls += stat.calls;
+    if (READ_TOOLS.has(name)) {
+      stats.readCalls += stat.calls;
+      stats.contentTokens += stat.tokens;
+    }
+  }
   return stats;
+}
+
+/**
+ * Parse a `--mode json` stdout capture into the stats of its LAST segment
+ * that holds at least one well-formed JSON-object record: a cold capture is
+ * one segment, complete or cut by a kill; a `--warm` capture has the
+ * warm-up prompt's segment first and the measured prompt's is returned. Only
+ * `message_end` assistant messages contribute usage (authoritative completed
+ * messages); `message_update` cumulative usage is ignored.
+ */
+export function parseEventStream(stdout: string): PiRunStats {
+  const segments = splitSegments(stdout);
+  for (let i = segments.length - 1; i >= 0; i--) {
+    const events = segments[i]!;
+    if (events.length > 0) return statsOfSegment(events);
+  }
+  return emptyStats();
 }

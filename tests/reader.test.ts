@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -112,6 +112,32 @@ describe("readResource", () => {
     expect(result.text).toBe("Hi.");
     expect("frontmatter" in result).toBe(false);
   });
+
+  it("reports the whole file's length beside the body count: the stripped body, the readable text", async () => {
+    // Characters as decoded, not bytes: the block and the multi-byte characters count once each.
+    const raw = "---\ntype: Guide\n---\nCafé 漢字.\n";
+    writeFileSync(join(DIR, "raw-length.md"), raw, "utf8");
+    const result = await readResource(entryAt("raw-length.md"), 1000);
+    expect(result.text).toBe("Café 漢字.\n");
+    expect(result.totalChars).toBe("Café 漢字.\n".length);
+    expect(result.rawChars).toBe(raw.length);
+    expect(Buffer.byteLength(raw, "utf8")).toBeGreaterThan(raw.length);
+
+    const markup = "<html><body><p>Hi.</p></body></html>";
+    writeFileSync(join(DIR, "raw-length.html"), markup, "utf8");
+    const page = await readResource(entryAt("raw-length.html"), 1000);
+    expect(page.totalChars).toBe(3);
+    expect(page.rawChars).toBe(markup.length);
+  });
+
+  it("keeps rawChars at the whole file when the body is cut", async () => {
+    const raw = "---\ntype: Guide\n---\n" + "b".repeat(500);
+    writeFileSync(join(DIR, "raw-cut.md"), raw, "utf8");
+    const cut = await readResource(entryAt("raw-cut.md"), 200);
+    expect(cut.truncated).toBe(true);
+    expect(cut.totalChars).toBe(500);
+    expect(cut.rawChars).toBe(raw.length);
+  });
 });
 
 describe("limitText", () => {
@@ -140,8 +166,10 @@ describe("SectionIndexCache (lazy per-entry section index)", () => {
     expect(index.sections.map((section) => [section.firstLine, section.lastLine])).toEqual([[4, 4], [6, 7]]);
     expect(index.sections[0]!.lead).toBe("Before any heading.");
     expect(sliceSection(index, index.sections[1]!)).toBe("## Usage\nUse it gently. Next.");
-    // The one read also supplies the frontmatter the full view summarizes.
+    // The one read also supplies the frontmatter the full view summarizes, and the
+    // whole file's length for the usage ledger.
     expect(index.data["type"]).toBe("Reference");
+    expect(index.rawChars).toBe(GUIDE.length);
   });
 
   it("numbers a file without a frontmatter block from line 1 and keeps its frontmatter empty", async () => {
@@ -197,8 +225,10 @@ describe("SectionIndexCache (lazy per-entry section index)", () => {
     expect(labels(index)).toEqual(["Page title", "Usage", "Usage#2"]);
     expect(index.sections.map((section) => [section.firstLine, section.lastLine])).toEqual([[1, 3], [5, 7], [9, 11]]);
     expect(sliceSection(index, index.sections[2]!)).toBe("Usage\n\nMore usage.");
-    // No frontmatter for an .html entry, as in the full view, whose reader returns no block for them.
+    // No frontmatter for an .html entry, as in the full view, whose reader returns no block
+    // for them; the ledger's counterfactual is the raw markup's length.
     expect(index.data).toEqual({});
+    expect(index.rawChars).toBe(readFileSync(entry.path, "utf8").length);
     // An edit is seen on the next call: the headings come from the file, never from a stale list.
     writeFileSync(entry.path, "<body><h1>New title</h1><p>Text.</p></body>", "utf8");
     expect(labels(await cache.get(entry))).toEqual(["New title"]);
@@ -210,6 +240,7 @@ describe("SectionIndexCache (lazy per-entry section index)", () => {
     const empty = await cache.get(entry);
     expect(empty.sections).toEqual([]);
     expect(empty.text).toBe("");
+    expect(empty.rawChars).toBeUndefined(); // unknown length: a view of it books nothing
     // Nothing was cached: once the file exists the next call reads it.
     writeFileSync(entry.path, GUIDE, "utf8");
     expect(labels(await cache.get(entry))).toEqual(["(preamble)", "Usage"]);

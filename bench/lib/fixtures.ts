@@ -179,6 +179,7 @@ export interface TypedChainSpec {
   decoyTitle: string;
   /** Questioned entity: A's typed entity (so the question names only A). */
   entity: string;
+  /** Chain metric asked about; never the base metric of A itself. */
   metric: string;
   value: string;
   decoyValue: string;
@@ -988,7 +989,11 @@ export function generateTypedFixture(opts: {
     const b = concept("b");
     const c = concept("c");
     const decoy = concept("decoy");
-    const metric = METRICS[(j * 5 + 1) % METRICS.length]!;
+    // A is the 4j-th concept drawn, so its base fact uses METRICS[4j % 6]. Where
+    // the chain key would equal it (j ≡ 5 mod 6) A's own `# Facts` would state
+    // a third value for the question, so only those chains take the next metric.
+    const collides = (5 * j + 1) % METRICS.length === (4 * j) % METRICS.length;
+    const metric = METRICS[(5 * j + (collides ? 2 : 1)) % METRICS.length]!;
     const value = VALUES[(j * 7 + 2) % VALUES.length]!;
     const decoyValue = VALUES[(j * 7 + 6) % VALUES.length]!;
     const goldFact = factSentence(metric, a.entity, value);
