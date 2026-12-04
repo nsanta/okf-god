@@ -39,7 +39,8 @@ import {
   type Ontology,
 } from "./ontology.ts";
 import { GraphPopupComponent } from "./graph-popup.ts";
-import { readResource } from "./reader.ts";
+import { limitText, readResource, SectionIndexCache } from "./reader.ts";
+import { findSection, sliceSection, truncate, type Section, type SectionLookup } from "./sections.ts";
 import { EXPORT_FILE_NAMES, EXPORT_FORMATS, exportGraph, type ExportFormat, type ExportInput } from "./export.ts";
 import { proposeScaffold, renderScaffold, type ScaffoldLink, type ScaffoldRequest } from "./scaffold.ts";
 import { isCurrent, replacementFor } from "./policy.ts";
@@ -64,6 +65,7 @@ const WIDGET_ID = "okf-god";
 const LIST_DESCRIPTION_WIDTH = 80;
 const LINK_NAME_CAP = 5;
 const COMMAND_TEXT_CAP = 1200;
+const OUTLINE_CAP = 100;
 
 interface CatalogState {
   entries: CatalogEntry[];
@@ -82,6 +84,8 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
   let graphPromise: Promise<LinkGraph> | null = null;
   let ontologyPromise: Promise<Ontology> | null = null;
   let vocabularyPromise: Promise<Vocabulary> | null = null;
+  // Section indexes are read per entry, on demand (okf_read's outline and section views), never at scan time.
+  const sectionIndexes = new SectionIndexCache();
   const usage = new UsageRegistry();
   // Native tool detection stashes catalog matches per tool call; `via` keeps
   // the detection route so tool_result maps the right UsageSource per entry.
@@ -154,6 +158,7 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     graphPromise = null;
     ontologyPromise = null;
     vocabularyPromise = null;
+    sectionIndexes.clear();
   }
 
   // --- usage tracking and widget -----------------------------------------
@@ -251,11 +256,6 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     return "error" in byName ? byPath.error : byName;
   }
 
-  function truncate(text: string, width: number): string {
-    const clean = text.replace(/\s+/g, " ").trim();
-    return clean.length > width ? `${clean.slice(0, width - 1)}…` : clean;
-  }
-
   pi.registerTool({
     name: "okf_search",
     label: "OKF Search",
@@ -311,69 +311,84 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
       name: Type.Optional(Type.String()),
       maxChars: Type.Optional(Type.Number({ description: "Body characters (default 20000)" })),
       links: Type.Optional(Type.Boolean({ description: "Include the Links: line" })),
+      view: Type.Optional(
+        Type.Union([Type.Literal("full"), Type.Literal("outline"), Type.Literal("section")], {
+          description: "full (default): whole text; outline: one line per section; section: one section's slice",
+        }),
+      ),
+      section: Type.Optional(
+        Type.String({
+          description: "Heading path (\"Usage > Options\") or a heading text unique in the document; selects the section view",
+        }),
+      ),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       try {
+        const view = viewOf(params.view, params.section);
+        if (view === "invalid") {
+          const error = `Unknown view "${params.view}" for okf_read: use "full", "outline" or "section".`;
+          return textResult(error, { error });
+        }
         const resolved = await resolveEntry(params);
         if (typeof resolved === "string") {
           return textResult(resolved, { error: resolved });
         }
         const entry = resolved;
+        const maxChars = params.maxChars ?? undefined;
         // links: false omits the Links: line, so the graph is not requested at all.
         const withLinks = params.links !== false;
-        const [read, graph, state] = await Promise.all([
-          readResource(entry, params.maxChars ?? undefined),
+
+        if (view === "full") {
+          const [read, graph, state] = await Promise.all([
+            readResource(entry, maxChars),
+            withLinks ? ensureGraph().catch(() => undefined) : undefined,
+            ensureCatalog(),
+          ]);
+
+          recordUsage(readUsage(entry), ctx);
+
+          // Frontmatter summary, built from the reader's parse: the body goes out
+          // without its block, so this is the one place the block is read.
+          const lines = readSummary(
+            entry,
+            read.frontmatter?.ok ? read.frontmatter.data : {},
+            state.entries,
+          );
+          if (graph) {
+            lines.push(linksSection(entry, graph));
+          }
+          lines.push("", read.text);
+          return textResult(lines.join("\n"), readDetails(entry, read.truncated));
+        }
+
+        // outline and section views: the lazy section index, one read per (re)build.
+        const index = await sectionIndexes.get(entry);
+        const outline = outlineLines(index.sections);
+        if (view === "section") {
+          const found = findSection(index.sections, params.section);
+          if (found.status !== "found") {
+            // A miss carries the outline so the model self-corrects in one call; no usage.
+            const error = sectionMiss(entry, params.section, found);
+            return textResult([error, "Outline:", ...outline.lines].join("\n"), { error });
+          }
+          const slice = limitText(sliceSection(index, found.section), entry.path, maxChars);
+          recordUsage(readUsage(entry), ctx);
+          return textResult(`${sectionRange(found.section)}\n\n${slice.text}`, readDetails(entry, slice.truncated));
+        }
+
+        // The same header the full view prints (no Links: line when links: false), then one line per section.
+        const [graph, state] = await Promise.all([
           withLinks ? ensureGraph().catch(() => undefined) : undefined,
           ensureCatalog(),
         ]);
-
-        recordUsage(
-          {
-            kind: entry.kind,
-            name: entry.name,
-            path: entry.path,
-            source: "okf_read",
-            ts: Date.now(),
-          },
-          ctx,
-        );
-
-        // Frontmatter summary, built from the reader's parse: the body goes out
-        // without its block, so this is the one place the block is read. Sources
-        // are not kept in the catalog, so their count is summarized here (§5.1).
-        const data = read.frontmatter?.ok ? read.frontmatter.data : {};
-        const sourcesCount = countSources(data["sources"]);
-
-        const status = `${entry.status ?? "stable"}${isCurrent(entry) ? "" : " (not current)"}`;
-        const summary: string[] = [
-          `# ${entry.name} (${entry.kind})`,
-          `type: ${entry.okfType ?? "unknown"} · status: ${status} · trust: ${entry.trustTier ?? "unverified"}`,
-        ];
-        if (entry.resource) summary.push(`resource: ${entry.resource}`);
-        if (entry.generatedAt) summary.push(`generated: ${entry.generatedAt}`);
-        // OKF v0.3 §5.4: name the replacement of a retired concept when one is declared.
-        const replacement = replacementFor(entry, state.entries);
-        if (replacement) {
-          summary.push(
-            replacement.entry
-              ? `Replaced by: ${replacement.entry.kind}/${replacement.entry.name}`
-              : `Replaced by: ${replacement.declared} (not found in the catalog)`,
-          );
-        }
-        summary.push(stalenessLine(entry.staleAfter));
-        summary.push(`sources: ${sourcesCount}`);
-
-        const lines = [...summary];
+        recordUsage(readUsage(entry), ctx);
+        const lines = readSummary(entry, index.data, state.entries);
         if (graph) {
           lines.push(linksSection(entry, graph));
         }
-        lines.push("", read.text);
-        return textResult(lines.join("\n"), {
-          kind: entry.kind,
-          name: entry.name,
-          path: entry.path,
-          truncated: read.truncated,
-        });
+        lines.push("", ...outline.lines);
+        const bounded = limitText(lines.join("\n"), entry.path, maxChars);
+        return textResult(bounded.text, readDetails(entry, bounded.truncated || outline.dropped > 0));
       } catch (error) {
         warn(ctx, error);
         return textResult(
@@ -1373,6 +1388,87 @@ function countSources(value: unknown): number {
   if (Array.isArray(value)) return value.length;
   if (typeof value === "object" && value !== null) return 1;
   return 0;
+}
+
+type ReadView = "full" | "outline" | "section";
+
+/** The effective okf_read view: `view`, else `section` when one is given, else `full`; any other view string is invalid. */
+function viewOf(view: string | undefined, section: string | undefined): ReadView | "invalid" {
+  if (view === undefined) return section === undefined ? "full" : "section";
+  return view === "full" || view === "outline" || view === "section" ? view : "invalid";
+}
+
+function readUsage(entry: CatalogEntry): UsageEvent {
+  return { kind: entry.kind, name: entry.name, path: entry.path, source: "okf_read", ts: Date.now() };
+}
+
+function readDetails(entry: CatalogEntry, truncated: boolean): Record<string, unknown> {
+  return { kind: entry.kind, name: entry.name, path: entry.path, truncated };
+}
+
+/** The header lines okf_read prints for an entry, from the frontmatter `data` its text yields. */
+function readSummary(
+  entry: CatalogEntry,
+  data: Record<string, unknown>,
+  entries: CatalogEntry[],
+): string[] {
+  const status = `${entry.status ?? "stable"}${isCurrent(entry) ? "" : " (not current)"}`;
+  const summary: string[] = [
+    `# ${entry.name} (${entry.kind})`,
+    `type: ${entry.okfType ?? "unknown"} · status: ${status} · trust: ${entry.trustTier ?? "unverified"}`,
+  ];
+  if (entry.resource) summary.push(`resource: ${entry.resource}`);
+  if (entry.generatedAt) summary.push(`generated: ${entry.generatedAt}`);
+  // OKF v0.3 §5.4: name the replacement of a retired concept when one is declared.
+  const replacement = replacementFor(entry, entries);
+  if (replacement) {
+    summary.push(
+      replacement.entry
+        ? `Replaced by: ${replacement.entry.kind}/${replacement.entry.name}`
+        : `Replaced by: ${replacement.declared} (not found in the catalog)`,
+    );
+  }
+  summary.push(stalenessLine(entry.staleAfter));
+  // Sources are not kept in the catalog, so their count is summarized here (§5.1).
+  summary.push(`sources: ${countSources(data["sources"])}`);
+  return summary;
+}
+
+/** `<label> · L<first>-<last>`: the line a section view opens with. */
+function sectionRange(section: Section): string {
+  return `${section.label} · L${section.firstLine}-${section.lastLine}`;
+}
+
+/** One outline line per section: range, characters, then the lead unless it is empty. */
+function sectionLine(section: Section): string {
+  const range = `${sectionRange(section)} · ${section.chars} chars`;
+  return section.lead ? `${range} · ${section.lead}` : range;
+}
+
+/** The outline's lines in document order, capped at OUTLINE_CAP plus a last line naming how many were dropped. */
+function outlineLines(sections: Section[]): { lines: string[]; dropped: number } {
+  const shown = sections.slice(0, OUTLINE_CAP).map(sectionLine);
+  const dropped = sections.length - shown.length;
+  return { lines: dropped > 0 ? [...shown, `… and ${dropped} more sections`] : shown, dropped };
+}
+
+/** The one-line error of a section view that resolved to no single section. */
+function sectionMiss(
+  entry: CatalogEntry,
+  query: string | undefined,
+  found: Exclude<SectionLookup, { status: "found" }>,
+): string {
+  const resource = `${entry.kind}/${entry.name}`;
+  const wanted = query?.trim();
+  if (!wanted) {
+    return `No section given for ${resource}: pass a heading path such as "Usage > Options", or a heading text unique in the document.`;
+  }
+  if (found.status === "ambiguous") {
+    return `Section "${wanted}" is ambiguous in ${resource}: ${found.candidates
+      .map((section) => section.label)
+      .join(", ")}.`;
+  }
+  return `Section "${wanted}" not found in ${resource}.`;
 }
 
 /** The staleness line of an okf_read summary (OKF v0.3 §5.5). */

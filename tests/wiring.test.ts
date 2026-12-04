@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import okfGodExtension from "../src/index.ts";
 import { GraphPopupComponent } from "../src/graph-popup.ts";
+import { SectionIndexCache } from "../src/reader.ts";
 
 const FIXTURES = mkdtempSync(join(tmpdir(), "okf-wiring-"));
 afterAll(() => {
@@ -964,6 +965,244 @@ describe("okf-god wiring", () => {
     expect(clean.ui.notify).toHaveBeenCalledWith(expect.stringMatching(/^OK: no findings/), "info");
   });
 
+  // --- okf_read: outline and section views over the lazy section index (fixtures after the reload-count test) ---
+
+  // Three frontmatter lines, so the body starts at line 4: pi's `read` numbering.
+  const USAGE_GUIDE = [
+    "---",
+    "type: Reference",
+    "---",
+    "Before any heading.",
+    "",
+    "## Usage",
+    "Use it *gently*. See [runbook](./runbook.md).",
+    "",
+    "### Options",
+    "- first option",
+    "- second option",
+    "",
+    "## Usage",
+    "Second usage text. More detail follows.",
+    "",
+    "### Options",
+    "- third option",
+  ].join("\n");
+  // What the full view sends: the same document without its three frontmatter lines.
+  const USAGE_BODY = USAGE_GUIDE.split("\n").slice(3).join("\n");
+  const OUTLINE_LINES = [
+    "(preamble) · L4-4 · 19 chars · Before any heading.",
+    "Usage · L6-11 · 98 chars · Use it gently.",
+    "Usage > Options · L9-11 · 42 chars · first option",
+    "Usage#2 · L13-17 · 76 chars · Second usage text.",
+    "Usage#2 > Options · L16-17 · 26 chars · third option",
+  ];
+  const HTML_PAGE = [
+    "<!doctype html>",
+    "<html>",
+    "<head>",
+    '  <meta name="okf:type" content="Reference">',
+    "  <title>Setup page</title>",
+    "</head>",
+    "<body>",
+    "  <h1>Page title</h1>",
+    "  <p>Intro prose.</p>",
+    "  <h2>Setup</h2>",
+    "  <p>Setup prose.</p>",
+    "  <h2>Usage</h2>",
+    "  <p>Usage prose.</p>",
+    "  <h2>Usage</h2>",
+    "  <p>More usage.</p>",
+    "</body>",
+    "</html>",
+  ].join("\n");
+  // The lines after the header's blank line: what an outline prints, or the lines after `Outline:` on a miss.
+  const afterBlank = (text: string): string[] => text.split("\n").slice(text.split("\n").indexOf("") + 1);
+  const readWith =
+    (tools: Map<string, any>) =>
+    async (params: Record<string, unknown>): Promise<any> =>
+      tools.get("okf_read").execute("id", { name: "usage-guide", ...params }, undefined, undefined, mockCtx());
+
+  it("okf_read view=outline prints the header and one line per section, and no body text", async () => {
+    write("docs/usage-guide.md", USAGE_GUIDE);
+    const { tools, appended } = await setup();
+    const read = readWith(tools);
+    const result = await read({ view: "outline" });
+    const text = result.content[0].text as string;
+    const lines = text.split("\n");
+    expect(lines[0]).toBe("# usage-guide (doc)");
+    expect(lines[1]).toContain("type: Reference");
+    // The document links to the cataloged runbook, which the graph records.
+    expect(lines[lines.indexOf("") - 1]).toBe("Links: → runbook | ← none");
+    expect(afterBlank(text)).toEqual(OUTLINE_LINES);
+    expect(text).not.toContain("More detail follows.");
+    expect(text).not.toContain("Use it *gently*");
+    // links: false drops exactly the Links: line here too, as in the full view.
+    const noLinks = await read({ view: "outline", links: false });
+    expect(noLinks.content[0].text).toBe(text.replace(/^Links: .*\n/m, ""));
+    expect(afterBlank(noLinks.content[0].text)).toEqual(OUTLINE_LINES);
+    expect(result.details).toEqual({
+      kind: "doc",
+      name: "usage-guide",
+      path: join(CWD, "docs/usage-guide.md"),
+      truncated: false,
+    });
+    expect(appended).toHaveLength(2); // one usage record per outline, with or without links
+    for (const entry of appended) {
+      expect(entry.data).toMatchObject({ kind: "doc", name: "usage-guide", source: "okf_read" });
+    }
+  });
+
+  it("okf_read section view returns only the slice; a section without view means the section view", async () => {
+    write("docs/usage-guide.md", USAGE_GUIDE);
+    const { tools } = await setup();
+    const read = readWith(tools);
+    const options = await read({ section: "Usage > Options" });
+    expect(options.content[0].text).toBe(
+      "Usage > Options · L9-11\n\n### Options\n- first option\n- second option",
+    );
+    const second = await read({ view: "section", section: "Usage#2 > Options" });
+    expect(second.content[0].text).toBe("Usage#2 > Options · L16-17\n\n### Options\n- third option");
+    const preamble = await read({ view: "section", section: "(preamble)" });
+    expect(preamble.content[0].text).toBe("(preamble) · L4-4\n\nBefore any heading.");
+    for (const result of [options, second, preamble]) {
+      expect(result.content[0].text).not.toContain("# usage-guide");
+      expect(result.content[0].text).not.toContain("Links:");
+      expect(result.details.truncated).toBe(false);
+    }
+    // `section` with an explicit full or outline view is ignored: the full view's output is main's,
+    // the body without its frontmatter block.
+    const full = await read({ view: "full", section: "Usage > Options" });
+    expect(full.content[0].text).toContain("# usage-guide (doc)");
+    expect(full.content[0].text).toContain("Before any heading.");
+    expect(afterBlank(full.content[0].text).join("\n")).toBe(USAGE_BODY);
+    expect(full.content[0].text).not.toContain("type: Reference\n---");
+  });
+
+  it("okf_read section misses carry the outline, and an unknown view is a plain error; none records usage", async () => {
+    write("docs/usage-guide.md", USAGE_GUIDE);
+    const { tools, appended } = await setup();
+    const read = readWith(tools);
+
+    const unknown = await read({ section: "Install" });
+    expect(unknown.details.error).toBe('Section "Install" not found in doc/usage-guide.');
+    expect(unknown.content[0].text).toBe([unknown.details.error, "Outline:", ...OUTLINE_LINES].join("\n"));
+
+    const ambiguous = await read({ section: "Options" });
+    expect(ambiguous.details.error).toBe(
+      'Section "Options" is ambiguous in doc/usage-guide: Usage > Options, Usage#2 > Options.',
+    );
+    expect(ambiguous.content[0].text.split("\n").slice(1, 2)).toEqual(["Outline:"]);
+    expect(ambiguous.content[0].text.split("\n").slice(2)).toEqual(OUTLINE_LINES);
+
+    const none = await read({ view: "section" });
+    expect(none.details.error).toMatch(/^No section given for doc\/usage-guide: /);
+    expect(none.content[0].text.split("\n").slice(2)).toEqual(OUTLINE_LINES);
+    expect(none.content[0].text).not.toContain("# usage-guide"); // no summary header on a miss
+    expect(none.content[0].text).not.toContain("type: Reference");
+
+    const badView = await read({ view: "skeleton" });
+    expect(badView.details.error).toBe(
+      'Unknown view "skeleton" for okf_read: use "full", "outline" or "section".',
+    );
+    expect(appended).toHaveLength(0);
+  });
+
+  it("okf_read maxChars bounds a section slice and an outline with the full view's marker", async () => {
+    write("docs/usage-guide.md", USAGE_GUIDE);
+    const { tools } = await setup();
+    const read = readWith(tools);
+    const slice = await read({ view: "section", section: "Usage > Options", maxChars: 10 });
+    expect(slice.details.truncated).toBe(true);
+    expect(slice.content[0].text).toContain("### Option");
+    expect(slice.content[0].text).not.toContain("### Options");
+    expect(slice.content[0].text).toContain(join(CWD, "docs/usage-guide.md"));
+    expect(slice.content[0].text).toMatch(/\[\.\.\. truncated 32 of 42 characters\./);
+
+    const outline = await read({ view: "outline", maxChars: 10 });
+    expect(outline.details.truncated).toBe(true);
+    expect(outline.content[0].text).toMatch(/^# usage-gu\n\n\[\.\.\. truncated /);
+  });
+
+  it("okf_read caps an outline at 100 section lines and reports the dropped sections as truncated", async () => {
+    const parts = Array.from({ length: 105 }, (_, i) => `## Part ${i + 1}\nText ${i + 1}.`).join("\n\n");
+    write("docs/many-parts.md", `---\ntype: Reference\n---\n${parts}\n`);
+    const { tools } = await setup();
+    const result = await tools
+      .get("okf_read")
+      .execute("id", { name: "many-parts", view: "outline" }, undefined, undefined, mockCtx());
+    const lines = afterBlank(result.content[0].text);
+    expect(lines).toHaveLength(101);
+    expect(lines[0]).toBe("Part 1 · L4-5 · 17 chars · Text 1.");
+    expect(lines[99]).toBe("Part 100 · L301-302 · 21 chars · Text 100.");
+    expect(lines[100]).toBe("… and 5 more sections");
+    expect(result.details.truncated).toBe(true);
+  });
+
+  it("okf_read views record one usage each and carry exactly four details keys", async () => {
+    write("docs/usage-guide.md", USAGE_GUIDE);
+    const { tools, appended } = await setup();
+    const read = readWith(tools);
+    const outline = await read({ view: "outline" });
+    const section = await read({ section: "Usage" });
+    expect(section.content[0].text).toBe("Usage · L6-11\n\n## Usage\nUse it *gently*. See [runbook](./runbook.md).\n\n### Options\n- first option\n- second option");
+    for (const result of [outline, section]) {
+      expect(Object.keys(result.details).sort()).toEqual(["kind", "name", "path", "truncated"]);
+    }
+    expect(appended).toHaveLength(2);
+    expect(appended.map((entry) => (entry.data as any).source)).toEqual(["okf_read", "okf_read"]);
+  });
+
+  it("okf_read outlines and slices an OKF-HTML entry at its headings", async () => {
+    write("docs/setup-page.html", HTML_PAGE);
+    const { tools } = await setup();
+    const outline = await tools
+      .get("okf_read")
+      .execute("id", { name: "setup-page", view: "outline" }, undefined, undefined, mockCtx());
+    const text = outline.content[0].text as string;
+    expect(text.split("\n")[1]).toContain("type: Reference");
+    expect(afterBlank(text)).toEqual([
+      "Page title · L1-3 · 24 chars · Intro prose.",
+      "Setup · L5-7 · 19 chars · Setup prose.",
+      "Usage · L9-11 · 19 chars · Usage prose.",
+      "Usage#2 · L13-15 · 18 chars · More usage.",
+    ]);
+    const section = await tools
+      .get("okf_read")
+      .execute("id", { name: "setup-page", section: "Usage#2" }, undefined, undefined, mockCtx());
+    expect(section.content[0].text).toBe("Usage#2 · L13-15\n\nUsage\n\nMore usage.");
+  });
+
+  it("the section index is requested only by the two views, follows the file, and is dropped on reload", async () => {
+    write("docs/usage-guide.md", USAGE_GUIDE);
+    const { tools, commands } = await setup();
+    const read = readWith(tools);
+    const requested = vi.spyOn(SectionIndexCache.prototype, "get");
+    const dropped = vi.spyOn(SectionIndexCache.prototype, "clear");
+    try {
+      await read({}); // the full view never asks for the index
+      expect(requested).not.toHaveBeenCalled();
+      await read({ view: "outline" });
+      await read({ section: "Usage" });
+      expect(requested).toHaveBeenCalledTimes(2);
+
+      // A rewrite is seen by the next view with no reload ({mtimeMs, size} fingerprint).
+      write("docs/usage-guide.md", "---\ntype: Reference\n---\n## Changed\nOnly one heading now, with more text.\n");
+      const afterRewrite = await read({ view: "outline" });
+      expect(afterBlank(afterRewrite.content[0].text)).toEqual([
+        "Changed · L4-5 · 48 chars · Only one heading now, with more text.",
+      ]);
+
+      // /okf-reload drops the index; the next outline still lists the file as it is now.
+      await commands.get("okf-reload")!.handler("", mockCtx());
+      expect(dropped).toHaveBeenCalled();
+      const afterReload = await read({ view: "outline" });
+      expect(afterBlank(afterReload.content[0].text)[0]).toMatch(/^Changed · L4-5/);
+    } finally {
+      requested.mockRestore();
+      dropped.mockRestore();
+    }
+  });
+
   // --- prompt budget and tool exposure ---
 
   it("keeps a prompt budget: five tools are deferred, every declaration stays short", async () => {
@@ -994,7 +1233,17 @@ describe("okf-god wiring", () => {
     ]);
     // Measured 2026-12-04: 4,229 chars (≈1,060 tokens) → 1,381 chars (≈350 tokens) for the three
     // shortened tools → 1,448 chars (≈362 tokens) with okf_read's `links` parameter: a pin moves
-    // by exactly a parameter's measured cost (44 chars + its 23-char description).
-    expect(declared.reduce((total, tool: any) => total + size(tool), 0)).toBe(1448);
+    // by exactly a parameter's measured cost (44 chars + its 23-char description) → 1,822 chars
+    // (≈456 tokens) with okf_read's `view` and `section`: the two properties add 374 chars
+    // (≈94 tokens), no description, snippet or guideline was rewritten to make room, so the other
+    // two tools measure as on the base.
+    const read = tools.get("okf_read");
+    const { view, section, ...before } = read.parameters.properties;
+    const grown = JSON.stringify(read.parameters.properties).length - JSON.stringify(before).length;
+    expect(grown).toBe(374);
+    expect(size(read) - grown).toBe(549);
+    expect(size(tools.get("okf_search"))).toBe(559);
+    expect(size(tools.get("okf_list"))).toBe(340);
+    expect(declared.reduce((total: number, tool: any) => total + size(tool), 0)).toBe(1822);
   });
 });
