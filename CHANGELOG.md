@@ -1,3 +1,10 @@
+## [Unreleased]
+
+### Changed
+
+- `okf_read` sends a document's body without its frontmatter block: `readResource` (`src/reader.ts`) strips a leading block that parses and returns it as `frontmatter`, the summary header (type, status, trust, staleness, `Replaced by:`, the `sources:` count) is built from that single parse, and `maxChars` and the truncation marker count the stripped body. A file whose block does not parse (none, unclosed, invalid YAML, non-map root) and every OKF-HTML entry are returned as before.
+- `okf_read` gains an optional `links` parameter (default `true`): `links: false` omits the `Links:` line and skips the link-graph build; `details` is unchanged.
+
 ## [0.1.3] - 2026-11-30
 
 ### Changed
