@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+
+- Benchmark: `summary.md` gains `Content tok`, `Needed tok`, `Efficiency` and `Calls/run` columns in both tables — chars/4 of the `okf_read` and `read` results the model received, of the gold section in `manifest.json`, their ratio, and every tool result per invocation — and every `raw.jsonl` / `raw.csv` record gains the same figures (`contentTokens`, `neededTokens`, `readingEfficiency`, `toolCalls`, `readCalls`, a per-tool `tools` breakdown, `warm`). A new `--warm` flag runs a fixed warm-up prompt in the same session before every measured prompt (cache-warm regime, recorded in `plan.json`, the raw records and the summary); the default stays cache-cold.
+
 ### Changed
 
 - Prompt cost: `okf_links`, `okf_schema` and `okf_query` are registered `deferred` (declared only when made active with `--tools +name`, the `defaultTools` setting or `tool_search`; callable from codemode; not named in a default session's system prompt; `/okf-links`, `/okf-types` and `/okf-graph` unchanged). The declared set is `okf_search`, `okf_read` and `okf_list`, with shorter descriptions: 1,381 chars (≈350 tokens) per request, down from 4,229 (≈1,060). The sizes are pinned by a test.
