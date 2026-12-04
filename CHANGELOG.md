@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+
+- Benchmark: `--docs S|L` selects the fixture's document flavour (default `S`, unchanged); `--docs L` writes 6,000–30,000-character concept documents with the gold fact in an H3 whose titles do not reveal it, and every dry-run and live run writes `manifest.json` — the gold section per task (file, heading path, line range, chars) — beside `tasks.json`.
+
 ### Changed
 
 - Prompt cost: `okf_links`, `okf_schema` and `okf_query` are registered `deferred` (declared only when made active with `--tools +name`, the `defaultTools` setting or `tool_search`; callable from codemode; not named in a default session's system prompt; `/okf-links`, `/okf-types` and `/okf-graph` unchanged). The declared set is `okf_search`, `okf_read` and `okf_list`, with shorter descriptions: 1,381 chars (≈350 tokens) per request, down from 4,229 (≈1,060). The sizes are pinned by a test.
