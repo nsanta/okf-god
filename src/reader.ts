@@ -7,6 +7,11 @@ export interface ReadResult {
   text: string;
   truncated: boolean;
   totalChars: number;
+  /**
+   * Character length of the whole file as read, before any block is stripped
+   * or markup converted: what a native read of the path puts in context.
+   */
+  rawChars: number;
   /** The parse of a markdown file's leading block; absent for `.html` entries. */
   frontmatter?: FrontmatterResult;
 }
@@ -30,6 +35,9 @@ export const DEFAULT_MAX_CHARS = 20000;
  * become newlines (h1–h6 and li land on their own lines), and runs of
  * blank lines collapse. `maxChars` and the truncation marker then apply to
  * the extracted text.
+ *
+ * `rawChars` is the whole file's length, from the same read, while `totalChars`
+ * counts what was returned as `text`: the stripped body or the readable text.
  */
 export async function readResource(
   entry: CatalogEntry,
@@ -50,7 +58,7 @@ export async function readResource(
   const bounded =
     Number.isFinite(maxChars) && maxChars > 0 ? Math.floor(maxChars) : DEFAULT_MAX_CHARS;
 
-  const result: ReadResult = { text, truncated: false, totalChars };
+  const result: ReadResult = { text, truncated: false, totalChars, rawChars: raw.length };
   if (totalChars > bounded) {
     const marker =
       `\n\n[... truncated ${totalChars - bounded} of ${totalChars} characters. ` +

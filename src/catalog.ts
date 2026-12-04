@@ -11,7 +11,8 @@ export const CATALOG_KINDS: readonly CatalogKind[] = ["skill", "doc", "agent"];
 
 /**
  * One indexed resource. Only frontmatter is retained at scan time (never
- * bodies). `status`/`trustTier` are populated by `scanCatalog` but typed
+ * bodies), beside the file's character length and, for OKF-HTML, its
+ * headings. `status`/`trustTier` are populated by `scanCatalog` but typed
  * optional so hand-built entries (tests, tooling) stay valid.
  */
 export interface CatalogEntry {
@@ -38,6 +39,12 @@ export interface CatalogEntry {
   supersededBy?: string;
   /** OKF-HTML only: h1–h6 text in document order (duplicates kept); markdown entries are undefined. */
   headings?: string[];
+  /**
+   * Character length of the whole file as the scan read it (the usage ledger's
+   * counterfactual for a native or bash read). Set by `scanCatalog` only: a
+   * hand-built entry has none, and a read of it books nothing.
+   */
+  rawChars?: number;
   /** Root the entry was scanned from (used for bundle-relative link resolution). */
   root?: string;
 }
@@ -194,6 +201,7 @@ async function indexFile(
   const section = parentSection(relToRoot);
 
   const entry = buildEntry(kind, path, root, section, data);
+  entry.rawChars = raw.length;
   if (isHtmlPath(path)) {
     entry.headings = extractHtmlHeadings(parsed.ok ? parsed.body : "");
   }
