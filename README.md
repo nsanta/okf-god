@@ -82,17 +82,29 @@ Relative paths resolve against cwd; `~` is expanded; missing roots are skipped s
 | ------------ | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `okf_search` | `query`, `kind?`, `current?` | Weighted ranking (tags ×3, name ×2.5, title ×2, description/section ×1), top 8, with trust/status.   |
 | `okf_read`   | `path`/`name?`, `maxChars?` (default 20000), `links?` (default true) | Resolves entry by exact path or unique name; returns the body without its frontmatter block + OKF summary (type/status/trust/stale/sources) + `Links:` section (dropped with `links: false`); records usage. |
-| `okf_links`  | `path?`/`name?`, `direction?`, `type?` (predicate or `link`), `max?` (10) | Graph navigation: every edge with its predicate (path fields); `broken` and `not a concept` targets marked.                     |
+| `okf_links` (deferred) | `path?`/`name?`, `direction?`, `type?` (predicate or `link`), `max?` (10) | Graph navigation: every edge with its predicate (path fields); `broken` and `not a concept` targets marked.                     |
 | `okf_list`   | `kind?`                                           | Compact table: name / kind / description (80 chars) / status.                                        |
-| `okf_schema` | `type?`, `diagnostics?` | The map before searching: concept types with counts, predicates with carriers and observed from → to types, hubs, orphans, section tree. |
-| `okf_query`  | `from?`, `via?`, `direction?`, `depth?`, `current?`, `types?`, `max?`, `to?`, `impact?` | Traversal without reading bodies: a predicate-filtered neighborhood, the shortest chains between two concepts, what points at a concept, or the directory tree around it. |
+| `okf_schema` (deferred) | `type?`, `diagnostics?` | The map before searching: concept types with counts, predicates with carriers and observed from → to types, hubs, orphans, section tree. |
+| `okf_query` (deferred) | `from?`, `via?`, `direction?`, `depth?`, `current?`, `types?`, `max?`, `to?`, `impact?` | Traversal without reading bodies: a predicate-filtered neighborhood, the shortest chains between two concepts, what points at a concept, or the directory tree around it. |
 | `okf_scaffold` (deferred) | `title`, `type?`, `section?`, `root?`, `name?`, `format?`, `description?`, `tags?`, `links?`, `actor?`, `write?` | Proposes a new concept from the live bundle (path, slug, type like its neighbours; Markdown, or OKF-HTML on request) and renders its skeleton with honest provenance (`status: draft`, `generated.by/at`, no `verified`). Writes only on request, never overwrites; the body stays yours. |
 | `okf_check` (deferred) | `path` | The gate before a draft enters the bundle: required type, provenance, lifecycle values, links, predicates, name shadowing. Advisory; nothing is modified. |
 
-**Deferred tools.** `okf_scaffold` and `okf_check` are for writing documentation, so they are not declared
-in every prompt; the six other tools cost about 1,060 tokens per request. Activate them with
-`pi --tools +okf_scaffold,+okf_check`, or once in settings (`"defaultTools": ["+okf_scaffold", "+okf_check"]`);
-when the built-in `tool_search` is active the model can find them too. `/okf-check` always works.
+**Deferred tools.** `okf_links`, `okf_schema` and `okf_query` navigate the typed link graph, and
+`okf_scaffold` and `okf_check` write documentation, so all five are not declared in every prompt. They
+stay registered and unchanged, but in a default session the system prompt does not name them and the
+model gets no hint that they exist. The three declared tools (`okf_search`, `okf_read`, `okf_list`) cost
+about 350 tokens per request, against about 1,060 with six tools. To reach a deferred tool:
+
+- `pi --tools +okf_links,+okf_schema,+okf_query` (likewise `+okf_scaffold,+okf_check`), or once in
+  settings (`"defaultTools": ["+okf_links", "+okf_schema", "+okf_query"]`).
+- `tool_search`, pi's built-in tool that ranks the tools that are not declared and makes the matches
+  active for the next call. It is off by default: turn it on with `pi --tools +tool_search` or
+  `"defaultTools": ["+tool_search"]`.
+- `codemode`, also off by default: a script can call a deferred tool as `tools.okf_links(…)`, but
+  deferred tools are not listed in its description, so the model must already know the name
+  ([pi's codemode documentation](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/codemode.md)).
+- The slash commands always work without activation: `/okf-links`, `/okf-types`, `/okf-graph`,
+  `/okf-check`.
 
 `okf_read` summarizes a document's frontmatter block once, in the header, and sends the body without
 the block; `maxChars` and the truncation marker count that body. Long files end with an explicit

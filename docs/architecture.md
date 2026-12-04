@@ -37,7 +37,7 @@ the decisions behind the shape. The user-facing surface is documented in the
 ```mermaid
 flowchart TB
     subgraph pi["pi runtime (ExtensionAPI v1.2.0)"]
-        tools["Tools: okf_search · okf_read · okf_links · okf_list"]
+        tools["Tools: okf_search · okf_read · okf_list<br/>deferred: okf_links · okf_schema · okf_query · okf_scaffold · okf_check"]
         commands["Commands: /okf-list · /okf-links · /okf-graph · /okf-usage · /okf-reload"]
         events["Events: session_start · tool_call · tool_result"]
         widget["TUI widget (placement: belowEditor)"]
@@ -138,7 +138,7 @@ All export names below are verified against `grep '^export' src/*.ts`.
 | `scaffold.ts` | `slugify`, `proposeScaffold`, `renderScaffold`, `DEFAULT_TYPE`, types `ScaffoldRequest`, `ScaffoldProposal`, `ScaffoldFailure`, `ScaffoldResult`, `ScaffoldLink`, `ScaffoldFormat`, `TypeSource` | The contract half of documentation generation: where a new concept goes (section, slug, never a reserved or shadowed name), its type (explicit, else the section's, else the root's, else `Reference`), its format (Markdown, the canonical OKF format; OKF-HTML only on request), and a skeleton with honest provenance only: `status: draft`, `generated.by/at`, no `verified`, a placeholder body, links relative to the file. Renders Markdown or OKF-HTML without chrome. |
 | `check.ts` | `checkDocument`, `describeFindings`, types `Finding`, `Severity`, `CheckOptions` | The gate before a draft enters the bundle: reads the file as the catalog will (frontmatter or `okf:` metas) and reports errors (unreadable, no frontmatter, `type` required, reserved name), warnings (`generated.by` missing, invalid or self `verified` entries, unknown status, malformed `stale_after`, unresolved or misused `superseded_by`, broken links, unknown predicates, shadowed or case-twin names) and infos (no description, no `generated`, stale, links to non-concepts). Advisory only; never modifies a file. |
 | `usage.ts` | `UsageRegistry`, `isUsageEvent`, `UsageEvent`, `UsageSource`, `UsageCounts` | Session usage tracking. Events are kept newest-first; `counts()` is **distinct resources per kind** (set of `kind:name`). Sources: `okf_read`, `skill_read`, `agent_read`, `agent_spawn`. `isUsageEvent` is the defensive guard shared by deserialization and session replay; invalid payloads degrade to an empty registry. |
-| `index.ts` | default `okfGodExtension` | The factory: registers the eight tools (`okf_search`, `okf_read`, `okf_links`, `okf_list`, `okf_schema`, `okf_query`, `okf_scaffold`, `okf_check`; the last two with `exposure: "deferred"`, declared only when activated), nine commands, and three event handlers; owns memoized state (catalog, vocabulary, graph, ontology), entry resolution, native activity detection, the usage widget, `/okf-export`, `/okf-sync` and `/okf-check`. |
+| `index.ts` | default `okfGodExtension` | The factory: registers the eight tools (`okf_search`, `okf_read`, `okf_links`, `okf_list`, `okf_schema`, `okf_query`, `okf_scaffold`, `okf_check`; `okf_links`, `okf_schema`, `okf_query`, `okf_scaffold` and `okf_check` with `exposure: "deferred"`, declared only when activated), nine commands, and three event handlers; owns memoized state (catalog, vocabulary, graph, ontology), entry resolution, native activity detection, the usage widget, `/okf-export`, `/okf-sync` and `/okf-check`. |
 
 ## Data flow: discovery → lazy load → navigation
 
@@ -373,7 +373,7 @@ flowchart TB
 | Concept IDs are made unique across bundles | An OKF Concept ID is bundle-relative; two roots can both hold `notes.md`, so colliding ids get their bundle directory as a prefix (`docs/notes`, `typed/notes`). |
 | Markdown is canonical; OKF-HTML is an exception | Owner decision (2026-11-29): the OKF spec, its skills and every other consumer read Markdown; OKF-HTML stays a per-document exception and an export target. The scaffold therefore defaults to Markdown, and okf-god does not orchestrate a renderer (a renderer, if ever, is selected explicitly per call or in config). |
 | Scaffold proposes, it never authors | The skeleton carries a placeholder body and only the metadata the bundle or the caller supplied; nothing is guessed (`stale_after`, sources, verification). The content remains the author's responsibility under `okf-generate` rules. |
-| Writing tools are deferred; the rest stay short | `okf_scaffold` and `okf_check` are declared only when activated (`--tools +name`, `defaultTools`, `tool_search`), because declarations are paid in every prompt of every session; the six declared tools are pinned at about 4,300 characters (≈1,060 tokens, down from ≈1,930) by `tests/wiring.test.ts`. |
+| Graph and writing tools are deferred; the three lookup tools stay short | `okf_links`, `okf_schema`, `okf_query`, `okf_scaffold` and `okf_check` are declared only when activated (`--tools +name`, `defaultTools`, `tool_search`), because declarations are paid in every prompt of every session; pi's system prompt lists only active tools, so a default session gets no hint of the deferred tools and the slash commands are the always-on route. The three declared tools are pinned at 1,381 chars (≈350 tokens; ≈1,060 with six declared tools; ≈1,930 tokens before 0.1.3) by `tests/wiring.test.ts`. |
 | The gate is advice before the fact | `okf_check` reports what a consumer would trip over, with the rule and section quoted, and modifies nothing; `error` means the file would not be a concept, `warning` that a consumer would misread it, `info` is advice. |
 
 ## pi API notes (v1.2.0, verified against the installed `.d.ts`)
@@ -391,6 +391,10 @@ flowchart TB
   `CustomEntry { type: "custom", customType: string, data?: T }`.
 - `ctx.ui.setWidget(key, content: string[] | undefined, options?)` with
   `placement: "aboveEditor" | "belowEditor"`; passing `undefined` content hides the widget.
+- `exposure` (verified in pi 1.7.0): a `direct` tool is active on registration; a `deferred` tool is
+  registered but inactive — not declared, not listed by codemode though a codemode script can call it,
+  found and made active by `tool_search` (itself `defaultActive: false`). The system prompt lists
+  `promptSnippet`s and `promptGuidelines` only for active tools.
 
 ## Test strategy
 

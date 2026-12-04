@@ -213,10 +213,7 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
 
   // --- tools ---------------------------------------------------------------
 
-  const kindSchema = Type.Union(
-    [Type.Literal("skill"), Type.Literal("doc"), Type.Literal("agent")],
-    { description: "Restrict to one catalog kind" },
-  );
+  const kindSchema = Type.Union([Type.Literal("skill"), Type.Literal("doc"), Type.Literal("agent")]);
 
   function textResult(text: string, details: unknown) {
     return { content: [{ type: "text" as const, text }], details };
@@ -263,17 +260,13 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     name: "okf_search",
     label: "OKF Search",
     description:
-      "Search the OKF knowledge catalog (skills, docs, agents) by keyword; returns ranked entries with status and trust signals.",
+      "Keyword search over the OKF catalog (skills, docs, agents): the top 8 matches with status and trust signals. `current: true` leaves out deprecated and unknown statuses.",
     promptSnippet: "Search the OKF catalog before reading resources",
-    promptGuidelines: [
-      "okf_search to discover, okf_read to load; okf_schema maps the whole catalog first.",
-    ],
+    promptGuidelines: ["okf_search to discover, okf_read to load."],
     parameters: Type.Object({
-      query: Type.String({ description: "Keywords (e.g. 'deploy bigquery')" }),
+      query: Type.String(),
       kind: Type.Optional(kindSchema),
-      current: Type.Optional(
-        Type.Boolean({ description: "Only current concepts: status stable or draft (OKF v0.3 §5.4)" }),
-      ),
+      current: Type.Optional(Type.Boolean()),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       try {
@@ -311,13 +304,12 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     name: "okf_read",
     label: "OKF Read",
     description:
-      "Read an OKF resource by path or unique name: the content with a frontmatter summary (type, status, trust tier, " +
-      "staleness, sources, replaced-by) and its link neighborhood.",
+      "Read an OKF resource by path or unique name: its frontmatter summary (type, status, trust, staleness, replaced-by), its links, then the body; when truncated, the marker names the file to read the rest from.",
     promptSnippet: "Load an OKF resource with trust/lifecycle signals and related links",
     parameters: Type.Object({
-      path: Type.Optional(Type.String({ description: "Exact resource file path (from okf_search)" })),
-      name: Type.Optional(Type.String({ description: "Unique resource name (alternative to path)" })),
-      maxChars: Type.Optional(Type.Number({ description: "Maximum characters of body content to return" })),
+      path: Type.Optional(Type.String()),
+      name: Type.Optional(Type.String()),
+      maxChars: Type.Optional(Type.Number({ description: "Body characters (default 20000)" })),
       links: Type.Optional(Type.Boolean({ description: "Include the Links: line" })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -445,6 +437,8 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "okf_links",
     label: "OKF Links",
+    // Deferred: not declared until activated (--tools +okf_links, defaultTools, tool_search).
+    exposure: "deferred",
     description:
       "List resources graph-linked to an OKF resource (OKF §6): outgoing links, backlinks, or both; broken links are marked, never rejected.",
     promptSnippet: "Navigate the OKF link graph around a resource",
@@ -527,7 +521,8 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "okf_list",
     label: "OKF List",
-    description: "List cataloged OKF resources (optionally one kind) as a compact table with status.",
+    description:
+      "Compact table of the cataloged OKF resources (optionally one kind) with status; at most 50 rows.",
     promptSnippet: "List available OKF skills, docs, and agents",
     parameters: Type.Object({
       kind: Type.Optional(kindSchema),
@@ -573,6 +568,8 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "okf_schema",
     label: "OKF Schema",
+    // Deferred: not declared until activated (--tools +okf_schema, defaultTools, tool_search).
+    exposure: "deferred",
     description:
       "Map the OKF knowledge base before searching: concept types with counts, predicates with their carriers and " +
       "from → to types, hubs, orphans, and the section tree. Pass `type` to describe one type or predicate.",
@@ -636,6 +633,8 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "okf_query",
     label: "OKF Query",
+    // Deferred: not declared until activated (--tools +okf_query, defaultTools, tool_search).
+    exposure: "deferred",
     description:
       "Query the OKF knowledge graph without reading bodies: what a concept reaches through a predicate (`from` + " +
       "`via`; \"link\" = untyped, \"tree\" = hierarchy), the shortest chains between two " +
