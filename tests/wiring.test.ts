@@ -992,7 +992,9 @@ describe("okf-god wiring", () => {
       "okf_read",
       "okf_search",
     ]);
-    // Measured 2026-12-04: 4,229 chars (≈1,060 tokens) → 1,381 chars (≈350 tokens) per request.
-    expect(declared.reduce((total, tool: any) => total + size(tool), 0)).toBe(1381);
+    // Measured 2026-12-04: 4,229 chars (≈1,060 tokens) → 1,381 chars (≈350 tokens) for the three
+    // shortened tools → 1,448 chars (≈362 tokens) with okf_read's `links` parameter: a pin moves
+    // by exactly a parameter's measured cost (44 chars + its 23-char description).
+    expect(declared.reduce((total, tool: any) => total + size(tool), 0)).toBe(1448);
   });
 });

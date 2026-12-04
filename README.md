@@ -93,7 +93,7 @@ Relative paths resolve against cwd; `~` is expanded; missing roots are skipped s
 `okf_scaffold` and `okf_check` write documentation, so all five are not declared in every prompt. They
 stay registered and unchanged, but in a default session the system prompt does not name them and the
 model gets no hint that they exist. The three declared tools (`okf_search`, `okf_read`, `okf_list`) cost
-about 350 tokens per request, against about 1,060 with six tools. To reach a deferred tool:
+about 360 tokens per request, against about 1,060 with six tools. To reach a deferred tool:
 
 - `pi --tools +okf_links,+okf_schema,+okf_query` (likewise `+okf_scaffold,+okf_check`), or once in
   settings (`"defaultTools": ["+okf_links", "+okf_schema", "+okf_query"]`).
