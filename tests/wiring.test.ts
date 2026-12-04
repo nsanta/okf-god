@@ -314,6 +314,9 @@ describe("okf-god wiring", () => {
       .map((entry) => entry.data)
       .find((data: any) => data?.source === "agent_spawn");
     expect(event).toMatchObject({ kind: "agent", name: "reviewer" });
+    // A spawn is not a read: no ledger numbers.
+    expect(event).not.toHaveProperty("tokensReturned");
+    expect(event).not.toHaveProperty("counterfactual");
   });
 
   it("detects cataloged docs accessed via bash and records bash_read usage", async () => {
@@ -996,5 +999,249 @@ describe("okf-god wiring", () => {
     // shortened tools → 1,448 chars (≈362 tokens) with okf_read's `links` parameter: a pin moves
     // by exactly a parameter's measured cost (44 chars + its 23-char description).
     expect(declared.reduce((total, tool: any) => total + size(tool), 0)).toBe(1448);
+  });
+
+  // --- token ledger: returned vs counterfactual tokens (fixtures after every count-sensitive test) ---
+
+  it("okf_read books the text it returned against the whole file, once per session, refreshing the widget after each call", async () => {
+    const { tools, appended } = await setup();
+    const ctx = mockCtx({ hasUI: true });
+    const path = join(CWD, "docs/runbook.md");
+    const file = readFileSync(path, "utf8");
+
+    const first = await tools.get("okf_read").execute("id", { name: "runbook" }, undefined, undefined, ctx);
+    const text = first.content[0].text as string;
+    expect(appended).toHaveLength(1);
+    expect(appended[0]?.data).toEqual({
+      kind: "doc",
+      name: "runbook",
+      path,
+      source: "okf_read",
+      ts: expect.any(Number),
+      tokensReturned: Math.floor(text.length / 4),
+      counterfactual: Math.floor(file.length / 4),
+    });
+    // The returned text (summary, Links: line, blank line, body) stands in for the whole file.
+    expect(text).toContain("Links:");
+    expect(Math.floor(text.length / 4)).toBeLessThan(Math.floor(file.length / 4));
+    expect(ctx.ui.setWidget).toHaveBeenCalledTimes(1);
+
+    // Same text, but the file's credit is spent: the entry carries no numbers.
+    const second = await tools.get("okf_read").execute("id", { name: "runbook" }, undefined, undefined, ctx);
+    expect(second.content[0].text).toBe(text);
+    expect(appended).toHaveLength(2);
+    expect(appended[1]?.data).toEqual({ kind: "doc", name: "runbook", path, source: "okf_read", ts: expect.any(Number) });
+    expect(ctx.ui.setWidget).toHaveBeenCalledTimes(2);
+  });
+
+  it("a native read is a whole-file read (saved 0); /okf-usage shows the line without and with a UI", async () => {
+    const { handlers, appended, commands } = await setup();
+    const path = join(CWD, "docs/runbook.md");
+    const tokens = Math.floor(readFileSync(path, "utf8").length / 4);
+    const ctx = mockCtx({ hasUI: true });
+
+    await handlers.get("tool_call")![0](
+      { type: "tool_call", toolCallId: "read-ledger", toolName: "read", input: { path } },
+      ctx,
+    );
+    handlers.get("tool_result")![0](
+      { type: "tool_result", toolCallId: "read-ledger", toolName: "read", input: {}, content: [], isError: false },
+      ctx,
+    );
+    expect(appended).toHaveLength(1);
+    expect(appended[0]?.data).toMatchObject({
+      kind: "doc",
+      name: "runbook",
+      source: "doc_read",
+      tokensReturned: tokens,
+      counterfactual: tokens,
+    });
+    expect(ctx.ui.setWidget).toHaveBeenCalledTimes(1);
+
+    // Without a UI the line sits directly under the counts, ahead of the recent events the cap can cut.
+    const plain = mockCtx();
+    await commands.get("okf-usage")!.handler("", plain);
+    expect(plain.ui.notify.mock.calls[0][0].split("\n")).toEqual([
+      "OKF usage — 0 skills · 1 docs · 0 agents",
+      `saved 0 / ${tokens} tokens (0%)`,
+      "doc/runbook (doc_read)",
+    ]);
+
+    // With a UI the same line reaches the popup, before its close hint.
+    const fakeTheme = { fg: (_token: string, text: string) => text };
+    const custom = vi.fn(async (factory: any) => factory(undefined, fakeTheme, undefined, () => {}));
+    const withUi = mockCtx({ hasUI: true, ui: { notify: vi.fn(), setWidget: vi.fn(), custom } });
+    await commands.get("okf-usage")!.handler("", withUi);
+    expect(custom).toHaveBeenCalledTimes(1);
+    const [factory] = custom.mock.calls[0] as unknown as [any];
+    const lines = factory(undefined, fakeTheme, undefined, () => {}).render(72) as string[];
+    expect(lines.at(-3)).toContain(`saved 0 / ${tokens} tokens (0%)`);
+    expect(lines.at(-2)).toContain("esc close");
+  });
+
+  it("a bash call records every file it names as one call; an errored call records nothing", async () => {
+    const { handlers, appended } = await setup();
+    write("docs/ledger-second.md", "---\ntype: Guide\n---\nSecond body.\n");
+    const toolCall = handlers.get("tool_call")![0];
+    const toolResult = handlers.get("tool_result")![0];
+    const ctx = mockCtx({ hasUI: true });
+
+    await toolCall(
+      {
+        type: "tool_call",
+        toolCallId: "bash-ledger",
+        toolName: "bash",
+        input: { command: "cat docs/runbook.md docs/ledger-second.md" },
+      },
+      ctx,
+    );
+    toolResult(
+      { type: "tool_result", toolCallId: "bash-ledger", toolName: "bash", input: {}, content: [], isError: false },
+      ctx,
+    );
+    const booked = appended.map((entry) => entry.data as any);
+    expect(booked.map((data) => data.name).sort()).toEqual(["ledger-second", "runbook"]);
+    for (const data of booked) {
+      const file = readFileSync(join(CWD, "docs", `${data.name}.md`), "utf8");
+      expect(data).toMatchObject({ source: "bash_read", tokensReturned: Math.floor(file.length / 4) });
+      expect(data.counterfactual).toBe(data.tokensReturned);
+    }
+    // One call, one widget refresh.
+    expect(ctx.ui.setWidget).toHaveBeenCalledTimes(1);
+
+    await toolCall(
+      { type: "tool_call", toolCallId: "read-err", toolName: "read", input: { path: join(CWD, "docs/runbook.md") } },
+      ctx,
+    );
+    const before = appended.length;
+    toolResult(
+      { type: "tool_result", toolCallId: "read-err", toolName: "read", input: {}, content: [], isError: true },
+      ctx,
+    );
+    expect(appended).toHaveLength(before);
+  });
+
+  it("the hooks open no file: a native read of a file deleted since the scan books the scan-time numbers", async () => {
+    const { tools, handlers, appended } = await setup();
+    const path = join(CWD, "docs/vanish.md");
+    write("docs/vanish.md", "---\ntype: Guide\n---\nVanishing body.\n");
+    // Build the catalog while the file exists; the entry keeps its length.
+    await tools.get("okf_list").execute("id", {}, undefined, undefined, mockCtx());
+    const tokens = Math.floor(readFileSync(path, "utf8").length / 4);
+    rmSync(path);
+
+    await handlers.get("tool_call")![0](
+      { type: "tool_call", toolCallId: "read-gone", toolName: "read", input: { path } },
+      mockCtx(),
+    );
+    handlers.get("tool_result")![0](
+      { type: "tool_result", toolCallId: "read-gone", toolName: "read", input: {}, content: [], isError: false },
+      mockCtx(),
+    );
+    expect(appended).toHaveLength(1);
+    expect(appended[0]?.data).toMatchObject({
+      kind: "doc",
+      name: "vanish",
+      source: "doc_read",
+      tokensReturned: tokens,
+      counterfactual: tokens,
+    });
+  });
+
+  it("no declared tool result carries ledger numbers, in details or in text", async () => {
+    const { tools } = await setup();
+    const calls: Array<[string, Record<string, unknown>]> = [
+      ["okf_search", { query: "runbook" }],
+      ["okf_read", { name: "runbook" }],
+      ["okf_read", { name: "deploy", links: false, maxChars: 10 }],
+      ["okf_list", {}],
+    ];
+    for (const [name, params] of calls) {
+      const result = await tools.get(name).execute("id", params, undefined, undefined, mockCtx({ hasUI: true }));
+      expect(JSON.stringify(result.details), name).not.toMatch(/tokensReturned|counterfactual/);
+      expect(result.content[0].text, name).not.toMatch(/saved -?\d+ \/ \d+ tokens/);
+    }
+    const read = await tools.get("okf_read").execute("id", { name: "runbook" }, undefined, undefined, mockCtx());
+    expect(Object.keys(read.details)).toEqual(["kind", "name", "path", "truncated"]);
+    expect(read.content[0].text).not.toContain("tokens saved");
+  });
+
+  it("session_start replays a branch without appending: booked sums only, both resources counted, no second credit", async () => {
+    const { handlers, commands, tools, appended } = await setup();
+    const booked = {
+      kind: "doc",
+      name: "runbook",
+      path: join(CWD, "docs/runbook.md"),
+      source: "okf_read",
+      ts: 2,
+      tokensReturned: 80,
+      counterfactual: 200,
+    };
+    const branch = [
+      // An entry written before the ledger existed: usage, no numbers.
+      {
+        type: "custom",
+        customType: "okf-god:usage",
+        data: { kind: "skill", name: "deploy", path: join(CWD, "skills/deploy/SKILL.md"), source: "skill_read", ts: 1 },
+      },
+      { type: "custom", customType: "okf-god:usage", data: booked },
+      // Malformed numbers: dropped, as any invalid payload.
+      { type: "custom", customType: "okf-god:usage", data: { ...booked, tokensReturned: 1.5 } },
+    ];
+    const sessionStart = handlers.get("session_start")![0];
+    const withUi = mockCtx({ hasUI: true, sessionManager: { getBranch: () => branch } });
+    sessionStart({ type: "session_start", reason: "resume" }, withUi);
+    expect(appended).toHaveLength(0);
+    expect(withUi.ui.setWidget).toHaveBeenLastCalledWith(
+      "okf-god",
+      ["OKF ▸ 1 skill · 1 doc (this session)"],
+      { placement: "belowEditor" },
+    );
+
+    const usageText = async (): Promise<string[]> => {
+      const plain = mockCtx();
+      await commands.get("okf-usage")!.handler("", plain);
+      return plain.ui.notify.mock.calls[0][0].split("\n");
+    };
+    const afterReplay = await usageText();
+    expect(afterReplay).toEqual([
+      "OKF usage — 1 skills · 1 docs · 0 agents",
+      "saved 120 / 200 tokens (60%)",
+      "doc/runbook (okf_read)",
+      "skill/deploy (skill_read)",
+    ]);
+
+    // A double replay appends nothing and leaves the aggregates unchanged.
+    sessionStart({ type: "session_start", reason: "resume" }, withUi);
+    expect(appended).toHaveLength(0);
+    expect((await usageText()).slice(0, 2)).toEqual(afterReplay.slice(0, 2));
+
+    // A live read of either path is usage without numbers: both credits are spent.
+    for (const name of ["runbook", "deploy"]) {
+      await tools.get("okf_read").execute("id", { name }, undefined, undefined, mockCtx());
+    }
+    expect(appended).toHaveLength(2);
+    for (const entry of appended) {
+      expect(entry.data).not.toHaveProperty("tokensReturned");
+      expect(entry.data).not.toHaveProperty("counterfactual");
+    }
+  });
+
+  it("/okf-usage prints no ledger line while nothing is booked", async () => {
+    const { handlers, commands } = await setup();
+    const branch = [
+      {
+        type: "custom",
+        customType: "okf-god:usage",
+        data: { kind: "doc", name: "runbook", path: "/x", source: "doc_read", ts: 1 },
+      },
+    ];
+    handlers.get("session_start")![0](
+      { type: "session_start", reason: "resume" },
+      mockCtx({ sessionManager: { getBranch: () => branch } }),
+    );
+    const ctx = mockCtx();
+    await commands.get("okf-usage")!.handler("", ctx);
+    expect(ctx.ui.notify.mock.calls[0][0]).toBe("OKF usage — 0 skills · 1 docs · 0 agents\ndoc/runbook (doc_read)");
   });
 });
