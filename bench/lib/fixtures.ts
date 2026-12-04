@@ -1,11 +1,13 @@
 /**
  * Deterministic synthetic OKF v0.2 bundle generator for the benchmark.
  *
- * Same (size, seed) => byte-identical tree. No Date.now()/Math.random(): the
+ * Same (size, docs, seed) => byte-identical tree. No Date.now()/Math.random(): the
  * PRNG is used only to shuffle the slug pool once; every other structural
  * choice (statuses, tags, metrics, values, chain membership, link placement)
  * is index arithmetic over the shuffled order, so the output is fully
- * reproducible and auditable.
+ * reproducible and auditable. `docs` selects the document flavour: "S" (the
+ * default) writes the small two-heading document below, "L" the large
+ * documents further down; facts, chains and tasks are the same in both.
  *
  * Ground truth returned in FixtureSpec drives task building (tasks.ts) and
  * grading:
@@ -19,9 +21,16 @@
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createRng } from "./rng.ts";
+import { createRng, type Rng } from "./rng.ts";
 
 export type FixtureSize = "S" | "M" | "L";
+
+/**
+ * Document flavour: "S" (the default) is the small two-heading concept
+ * document; "L" is a 6,000-30,000-character document whose gold sits in an H3
+ * that neither its own title nor the H2 above reveals.
+ */
+export type DocsFlavour = "S" | "L";
 
 /** Concept counts per size (feature decision: S=30 default, M=120, L=500). */
 export const SIZE_CONCEPTS: Record<FixtureSize, number> = { S: 30, M: 120, L: 500 };
@@ -210,6 +219,7 @@ export interface TypedSpec {
 export interface FixtureSpec {
   dir: string;
   size: FixtureSize;
+  docs: DocsFlavour;
   seed: number;
   concepts: ConceptSpec[];
   chains: ChainSpec[];
@@ -295,17 +305,26 @@ export function writeIndex(dir: string, concepts: ConceptSpec[]): string {
 
 /**
  * Generate a synthetic OKF v0.2 bundle under `opts.dir` (created recursively,
- * existing files overwritten) and return the ground-truth spec.
+ * existing files overwritten) and return the ground-truth spec. `docs` selects
+ * the document flavour (default "S"); the ground truth is the same in both.
  */
 export function generateFixture(opts: {
   size: FixtureSize;
   seed: number;
   dir: string;
+  docs?: DocsFlavour;
 }): FixtureSpec {
   const n = SIZE_CONCEPTS[opts.size];
   if (!Number.isInteger(n)) throw new Error(`generateFixture: unknown size ${opts.size}`);
   if (!Number.isInteger(opts.seed)) throw new Error(`generateFixture: seed must be an integer`);
+  const docs = opts.docs ?? "S";
+  if (docs !== "S" && docs !== "L") {
+    throw new Error(`generateFixture: unknown docs flavour ${opts.docs}`);
+  }
   const rng = createRng(opts.seed);
+  // Large documents draw their prose from their own stream, so the "S" tree,
+  // the ground truth and the typed bundle never depend on the flavour.
+  const bodyRng = docs === "L" ? createRng(opts.seed ^ 0x3c6ef372) : null;
 
   // Unique slugs: the full prefix x suffix pool is shuffled once and cut to n,
   // so slug uniqueness is guaranteed by construction for every supported size.
@@ -432,32 +451,26 @@ export function generateFixture(opts: {
       related.push("- [Documentation index](./index.md)");
     }
 
-    const bodyLines: string[] = [`# ${title}`, "", description, ""];
-
+    // Chain pointer sentences: A says the details live in B, B that the value
+    // is recorded in C. Shared by both flavours verbatim.
+    const pointers: string[] = [];
     if (chain?.role === "A") {
       const spec = chains.find((c) => c.id === chain.chainId)!;
-      bodyLines.push(
+      pointers.push(
         `Authoritative details for the ${spec.metric} of ${spec.entity} live in [${spec.bTitle}](./${spec.bSlug}.md).`,
-        "",
       );
     }
     if (chain?.role === "B") {
       const spec = chains.find((c) => c.id === chain.chainId)!;
-      bodyLines.push(
+      pointers.push(
         `The ${spec.metric} of ${spec.entity} is recorded in [${spec.cTitle}](./${spec.cSlug}.md).`,
-        "",
       );
     }
 
-    bodyLines.push("Related reading:", ...related, "");
-
     // Deliberately broken links (targets are never written to disk).
-    if (i % 7 === 2) bodyLines.push(`- [Archived notes](./${slug}-legacy.md)`);
-    if (i % 13 === 5) bodyLines.push(`- [Draft sketch](./draft-${slug}.md)`);
-
-    bodyLines.push("# Facts", "");
-    for (const fact of conceptFacts) bodyLines.push(fact.sentence);
-    bodyLines.push("");
+    const broken: string[] = [];
+    if (i % 7 === 2) broken.push(`- [Archived notes](./${slug}-legacy.md)`);
+    if (i % 13 === 5) broken.push(`- [Draft sketch](./draft-${slug}.md)`);
 
     const base = {
       slug,
@@ -467,12 +480,42 @@ export function generateFixture(opts: {
       status: statusFor(i),
       entity,
     };
+    const body =
+      docs === "L"
+        ? largeDocument(
+            {
+              index: i,
+              title,
+              description,
+              facts: conceptFacts,
+              pointers,
+              related,
+              broken,
+              overhead: frontmatterFor(base).length,
+            },
+            bodyRng!,
+          )
+        : [
+            `# ${title}`,
+            "",
+            description,
+            "",
+            ...pointers.flatMap((line) => [line, ""]),
+            "Related reading:",
+            ...related,
+            "",
+            ...broken,
+            "# Facts",
+            "",
+            ...conceptFacts.map((fact) => fact.sentence),
+            "",
+          ].join("\n");
     concepts.push({
       ...base,
       facts: conceptFacts,
       chainId: chain?.chainId ?? null,
       chainRole: chain?.role ?? null,
-      body: bodyLines.join("\n"),
+      body,
       file: `docs/${slug}.md`,
     });
   }
@@ -488,6 +531,7 @@ export function generateFixture(opts: {
   return {
     dir: opts.dir,
     size: opts.size,
+    docs,
     seed: opts.seed,
     concepts,
     chains,
@@ -502,6 +546,316 @@ export function generateFixture(opts: {
     },
     indexFile,
   };
+}
+
+// --- large documents (--docs L) ----------------------------------------------
+//
+// The same ground truth, links and frontmatter as the small flavour, in a
+// document with the shape of a real bundle: 9-15 heading lines over H2
+// sections and H3 subsections, one table, one fenced code block and prose, so
+// the whole file is 6,000-30,000 chars. Every fact sentence stands alone in its
+// own H3 under titles that hold neither its metric nor any of its entity words,
+// and the two base facts sit in sibling H3s that differ only in the fact line,
+// so an outline cannot locate the gold. Everything comes from the seeded RNG
+// in index order: no clock, no Math.random, no directory order.
+
+/**
+ * Neutral prose for the large documents. No sentence holds a metric name, an
+ * entity word, a bracket or a URL, so no filler can carry or point at a fact.
+ */
+const FILLER_SENTENCES = [
+  "The on-call rotation reviews the weekly report before the handover meeting.",
+  "Operators keep a short change log beside the runbook so nothing is lost between shifts.",
+  "A second reviewer signs off whenever the checklist changes.",
+  "Weekly notes are folded into the runbook at the end of each month.",
+  "The team meets on Tuesday to walk through open questions and recent changes.",
+  "New joiners read the runbook first and then shadow the on-call rotation for a week.",
+  "Every change is written down, even the small ones that seem obvious at the time.",
+  "The runbook is deliberately short; longer explanations live in the appendix.",
+  "Reviews are scheduled in advance and rarely move unless something urgent comes up.",
+  "Each shift ends with a one-page summary of what happened and what was deferred.",
+  "Questions raised during the review are tracked until they are answered or dropped.",
+  "The working notes below are kept for reference and are not a substitute for the runbook.",
+  "Older entries are archived at the end of the quarter and linked from the summary page.",
+  "Two people review each change before it is applied to the live configuration.",
+  "The review board meets twice a month and publishes a short list of decisions.",
+  "A checklist is attached to every procedure so that nothing is skipped under pressure.",
+  "When a procedure changes, the previous version is kept for one full quarter.",
+  "Notes from the floor are collected daily and summarized every Friday afternoon.",
+  "The operations team prefers small, reversible changes over large batch updates.",
+  "Each entry in the log names the owner, the date and the reason for the change.",
+  "Readers who need more detail should start with the summary and follow the references.",
+  "The appendix holds worked examples that are too long for the main text.",
+  "Routine work is planned a week ahead; unplanned work is logged as it happens.",
+  "The handover summary is the first thing the incoming shift reads.",
+  "Nothing in this section is binding; it describes how the work is usually done.",
+  "A short glossary at the end of the page explains the terms used here.",
+  "The examples are illustrative and use placeholder names throughout.",
+  "Disagreements are recorded in the log with both positions and the chosen resolution.",
+  "The review checklist is updated whenever a lesson is learned from an incident.",
+  "Most questions are answered by the runbook; the rest go to the on-call engineer.",
+  "The notes are organized chronologically because the order of events matters here.",
+  "Every page ends with a short list of related pages worth reading next.",
+  "The team reviews the log at the start of each week and prunes outdated entries.",
+  "Where a step is optional, the text says so explicitly and explains the trade-off.",
+  "The summary table on this page is regenerated from the log every month.",
+  "Readers should check the date at the top of each entry before relying on it.",
+  "The examples were written by the team and reviewed during the weekly meeting.",
+  "Long procedures are split into stages so that each stage can be rehearsed on its own.",
+  "The log is the record of record; everything else is commentary.",
+  "A brief note is added whenever a procedure is skipped, with the reason why.",
+] as const;
+
+/** H2 titles above fact H3s; none holds a metric or an entity word. */
+const FACT_SECTION_TITLES = [
+  "Operating history",
+  "Field notes",
+  "Working notes",
+  "Observed behavior",
+  "Daily record",
+  "Shift log",
+] as const;
+
+/** H3 titles of fact sections; the two base-fact siblings share one. */
+const FACT_TITLES = ["Observation", "Note", "Reading", "Entry", "Detail"] as const;
+
+/** H2 titles of the prose-only sections that vary the outline and the gold's place. */
+const PROSE_TITLES = [
+  "Background",
+  "Procedure",
+  "Checklist",
+  "Lessons",
+  "Glossary",
+  "Summary",
+] as const;
+
+/** The document's only GFM table. */
+const CADENCE_TABLE = [
+  "| Item | Owner | Cadence | Output |",
+  "| --- | --- | --- | --- |",
+  "| Weekly review | on-call rotation | every Tuesday | one-page summary |",
+  "| Change log | operations team | continuous | append-only entries |",
+  "| Runbook prune | second reviewer | quarterly | archived entries |",
+  "| Checklist audit | review board | twice a month | decision list |",
+];
+
+/** The document's only fenced code block; no line starts at column 0 with `#`. */
+const REVIEW_EXAMPLE = [
+  "```text",
+  "review:",
+  "  cadence: weekly",
+  "  owner: on-call rotation",
+  "  inputs:",
+  "    - weekly report",
+  "    - change log",
+  "  outputs:",
+  "    - one-page summary",
+  "    - decision list",
+  "```",
+];
+
+/** Bounds of a whole large document, frontmatter included (chars). */
+const LARGE_MIN_CHARS = 6_000;
+const LARGE_MAX_CHARS = 30_000;
+/** A document is padded up to a target drawn from this range, so it clears the minimum. */
+const LARGE_TARGET_MIN = 7_000;
+const LARGE_TARGET_SPAN = 7_000;
+/** Section text of a fact H3: padded up to 800-999 (yolp's median section is 827). */
+const FACT_SECTION_TARGET_MIN = 800;
+const FACT_SECTION_TARGET_SPAN = 200;
+
+/** One paragraph of 2-5 filler sentences, each drawn once per paragraph. */
+function fillerParagraph(rng: Rng): string {
+  const used = new Set<number>();
+  const parts: string[] = [];
+  const count = 2 + rng.int(4);
+  while (parts.length < count) {
+    const pick = rng.int(FILLER_SENTENCES.length);
+    if (used.has(pick)) continue;
+    used.add(pick);
+    parts.push(FILLER_SENTENCES[pick]!);
+  }
+  return parts.join(" ");
+}
+
+/** 1-3 paragraphs (or `count`) separated by blank lines; no trailing blank. */
+function filler(rng: Rng, count?: number): string[] {
+  const out: string[] = [];
+  const paragraphs = count ?? 1 + rng.int(3);
+  for (let p = 0; p < paragraphs; p++) {
+    if (p > 0) out.push("");
+    out.push(fillerParagraph(rng));
+  }
+  return out;
+}
+
+/** A fact H3 section: the title, prose, the fact sentence alone on its line. */
+function factSection(heading: string, factLine: string, paragraphs: readonly string[]): string[] {
+  return [heading, "", paragraphs[0]!, "", paragraphs[1]!, "", factLine, "", paragraphs[2]!, ""];
+}
+
+/**
+ * The prose around a fact line, sized so the H3's section text (its lines
+ * joined) lands in [target, target + one sentence).
+ */
+function factParagraphs(target: number, heading: string, factLine: string, rng: Rng): string[] {
+  const paragraphs = [fillerParagraph(rng), fillerParagraph(rng), ""];
+  let chars = factSection(heading, factLine, paragraphs).join("\n").length;
+  const used = new Set<number>();
+  while (chars < target) {
+    const pick = rng.int(FILLER_SENTENCES.length);
+    if (used.has(pick)) continue;
+    used.add(pick);
+    const sentence = FILLER_SENTENCES[pick]!;
+    paragraphs[2] = paragraphs[2] ? `${paragraphs[2]} ${sentence}` : sentence;
+    chars += sentence.length + 1;
+  }
+  return paragraphs;
+}
+
+interface LargeDocumentInput {
+  index: number;
+  title: string;
+  description: string;
+  /** The concept's facts: two base facts, plus the chain fact of a C concept. */
+  facts: FactSpec[];
+  pointers: string[];
+  related: string[];
+  broken: string[];
+  /** Chars of the frontmatter the body is written after. */
+  overhead: number;
+}
+
+/** Build the `--docs L` body of one concept (see the section comment above). */
+function largeDocument(input: LargeDocumentInput, rng: Rng): string {
+  const { index, title, description, facts, pointers, related, broken, overhead } = input;
+  const target = LARGE_TARGET_MIN + rng.int(LARGE_TARGET_SPAN);
+  const baseFacts = facts.filter((fact) => fact.kind === "base");
+  const chainFact = facts.find((fact) => fact.kind === "chain") ?? null;
+
+  const overview = [
+    "## Overview",
+    "",
+    ...pointers.flatMap((line) => [line, ""]),
+    ...filler(rng),
+    "",
+  ];
+  const reading = [
+    "## Related reading",
+    "",
+    ...filler(rng, 1),
+    "",
+    ...related,
+    ...broken,
+    "",
+    ...filler(rng, 1),
+    "",
+  ];
+  const table = [
+    "## Review cadence",
+    "",
+    ...filler(rng, 1),
+    "",
+    ...CADENCE_TABLE,
+    "",
+    ...filler(rng, 1),
+    "",
+  ];
+  const example = [
+    "## Worked example",
+    "",
+    ...filler(rng, 1),
+    "",
+    ...REVIEW_EXAMPLE,
+    "",
+    ...filler(rng, 1),
+    "",
+  ];
+
+  // Prose-only sections before and after the facts vary the outline (9-15
+  // heading lines per document) and where the gold sits.
+  const before = index % 3;
+  const after = Math.floor(index / 3) % 3;
+  const prose: string[][] = [];
+  for (let k = 0; k < before + after; k++) {
+    prose.push([`## ${PROSE_TITLES[(index + k) % PROSE_TITLES.length]}`, "", ...filler(rng), ""]);
+  }
+
+  // The two base facts: near-identical sibling sections under one H2 title. The
+  // H2 repeats between them because every H3's nearest heading above must be
+  // an H2; the sections differ only in the fact line.
+  const factHeading = `## ${FACT_SECTION_TITLES[index % FACT_SECTION_TITLES.length]}`;
+  const factTitle = `### ${FACT_TITLES[index % FACT_TITLES.length]}`;
+  const paragraphs = factParagraphs(
+    FACT_SECTION_TARGET_MIN + rng.int(FACT_SECTION_TARGET_SPAN),
+    factTitle,
+    baseFacts[0]!.sentence,
+    rng,
+  );
+  const intro = filler(rng, 1);
+  const factsSection = [
+    factHeading,
+    "",
+    ...intro,
+    "",
+    ...factSection(factTitle, baseFacts[0]!.sentence, paragraphs),
+    factHeading,
+    "",
+    ...intro,
+    "",
+    ...factSection(factTitle, baseFacts[1]!.sentence, paragraphs),
+  ];
+  const sections: string[][] = prose.slice(0, before);
+  sections.push(factsSection);
+  if (chainFact) {
+    // A chain's C concept states one more fact, phrased over A's entity: its own H2 and H3.
+    const chainHeading = `## ${FACT_SECTION_TITLES[(index + 3) % FACT_SECTION_TITLES.length]}`;
+    const chainTitle = `### ${FACT_TITLES[(index + 2) % FACT_TITLES.length]}`;
+    sections.push([
+      chainHeading,
+      "",
+      ...filler(rng, 1),
+      "",
+      ...factSection(
+        chainTitle,
+        chainFact.sentence,
+        factParagraphs(
+          FACT_SECTION_TARGET_MIN + rng.int(FACT_SECTION_TARGET_SPAN),
+          chainTitle,
+          chainFact.sentence,
+          rng,
+        ),
+      ),
+    ]);
+  }
+  sections.push(...prose.slice(before));
+
+  // Pad with prose until the whole file reaches the target; the prose-bearing
+  // sections take turns, so no single section grows out of proportion.
+  const fillable = [overview, reading, table, example, ...prose];
+  const body: string[][] = [
+    [`# ${title}`, "", description, ""],
+    overview,
+    reading,
+    table,
+    example,
+    ...sections,
+  ];
+  let chars = overhead + body.flat().join("\n").length;
+  for (let turn = 0; chars < target; turn++) {
+    const section = fillable[turn % fillable.length]!;
+    const [paragraph] = filler(rng, 1);
+    section.splice(section.length - 1, 0, paragraph!, "");
+    chars += paragraph!.length + 1;
+  }
+  const text = body.flat().join("\n");
+  const total = overhead + text.length;
+  if (total < LARGE_MIN_CHARS || total > LARGE_MAX_CHARS) {
+    throw new Error(
+      `largeDocument: ${title} is ${total} chars, outside ${LARGE_MIN_CHARS}-${LARGE_MAX_CHARS}`,
+    );
+  }
+  return text;
 }
 
 // --- typed suites: typed-multihop, in-force, negative-control ----------------

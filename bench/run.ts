@@ -43,7 +43,7 @@ import { chainCountFor, generateFixture, negativeControlCountFor, SIZE_CONCEPTS,
 import { buildTasks } from "./lib/tasks.ts";
 import { scoreRun } from "./lib/score.ts";
 import { parseEventStream } from "./lib/usage.ts";
-import type { FixtureSize } from "./lib/fixtures.ts";
+import type { DocsFlavour, FixtureSize } from "./lib/fixtures.ts";
 import { ALL_SUITES, DEFAULT_SUITES, type Suite, type TaskSpec } from "./lib/tasks.ts";
 
 /** Repo root: parent of bench/ (this file lives at <repo>/bench/run.ts). */
@@ -58,6 +58,7 @@ export type ArmsMode = "both" | "standard" | "okf-god";
 
 export const DEFAULTS = {
   size: "S" as FixtureSize,
+  docs: "S" as DocsFlavour,
   reps: 3,
   model: "zai/glm-5.3-flash",
   thinking: "off",
@@ -509,6 +510,7 @@ const USAGE = `usage: node --experimental-strip-types bench/run.ts [flags]
 
 flags:
   --size S|M|L          fixture size (default S)
+  --docs S|L            fixture document flavour: S small docs, L large docs (default S)
   --reps N              repetitions per (arm, task) (default 3)
   --model provider/id   model for BOTH arms (default zai/glm-5.3-flash)
   --thinking level      thinking level for BOTH arms (default off)
@@ -528,6 +530,7 @@ function fail(message: string): never {
 
 const VALUE_FLAGS = new Set([
   "size",
+  "docs",
   "reps",
   "model",
   "thinking",
@@ -543,6 +546,7 @@ const BOOLEAN_FLAGS = new Set(["yes", "dry-run"]);
 
 export interface Options {
   size: FixtureSize;
+  docs: DocsFlavour;
   reps: number;
   model: string;
   thinking: string;
@@ -570,6 +574,14 @@ function parseSize(raw: string): FixtureSize {
   const upper = raw.trim().toUpperCase();
   if (upper !== "S" && upper !== "M" && upper !== "L") {
     fail(`--size accepts S, M, or L (got "${raw}")`);
+  }
+  return upper;
+}
+
+function parseDocs(raw: string): DocsFlavour {
+  const upper = raw.trim().toUpperCase();
+  if (upper !== "S" && upper !== "L") {
+    fail(`--docs accepts S, or L (got "${raw}")`);
   }
   return upper;
 }
@@ -628,6 +640,7 @@ export function parseArgs(argv: readonly string[]): Options {
 
   return {
     size: parseSize(values.get("size") ?? DEFAULTS.size),
+    docs: parseDocs(values.get("docs") ?? DEFAULTS.docs),
     reps: parseIntOpt(values.get("reps") ?? String(DEFAULTS.reps), "--reps", 1),
     model: values.get("model") ?? DEFAULTS.model,
     thinking: values.get("thinking") ?? DEFAULTS.thinking,
@@ -842,7 +855,12 @@ async function main(argv: readonly string[]): Promise<number> {
   // Dry run / live: materialize fixture + tasks into <out>/workspace.
   const workspaceDir = join(outDir, "workspace");
   await mkdir(outDir, { recursive: true });
-  const spec = generateFixture({ size: opts.size, seed: opts.seed, dir: workspaceDir });
+  const spec = generateFixture({
+    size: opts.size,
+    seed: opts.seed,
+    dir: workspaceDir,
+    docs: opts.docs,
+  });
   const allTasks = buildTasks(spec, { kPerSuite: opts.k });
   const tasksBySuite: Record<Suite, TaskSpec[]> = {
     "fact-qa": allTasks.factQa,
@@ -865,6 +883,7 @@ async function main(argv: readonly string[]): Promise<number> {
     generatedAt: new Date().toISOString(),
     runner: "bench/run.ts",
     size: opts.size,
+    docs: opts.docs,
     seed: opts.seed,
     k: opts.k,
     reps: opts.reps,
