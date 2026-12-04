@@ -46,7 +46,7 @@ import { proposeScaffold, renderScaffold, type ScaffoldLink, type ScaffoldReques
 import { isCurrent, replacementFor } from "./policy.ts";
 import { configExclude, loadConfig, resolveRoots, type OkfConfig } from "./roots.ts";
 import { resolveCatalogEntry } from "./resolve.ts";
-import { searchEntries } from "./search.ts";
+import { searchEntries, tokenize, type SectionMap } from "./search.ts";
 import {
   impact,
   MAX_DEPTH,
@@ -91,7 +91,7 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
   let graphPromise: Promise<LinkGraph> | null = null;
   let ontologyPromise: Promise<Ontology> | null = null;
   let vocabularyPromise: Promise<Vocabulary> | null = null;
-  // Section indexes are read per entry, on demand (okf_read's outline and section views), never at scan time.
+  // Section indexes are read per entry, on demand (okf_read's outline and section views, okf_search's body scope), never at scan time.
   const sectionIndexes = new SectionIndexCache();
   const usage = new UsageRegistry();
   // Native tool detection stashes catalog matches per tool call; `via` keeps
@@ -243,6 +243,25 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     return `${entry.kind}/${entry.name} · ${signals.join(" · ")}`;
   }
 
+  /**
+   * The section index of every pool entry, requested through the memo in
+   * pool order, one at a time; a query with no tokens requests none. An entry
+   * whose file cannot be read yields no sections and no error.
+   */
+  async function poolSections(
+    pool: CatalogEntry[],
+    query: string,
+    kind: CatalogKind | undefined,
+  ): Promise<SectionMap> {
+    const sections = new Map<CatalogEntry, readonly Section[]>();
+    if (tokenize(query).length === 0) return sections;
+    for (const entry of pool) {
+      if (kind && entry.kind !== kind) continue;
+      sections.set(entry, (await sectionIndexes.get(entry)).sections);
+    }
+    return sections;
+  }
+
   /** One graph edge, compact: `kind/name · status · predicate (source)` or the unresolved target. */
   function describeEdge(edge: LinkEdge): string {
     if (!edge.entry) {
@@ -280,12 +299,28 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
       query: Type.String(),
       kind: Type.Optional(kindSchema),
       current: Type.Optional(Type.Boolean()),
+      scope: Type.Optional(
+        Type.Union([Type.Literal("frontmatter"), Type.Literal("body")], {
+          description:
+            "frontmatter (default): catalog fields only; body: also matches section headings and first sentences, and names the best section with its lines",
+        }),
+      ),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       try {
+        const scope = scopeOf(params.scope);
+        if (scope === "invalid") {
+          const error = `Unknown scope "${params.scope}" for okf_search: use "frontmatter" or "body".`;
+          return textResult(error, { error });
+        }
         const state = await ensureCatalog();
         const pool = params.current ? state.entries.filter(isCurrent) : state.entries;
-        const matches = searchEntries(pool, params.query, { kind: params.kind });
+        // The body scope adds each entry's best section, read through the memo;
+        // the default never asks for an index, so no body is read.
+        const matches = searchEntries(pool, params.query, {
+          kind: params.kind,
+          sections: scope === "body" ? await poolSections(pool, params.query, params.kind) : undefined,
+        });
         if (matches.length === 0) {
           return textResult(`No OKF resources match "${params.query}".`, { results: [] });
         }
@@ -293,9 +328,10 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
           const desc = match.entry.description
             ? ` — ${truncate(match.entry.description, 100)}`
             : "";
-          return `${index + 1}. ${describeEntry(match.entry)} · score ${match.score.toFixed(1)}${desc}`;
+          const section = match.section ? ` › ${sectionRange(match.section)}` : "";
+          return `${index + 1}. ${describeEntry(match.entry)}${section} · score ${match.score.toFixed(1)}${desc}`;
         });
-        const header = `OKF search "${params.query}"${params.kind ? ` (${params.kind}s only)` : ""}${params.current ? " (current only)" : ""} — ${matches.length} match${matches.length === 1 ? "" : "es"}:`;
+        const header = `OKF search "${params.query}"${params.kind ? ` (${params.kind}s only)` : ""}${params.current ? " (current only)" : ""}${scope === "body" ? " (scope: body)" : ""} — ${matches.length} match${matches.length === 1 ? "" : "es"}:`;
         return textResult([header, ...lines].join("\n"), {
           results: matches.map((match) => ({
             kind: match.entry.kind,
@@ -1451,6 +1487,14 @@ type ReadView = "full" | "outline" | "section";
 function viewOf(view: string | undefined, section: string | undefined): ReadView | "invalid" {
   if (view === undefined) return section === undefined ? "full" : "section";
   return view === "full" || view === "outline" || view === "section" ? view : "invalid";
+}
+
+type SearchScope = "frontmatter" | "body";
+
+/** The effective okf_search scope: `frontmatter` when unset; any other scope string is invalid. */
+function scopeOf(scope: string | undefined): SearchScope | "invalid" {
+  if (scope === undefined) return "frontmatter";
+  return scope === "frontmatter" || scope === "body" ? scope : "invalid";
 }
 
 /**

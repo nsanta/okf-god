@@ -80,7 +80,7 @@ Relative paths resolve against cwd; `~` is expanded; missing roots are skipped s
 
 | Tool         | Parameters                                        | What it does                                                                                         |
 | ------------ | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `okf_search` | `query`, `kind?`, `current?` | Weighted ranking (tags ×3, name ×2.5, title ×2, description/section ×1), top 8, with trust/status.   |
+| `okf_search` | `query`, `kind?`, `current?`, `scope?` (`frontmatter` \| `body`) | Weighted ranking (tags ×3, name ×2.5, title ×2, description/section ×1), top 8, with trust/status. `scope: "body"` also scores each document's sections (heading path ×2, first sentence ×1; the best section's score is added to the entry's) and names that section on the line, `doc/usage-guide · stable · unverified › Usage > Options · L9-11 · score 3.0` — a heading path `okf_read` takes as `section`; a body hit needs the word in a heading or in a section's first sentence. |
 | `okf_read`   | `path`/`name?`, `maxChars?` (default 20000), `links?` (default true), `view?` (`full` \| `outline` \| `section`), `section?` | Resolves entry by exact path or unique name; returns the body without its frontmatter block + OKF summary (type/status/trust/stale/sources) + `Links:` section (dropped with `links: false`); records usage. `view: "outline"` returns the same header plus one line per heading section (label, file lines, chars, lead); `view: "section"` (or `section` alone) returns one section's slice only — a heading path such as `Usage > Options`, or a heading text unique in the document — and a miss returns the outline. |
 | `okf_links` (deferred) | `path?`/`name?`, `direction?`, `type?` (predicate or `link`), `max?` (10) | Graph navigation: every edge with its predicate (path fields); `broken` and `not a concept` targets marked.                     |
 | `okf_list`   | `kind?`                                           | Compact table: name / kind / description (80 chars) / status.                                        |
@@ -93,7 +93,7 @@ Relative paths resolve against cwd; `~` is expanded; missing roots are skipped s
 `okf_scaffold` and `okf_check` write documentation, so all five are not declared in every prompt. They
 stay registered and unchanged, but in a default session the system prompt does not name them and the
 model gets no hint that they exist. The three declared tools (`okf_search`, `okf_read`, `okf_list`) cost
-about 456 tokens per request (1,822 chars, pinned by a test), against about 1,060 with six tools. To reach a
+about 519 tokens per request (2,074 chars, pinned by a test), against about 1,060 with six tools. To reach a
 deferred tool:
 
 - `pi --tools +okf_links,+okf_schema,+okf_query` (likewise `+okf_scaffold,+okf_check`), or once in
@@ -274,7 +274,7 @@ and shows `type: unknown`.
 ## Development
 
 ```bash
-npm test          # vitest — 396 tests, 33 files
+npm test          # vitest — 411 tests, 33 files
 npm run typecheck # tsc --noEmit (strict)
 ```
 
