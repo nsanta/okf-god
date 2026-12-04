@@ -919,7 +919,7 @@ describe("okf-god wiring", () => {
 
   // --- prompt budget and tool exposure ---
 
-  it("keeps a prompt budget: the two writing tools are deferred, every declaration stays short", async () => {
+  it("keeps a prompt budget: five tools are deferred, every declaration stays short", async () => {
     const { tools } = await setup();
     const size = (tool: any): number =>
       JSON.stringify({
@@ -928,28 +928,24 @@ describe("okf-god wiring", () => {
         parameters: tool.parameters,
         promptGuidelines: tool.promptGuidelines,
       }).length + (tool.promptSnippet ?? "").length;
-    // Not declared until activated (--tools +name, defaultTools, tool_search): they are for
-    // writing documentation, not for every session.
+    // Not declared until activated (--tools +name, defaultTools, tool_search): three for walking
+    // the typed graph, two for writing documentation, none needed by a lookup on every request.
+    expect(tools.get("okf_links")).toMatchObject({ exposure: "deferred" });
+    expect(tools.get("okf_schema")).toMatchObject({ exposure: "deferred" });
+    expect(tools.get("okf_query")).toMatchObject({ exposure: "deferred" });
     expect(tools.get("okf_scaffold")).toMatchObject({ exposure: "deferred" });
     expect(tools.get("okf_check")).toMatchObject({ exposure: "deferred" });
-    // The knowledge-graph tools stay declared: they are the point of this release.
-    expect(tools.get("okf_schema").exposure).toBeUndefined();
-    expect(tools.get("okf_query").exposure).toBeUndefined();
     // Pins, not targets: okf_query (9 parameters) and the deferred okf_scaffold (11) are the
     // heaviest because of their JSON schemas; none may grow past these without a deliberate decision.
     for (const [name, tool] of tools) expect(size(tool), name).toBeLessThanOrEqual(1600);
-    // What every session pays: the declared tools (the two deferred ones cost nothing until activated).
+    // What every session pays: the declared tools (the five deferred ones cost nothing until activated).
     const declared = [...tools.values()].filter((tool: any) => tool.exposure !== "deferred");
-    const declaredSize = declared.reduce((total, tool: any) => total + size(tool), 0);
     expect(declared.map((tool: any) => tool.name).sort()).toEqual([
-      "okf_links",
       "okf_list",
-      "okf_query",
       "okf_read",
-      "okf_schema",
       "okf_search",
     ]);
-    // Measured 2026-11-30: 4,229 chars (~1,060 tokens) per request, down from 7,713 (~1,930).
-    expect(declaredSize).toBeLessThanOrEqual(4300);
+    // Measured 2026-12-04: 4,229 chars (≈1,060 tokens) → 1,381 chars (≈350 tokens) per request.
+    expect(declared.reduce((total, tool: any) => total + size(tool), 0)).toBe(1381);
   });
 });
