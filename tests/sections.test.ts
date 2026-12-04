@@ -5,8 +5,10 @@ import {
   parseSections,
   sectionLabel,
   sliceSection,
+  skeletonLines,
   truncate,
   type Section,
+  type SectionIndex,
 } from "../src/sections.ts";
 
 const labels = (sections: Section[]): string[] => sections.map((section) => section.label);
@@ -318,5 +320,192 @@ describe("truncate", () => {
     expect(truncate(" a  b\n c ", 10)).toBe("a b c");
     expect(truncate("abcdef", 4)).toBe("abc…");
     expect(truncate("abcdef", 6)).toBe("abcdef");
+  });
+});
+
+describe("skeletonLines", () => {
+  // Every line kind the skeleton reads, in one document. Numbers are the file lines.
+  const DOC = [
+    "# Guide", // 1 heading
+    "Intro line one that is", // 2 a hard-wrapped paragraph
+    "hard wrapped across lines. Second sentence.", // 3
+    "",
+    "## Install", // 5 heading
+    "Run the installer. Then wait.", // 6 paragraph: the first sentence only
+    "",
+    "- first item with a", // 8 the head of a list
+    "  wrapped continuation line", // 9 the wrapped text of the item
+    "- second item", // 10 a later item
+    "  - nested head", // 11 a nested list opens
+    "    nested detail", // 12 the nested item's detail
+    "",
+    "- loose item", // 14 the same list, loose: not a head
+    "",
+    "```bash", // 16 a fence with a language
+    "npm ci", // 17 code body
+    "npm test", // 18
+    "```", // 19 closing fence
+    "",
+    "```", // 21 a fence without a language
+    "# not a heading", // 22 a `#` inside a fence
+    "```", // 23
+    "",
+    "~~~", // 25 a tilde fence: a backtick line inside it is body
+    "```md",
+    "~~~",
+    "",
+    "| col | col |", // 29 a table header row
+    "| --- | :-: |", // 30 its separator row
+    "| a | b |", // 31 body rows
+    "| c | d |", // 32
+    "",
+    "> quoted text. More", // 34 a blockquote
+    "lazy continuation", // 35 its lazy continuation
+    "> another quote line", // 36
+    "",
+    "---", // 38 a thematic break
+    "- - -", // 39 another, spelled with spaces
+    "<!-- a comment", // 40 an HTML comment
+    "still a comment -->", // 41
+    "[ref]: https://example.com", // 42 a link reference definition
+    "",
+    "Last paragraph? Yes.", // 44 a paragraph ending in a question
+    "",
+    "1. numbered head", // 46 a numbered list
+    "2. numbered second", // 47
+    "",
+    "Empty block:", // 49
+    "",
+    "```", // 51 an empty fenced block
+    "```", // 52
+    "",
+    "```python", // 54 an unclosed fence runs to the end
+    "print(1)", // 55
+  ].join("\n");
+  const KEPT: Array<[number, string]> = [
+    [1, "# Guide"],
+    [2, "Intro line one that is hard wrapped across lines."],
+    [5, "## Install"],
+    [6, "Run the installer."],
+    [8, "first item with a"],
+    [11, "nested head"],
+    [16, "bash: npm ci"],
+    [21, "code: # not a heading"],
+    [25, "code: ```md"],
+    [29, "| col | col |"],
+    [44, "Last paragraph?"],
+    [46, "numbered head"],
+    [49, "Empty block:"],
+    [51, "code:"],
+    [54, "python: print(1)"],
+  ];
+  const of = (text: string, firstLine = 1): SectionIndex => ({
+    text,
+    firstLine,
+    sections: parseSections(text, firstLine),
+  });
+  const shape = (lines: ReturnType<typeof skeletonLines>): Array<[number, string]> =>
+    lines.map((line) => [line.line, line.text]);
+
+  it("keeps headings, one sentence per paragraph, each list's head, `lang: first line` per fence and table header rows, as written", () => {
+    const index = of(DOC);
+    expect(shape(skeletonLines(index))).toEqual(KEPT);
+    const text = skeletonLines(index)
+      .map((line) => line.text)
+      .join("\n");
+    // Nothing else: no later sentence or item, no code body, quote body, separator row or continuation line.
+    for (const absent of [
+      "Second sentence",
+      "Then wait",
+      "second item",
+      "loose item",
+      "nested detail",
+      "wrapped continuation",
+      "npm test",
+      "quoted text",
+      "lazy continuation",
+      "another quote",
+      "--- |",
+      "| a | b |",
+      "comment",
+      "example.com",
+      "Yes.",
+      "numbered second",
+    ]) {
+      expect(text, absent).not.toContain(absent);
+    }
+    expect(text).not.toMatch(/\n\n/); // no blank lines
+  });
+
+  it("keeps exactly the index's headings: a `#` inside a fence is code, and the lines are the index's", () => {
+    const index = of(DOC);
+    const lines = DOC.split("\n");
+    const headings = index.sections.filter((section) => section.level >= 1);
+    expect(headings.map((section) => section.label)).toEqual(["Guide", "Guide > Install"]);
+    expect(
+      skeletonLines(index)
+        .filter((line) => line.text.startsWith("#"))
+        .map((line) => line.line),
+    ).toEqual(headings.map((section) => section.firstLine));
+    expect(headings.map((section) => lines[section.firstLine - 1])).toEqual(["# Guide", "## Install"]);
+    // A backtick fence whose info text has a backtick opens nothing, as in `maskCode`: the `#` after it is a heading.
+    const odd = of("```a`b\n# real heading\n```\nnot a paragraph");
+    expect(odd.sections.map((section) => section.label)).toEqual(["(preamble)", "real heading"]);
+    expect(shape(skeletonLines(odd))).toEqual([
+      [1, "```a`b"],
+      [2, "# real heading"],
+      [3, "code: not a paragraph"],
+    ]);
+  });
+
+  it("numbers its lines from the index's first line, so a body after a frontmatter block keeps its file lines", () => {
+    const body = "Before any heading.\n\n## Usage\nUse it *gently*. See [runbook](./runbook.md).\n\n### Options\n- first option\n- second option\n";
+    const index = of(body, 4);
+    expect(shape(skeletonLines(index))).toEqual([
+      [4, "Before any heading."],
+      [6, "## Usage"],
+      [7, "Use it *gently*."],
+      [9, "### Options"],
+      [10, "first option"],
+    ]);
+  });
+
+  it("reads an OKF-HTML index's readable text with the heading and paragraph rules only: no fence, item or table", () => {
+    const text = [
+      "Page title", // 1 heading line, as the index marks it
+      "",
+      "Intro prose.", // 3
+      "",
+      "```md", // 5 a `pre` line that reads like a fence
+      "# not a heading", // 6
+      "```", // 7
+      "",
+      "Setup", // 9 heading line
+      "",
+      "<pre> line one", // 11 a multi-line pre: one run
+      "continued. More.", // 12
+      "",
+      "- looks like an item", // 14 a list is unmarked in readable text
+      "| not a table |", // 15
+    ].join("\n");
+    const index: SectionIndex = { text, firstLine: 1, sections: htmlSections(text, ["Page title", "Setup"]) };
+    expect(shape(skeletonLines(index, { html: true }))).toEqual([
+      [1, "Page title"],
+      [3, "Intro prose."],
+      [5, "```md # not a heading ```"],
+      [9, "Setup"],
+      [11, "<pre> line one continued."],
+      [14, "- looks like an item | not a table |"],
+    ]);
+  });
+
+  it("yields nothing for an empty or a non-text index, and never throws", () => {
+    expect(skeletonLines({ text: "", firstLine: 1, sections: [] })).toEqual([]);
+    expect(skeletonLines({ text: "\n \n", firstLine: 1, sections: [] })).toEqual([]);
+    expect(skeletonLines(undefined as unknown as SectionIndex)).toEqual([]);
+    expect(skeletonLines("text" as unknown as SectionIndex)).toEqual([]);
+    expect(skeletonLines({ text: "# Only a heading", firstLine: 1, sections: [] })).toEqual([
+      { text: "# Only a heading", line: 1 },
+    ]);
   });
 });

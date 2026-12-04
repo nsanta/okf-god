@@ -81,7 +81,7 @@ Relative paths resolve against cwd; `~` is expanded; missing roots are skipped s
 | Tool         | Parameters                                        | What it does                                                                                         |
 | ------------ | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `okf_search` | `query`, `kind?`, `current?`, `scope?` (`frontmatter` \| `body`) | Weighted ranking (tags ×3, name ×2.5, title ×2, description/section ×1), top 8, with trust/status. `scope: "body"` also scores each document's sections (heading path ×2, first sentence ×1; the best section's score is added to the entry's) and names that section on the line, `doc/usage-guide · stable · unverified › Usage > Options · L9-11 · score 3.0` — a heading path `okf_read` takes as `section`; a body hit needs the word in a heading or in a section's first sentence. |
-| `okf_read`   | `path`/`name?`, `maxChars?` (default 20000), `links?` (default true), `view?` (`full` \| `outline` \| `section`), `section?` | Resolves entry by exact path or unique name; returns the body without its frontmatter block + OKF summary (type/status/trust/stale/sources) + `Links:` section (dropped with `links: false`); records usage. `view: "outline"` returns the same header plus one line per heading section (label, file lines, chars, lead); `view: "section"` (or `section` alone) returns one section's slice only — a heading path such as `Usage > Options`, or a heading text unique in the document — and a miss returns the outline. |
+| `okf_read`   | `path`/`name?`, `view?` (`auto` (default) \| `full` \| `outline` \| `skeleton` \| `section`), `section?`, `maxChars?`/`maxTokens?` (one budget per view: 20,000 characters for `full`, `outline` and `skeleton`, 6,000 for `auto`, 12,000 for `section`; a token is 4 characters), `links?` (default true) | Resolves entry by exact path or unique name; returns the view's text with the OKF summary (type/status/trust/stale/sources) + `Links:` section (dropped with `links: false`); records usage. `view: "auto"` is the summary, the outline (one line per heading section: label, file lines, chars, lead) and the opening text — the preamble and the first heading section — within the budget; `view: "skeleton"` is the summary plus the document's skeleton (headings, first sentence per paragraph, list heads, `lang: first line` per code block, table header rows); `view: "full"` the whole body without its frontmatter block; `view: "outline"` the outline alone; `view: "section"` (or `section` alone) one section's slice only — a heading path such as `Usage > Options`, or a heading text unique in the document — and a miss returns the outline. Every view but `full` that leaves text out ends with a report naming the sections left out and the `okf_read` call that gets each. |
 | `okf_links` (deferred) | `path?`/`name?`, `direction?`, `type?` (predicate or `link`), `max?` (10) | Graph navigation: every edge with its predicate (path fields); `broken` and `not a concept` targets marked.                     |
 | `okf_list`   | `kind?`                                           | Compact table: name / kind / description (80 chars) / status.                                        |
 | `okf_schema` (deferred) | `type?`, `diagnostics?` | The map before searching: concept types with counts, predicates with carriers and observed from → to types, hubs, orphans, section tree. |
@@ -93,7 +93,8 @@ Relative paths resolve against cwd; `~` is expanded; missing roots are skipped s
 `okf_scaffold` and `okf_check` write documentation, so all five are not declared in every prompt. They
 stay registered and unchanged, but in a default session the system prompt does not name them and the
 model gets no hint that they exist. The three declared tools (`okf_search`, `okf_read`, `okf_list`) cost
-about 519 tokens per request (2,074 chars, pinned by a test), against about 1,060 with six tools. To reach a
+about 604 tokens per request (2,415 chars, pinned by a test; 1,822 before `okf_read`'s `maxTokens`, `auto` and
+`skeleton` and `okf_search`'s `scope`), against about 1,060 with six tools. To reach a
 deferred tool:
 
 - `pi --tools +okf_links,+okf_schema,+okf_query` (likewise `+okf_scaffold,+okf_check`), or once in
@@ -108,9 +109,14 @@ deferred tool:
   `/okf-check`.
 
 `okf_read` summarizes a document's frontmatter block once, in the header, and sends the body without
-the block; `maxChars` and the truncation marker count that body. Long files end with an explicit
-marker naming the file path so the model can read the rest itself. `links: false` drops the `Links:`
-line. `maxChars` also bounds an outline or a section slice, with the same marker.
+the block; the budget counts that body: `maxChars`, or `maxTokens` counted as characters ÷ 4 (the
+smaller of the two when both are given), defaulting to the view's — 20,000 characters for `full`,
+`outline` and `skeleton`, 6,000 for `auto`, 12,000 for `section`. Only `view: "full"` ends a
+truncated body with the marker naming the file path, so the model can read the rest itself. The
+other views keep whole lines within the budget and end with a report of what was left out and the
+`okf_read` call that gets it: the sections left out, each with the exact `section` value to ask for,
+then `view: "full"` for the whole document (a section slice names how much of it is left and asks for
+a larger budget). `links: false` drops the `Links:` line.
 
 Lifecycle (OKF v0.3): `okf_read` names the replacement of a deprecated concept (`Replaced by:`),
 marks a status outside `stable`/`draft` as `(not current)`, and treats a `stale_after` it cannot
@@ -241,8 +247,9 @@ a bash-shaped command names) and `agent_spawn` (subagent-style tool calls naming
 Detection is defensive: unknown event shapes never throw.
 
 **Token ledger.** Every read is booked against the whole file it stands in for, as an estimate of
-characters ÷ 4: `okf_read` counts the complete text it returns (summary, `Links:` line, body — or,
-for its `outline` and `section` views, the outline or the slice) against the file as it sits on disk; a native or bash read is a whole-file read with `saved = 0`. A file's
+characters ÷ 4: `okf_read` counts the complete text it returns (summary, `Links:` line, body — or, for
+its `auto`, `skeleton`, `outline` and `section` views, the opening text with its outline, the skeleton,
+the outline or the slice, report included) against the file as it sits on disk; a native or bash read is a whole-file read with `saved = 0`. A file's
 counterfactual is credited once per session — by the first call that surfaces it, at most 8 files
 per call — and a read of unknown length books nothing, so the ledger under-reports rather than
 invents savings. `/okf-usage` shows `saved X / Y tokens (Z%)` (X saved of Y counterfactual, Z a whole
@@ -274,7 +281,7 @@ and shows `type: unknown`.
 ## Development
 
 ```bash
-npm test          # vitest — 411 tests, 33 files
+npm test          # vitest — 430 tests, 33 files
 npm run typecheck # tsc --noEmit (strict)
 ```
 

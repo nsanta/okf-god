@@ -2,7 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import type { CatalogCacheStat, CatalogEntry } from "./catalog.ts";
 import { parseFrontmatter, type FrontmatterResult } from "./frontmatter.ts";
 import { extractHtmlHeadings, isHtmlPath, parseHtmlMeta } from "./htmlmeta.ts";
-import { htmlSections, parseSections, type SectionIndex } from "./sections.ts";
+import { htmlSections, parseSections, type Section, type SectionIndex } from "./sections.ts";
 
 /** A text bounded by `maxChars`: what `limitText` returns for every text okf_read sends. */
 export interface BoundedText {
@@ -65,9 +65,9 @@ export async function readResource(
 }
 
 /**
- * Bound `text` to `maxChars` characters with the marker that names `path`.
- * One spelling for every text okf_read returns: the full view's body, an
- * outline and a section slice.
+ * Bound `text` to `maxChars` characters with the marker that names `path`:
+ * the full view's cut, the only one that points at the file. The other views'
+ * cuts name what they left out and the `okf_read` call that gets it.
  */
 export function limitText(
   text: string,
@@ -89,6 +89,77 @@ export function limitText(
   return { text: head + marker, truncated: true, totalChars };
 }
 
+/** The views of `okf_read`. */
+export type ReadView = "auto" | "full" | "outline" | "skeleton" | "section";
+
+/** Each view's cap in characters when a call passes no valid `maxChars` or `maxTokens`. */
+export const VIEW_MAX_CHARS: Readonly<Record<ReadView, number>> = {
+  auto: 6000,
+  full: DEFAULT_MAX_CHARS,
+  outline: DEFAULT_MAX_CHARS,
+  skeleton: DEFAULT_MAX_CHARS,
+  section: 12000,
+};
+
+/** A usable bound: a finite number > 0. */
+function isBound(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+/**
+ * The one cap in characters of an `okf_read` call. A valid `maxChars` gives its
+ * floor, a valid `maxTokens` (tokens counted as characters ÷ 4) its tokens × 4,
+ * and with both the smaller applies; an invalid value is ignored, and with
+ * neither the view's default stands.
+ */
+export function resolveCap(view: ReadView, maxChars: unknown, maxTokens: unknown): number {
+  const caps = [
+    isBound(maxChars) ? Math.floor(maxChars) : undefined,
+    isBound(maxTokens) ? Math.floor(maxTokens * 4) : undefined,
+  ].filter((cap): cap is number => cap !== undefined);
+  return caps.length > 0 ? Math.min(...caps) : VIEW_MAX_CHARS[view];
+}
+
+/**
+ * The line cut of the views that keep whole lines (`outline`, `skeleton`,
+ * `auto`): the longest prefix of `lines` whose join with newlines fits `cap`.
+ * The rest is dropped; a first line longer than the cap keeps nothing.
+ */
+export function cutLines(lines: readonly string[], cap: number): string[] {
+  const kept: string[] = [];
+  let length = -1; // the join has one newline fewer than lines
+  for (const line of lines) {
+    if (length + 1 + line.length > cap) break;
+    length += 1 + line.length;
+    kept.push(line);
+  }
+  return kept;
+}
+
+/**
+ * The `section` view's cut. A slice that fits `cap` is returned whole; else a
+ * head of `cap` characters ends with a tail naming how much of the section is
+ * left, after its last line the head reaches (wholly or partly), and the calls
+ * that get the rest. One spelling, like the full view's marker.
+ */
+export function cutSection(slice: string, section: Section, cap: number): BoundedText {
+  const totalChars = slice.length;
+  if (totalChars <= cap) {
+    return { text: slice, truncated: false, totalChars };
+  }
+  let reached = section.firstLine;
+  let left = cap;
+  for (const line of slice.split("\n")) {
+    if (left <= line.length) break;
+    left -= line.length + 1;
+    reached += 1;
+  }
+  const tail =
+    `\n\n[... ${totalChars - cap} of ${totalChars} characters of this section are left after L${reached}. ` +
+    `Call again with a larger maxTokens or maxChars, or with view: "full".]\n`;
+  return { text: slice.slice(0, cap) + tail, truncated: true, totalChars };
+}
+
 /**
  * A catalog entry's section index: the sections, the text they address, the
  * frontmatter the full view summarizes, and the file's length for the ledger.
@@ -98,7 +169,7 @@ export interface EntryIndex extends SectionIndex {
   data: Record<string, unknown>;
   /**
    * Character length of the whole file as read (the usage ledger's counterfactual
-   * for the outline and section views); absent for an empty index, which books nothing.
+   * for every view but `full`); absent for an empty index, which books nothing.
    */
   rawChars?: number;
 }
@@ -108,8 +179,8 @@ export interface EntryIndex extends SectionIndex {
  * `{mtimeMs, size}` fingerprints of CatalogCache and LinkGraph: an entry is
  * reused only while the file is unchanged. The index is built from one read
  * of the untruncated file — the same read yields the frontmatter, the body
- * lines and the sections — and only when a caller asks (okf_read's outline
- * and section views), never at scan time. Markdown sections are numbered
+ * lines and the sections — and only when a caller asks (every okf_read view
+ * but `full`), never at scan time. Markdown sections are numbered
  * from the file line the body starts at, so they match pi's `read`; an
  * unreadable or vanished file yields an empty index and caches nothing.
  */

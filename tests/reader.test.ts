@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import type { CatalogEntry } from "../src/catalog.ts";
 import { parseFrontmatter } from "../src/frontmatter.ts";
-import { limitText, readResource, SectionIndexCache } from "../src/reader.ts";
-import { sliceSection } from "../src/sections.ts";
+import { limitText, cutLines, cutSection, readResource, resolveCap, SectionIndexCache, VIEW_MAX_CHARS } from "../src/reader.ts";
+import { parseSections, sliceSection } from "../src/sections.ts";
 
 const DIR = mkdtempSync(join(tmpdir(), "okf-reader-"));
 afterAll(() => {
@@ -140,14 +140,86 @@ describe("readResource", () => {
   });
 });
 
-describe("limitText", () => {
-  it("is the one cut every okf_read view shares: a head of maxChars and the marker naming the path", () => {
+describe("limitText (the full view's cut)", () => {
+  it("is a head of maxChars and the marker naming the path, the only cut that does", () => {
     const result = limitText("abcdefghij", join(DIR, "x.md"), 4);
     expect(result.text.startsWith("abcd\n\n[... truncated 6 of 10 characters.")).toBe(true);
     expect(result.text).toContain(join(DIR, "x.md"));
     expect(result.truncated).toBe(true);
     expect(limitText("abc", "p", 4)).toEqual({ text: "abc", truncated: false, totalChars: 3 });
     expect(limitText("abc", "p", 0).text).toBe("abc"); // 0 is not a bound: the default applies
+  });
+});
+
+describe("resolveCap (one cap in characters per okf_read call)", () => {
+  it("defaults to the view's cap: 6000 for auto, 12000 for section, 20000 for the others", () => {
+    expect(VIEW_MAX_CHARS).toEqual({ auto: 6000, full: 20000, outline: 20000, skeleton: 20000, section: 12000 });
+    expect(resolveCap("auto", undefined, undefined)).toBe(6000);
+    expect(resolveCap("section", undefined, undefined)).toBe(12000);
+    for (const view of ["full", "outline", "skeleton"] as const) {
+      expect(resolveCap(view, undefined, undefined), view).toBe(20000);
+    }
+  });
+
+  it("takes maxChars floored, maxTokens × 4, the smaller of both, and ignores an invalid value", () => {
+    expect(resolveCap("auto", 100, undefined)).toBe(100);
+    expect(resolveCap("auto", 10.9, undefined)).toBe(10);
+    expect(resolveCap("auto", undefined, 1500)).toBe(6000);
+    expect(resolveCap("auto", undefined, 2.5)).toBe(10);
+    expect(resolveCap("auto", 100, 10)).toBe(40);
+    expect(resolveCap("auto", 20, 10)).toBe(20);
+    expect(resolveCap("section", 5000, 3000)).toBe(5000);
+    for (const invalid of [0, -1, NaN, Infinity, "10", null, undefined]) {
+      expect(resolveCap("section", invalid, invalid), String(invalid)).toBe(12000);
+      expect(resolveCap("auto", invalid, 10), `auto ${String(invalid)}`).toBe(40);
+      expect(resolveCap("full", 50, invalid), `full ${String(invalid)}`).toBe(50);
+    }
+  });
+});
+
+describe("cutLines (the line cut of outline, skeleton and auto)", () => {
+  it("keeps the longest prefix of lines whose join with newlines fits the cap, and drops the rest", () => {
+    expect(cutLines(["ab", "cd", "ef"], 5)).toEqual(["ab", "cd"]); // "ab\ncd" is 5 characters
+    expect(cutLines(["ab", "cd", "ef"], 4)).toEqual(["ab"]);
+    expect(cutLines(["ab", "cd", "ef"], 8)).toEqual(["ab", "cd", "ef"]);
+    expect(cutLines(["ab", "cd", "ef"], 5000)).toEqual(["ab", "cd", "ef"]);
+    // A blank line costs its newline only: "ab\n\ncd" is 6 characters.
+    expect(cutLines(["ab", "", "cd"], 6)).toEqual(["ab", "", "cd"]);
+    expect(cutLines(["ab", "", "cd"], 5)).toEqual(["ab", ""]);
+    expect(cutLines(["ab", "", "cd"], 2)).toEqual(["ab"]);
+  });
+
+  it("keeps nothing when the first line is longer than the cap, and nothing from no lines", () => {
+    expect(cutLines(["abcdef"], 5)).toEqual([]);
+    expect(cutLines(["abcdef", "a"], 5)).toEqual([]);
+    expect(cutLines([], 5)).toEqual([]);
+  });
+});
+
+describe("cutSection (the section view's cut)", () => {
+  const SLICE = "### Options\n- first option\n- second option";
+  const sectionAt = (firstLine: number) => parseSections(`## Usage\nUse it.\n${SLICE}`, firstLine - 2)[1]!;
+
+  it("returns a slice that fits the cap whole, uncut", () => {
+    expect(cutSection(SLICE, sectionAt(9), 42)).toEqual({ text: SLICE, truncated: false, totalChars: 42 });
+    expect(cutSection(SLICE, sectionAt(9), 12000)).toEqual({ text: SLICE, truncated: false, totalChars: 42 });
+  });
+
+  it("cuts a head of the cap and ends with a tail naming what is left, after the section's last line the head reaches", () => {
+    const cut = cutSection(SLICE, sectionAt(9), 10);
+    expect(cut.text).toBe(
+      `### Option\n\n[... 32 of 42 characters of this section are left after L9. ` +
+      `Call again with a larger maxTokens or maxChars, or with view: "full".]\n`,
+    );
+    expect(cut.truncated).toBe(true);
+    expect(cut.totalChars).toBe(42);
+    // The line the head reaches, wholly or partly: 11 characters end inside L9's heading
+    // text, 12 on its newline; 26 are exactly L9 and L10, 27 reach L11's newline.
+    expect(cutSection(SLICE, sectionAt(9), 11).text).toContain("are left after L9. ");
+    expect(cutSection(SLICE, sectionAt(9), 12).text).toContain("are left after L10. ");
+    expect(cutSection(SLICE, sectionAt(9), 26).text).toContain("are left after L10. ");
+    expect(cutSection(SLICE, sectionAt(9), 27).text).toContain("are left after L11. ");
+    expect(cutSection(SLICE, sectionAt(9), 41).text).toMatch(/^### Options\n- first option\n- second optio\n\n\[\.\.\. 1 of 42 characters of this section are left after L11\. /);
   });
 });
 

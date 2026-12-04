@@ -13,6 +13,10 @@ import { maskCode } from "./graph.ts";
  * OKF-HTML has no markdown to parse: `htmlSections` slices the text the reader
  * extracts at the heading texts the catalog's extractor lists.
  *
+ * `skeletonLines` renders a document's skeleton from its index (headings,
+ * first sentences, list heads, `lang: first line` per fence, table header rows),
+ * the low-fidelity copy between an outline and a whole section.
+ *
  * Sections are not concepts: they never enter the catalog, the link graph or
  * the vocabulary, and nothing here reads a file.
  */
@@ -61,6 +65,9 @@ const SENTENCE_END = /^.*?[.!?](?=\s|$)/;
 export function sectionLabel(labelPath: string[]): string {
   return labelPath.length === 0 ? PREAMBLE_LABEL : labelPath.join(" > ");
 }
+
+/** A list or blockquote marker at the start of a line: `>`, `-`, `+`, `*` or a number with `.` or `)`, then whitespace. */
+const LIST_MARKER = /^\s*(?:>|[-+*]|\d{1,9}[.)])\s+/;
 
 /**
  * Split markdown text into heading-delimited sections, in document order.
@@ -220,6 +227,172 @@ export function truncate(text: string, width: number): string {
   return clean.length > width ? `${clean.slice(0, width - 1)}…` : clean;
 }
 
+// --- skeleton ---------------------------------------------------------------
+
+/** One line of a skeleton: its text, and the 1-based file line its element starts at. */
+export interface SkeletonLine {
+  text: string;
+  line: number;
+}
+
+export interface SkeletonOptions {
+  /** The text is the readable text of an OKF-HTML entry: only the heading and paragraph rules apply. */
+  html?: boolean;
+}
+
+/** A fence line, as `maskCode` reads it: up to three spaces, three or more backticks or tildes, then its info text. */
+const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+/** A list item: its indentation, a `-`, `+`, `*` or numbered marker, whitespace, then its text. */
+const LIST_ITEM = /^(\s*)(?:[-+*]|\d{1,9}[.)])(\s+)(.*)$/;
+/** Three or more of one `-`, `*` or `_`, spaces allowed between. */
+const THEMATIC_BREAK = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+/** A table separator row: dashes, colons, pipes and spaces, with at least one dash. */
+const SEPARATOR_ROW = /^[\s|:\-]+$/;
+/** A link reference definition on its own line. */
+const REFERENCE_DEFINITION = /^ {0,3}\[[^\]]+\]:[ \t]*\S/;
+
+/** How a line of a markdown text sorts in the skeleton walk. */
+type LineKind = "blank" | "item" | "continuation" | "other";
+
+/**
+ * The skeleton of a document, from its section index: one line per kept
+ * element, in document order, trimmed, no blank lines. Empty or non-text
+ * input yields nothing; nothing here reads a file.
+ *
+ * Markdown: a heading is a line the index lists as a section's first line and
+ * is kept as written, so the skeleton's headings are exactly the index's. A
+ * fenced block is one line, `<lang>: <first body line>` (`code` when the fence
+ * names no language, nothing after the colon for an empty block); its fences
+ * are read exactly as `maskCode` reads them, so a `#` inside one is code, and
+ * the block runs to its closing fence or the end. A table keeps its header row
+ * (the next line a separator row) as written and its other rows are dropped. A
+ * list keeps the text after the marker of each list's head only — the nearest
+ * line above it that is neither blank nor a continuation is not an item, or is
+ * one indented less — so a nested list opens and a loose list stays one list. A
+ * run of paragraph lines is one line: joined with single spaces, cut after its
+ * first sentence, inline markdown kept. Blockquotes, thematic breaks, link
+ * reference definitions, HTML comments and continuation lines (the wrapped text
+ * of an item or a lazy quote line, until a blank line or a line that starts
+ * another block) yield nothing.
+ *
+ * OKF-HTML readable text carries no markdown: the heading lines of the index as
+ * written, and one sentence per run of other non-blank lines; no line is read
+ * as a fence, comment, table, quote, break, definition or item.
+ */
+export function skeletonLines(index: SectionIndex, options: SkeletonOptions = {}): SkeletonLine[] {
+  if (typeof index !== "object" || index === null || typeof index.text !== "string") return [];
+  const lines = index.text.split("\n").map((line) => line.replace(/\r$/, ""));
+  const baseLine = Number.isInteger(index.firstLine) ? index.firstLine : 1;
+  const sections = Array.isArray(index.sections) ? index.sections : [];
+  const headings = new Set(
+    sections.filter((section) => section.level >= 1).map((section) => section.firstLine - baseLine),
+  );
+
+  const out: SkeletonLine[] = [];
+  let run: number[] = []; // the 0-based lines of the paragraph run being collected
+  const flush = (): void => {
+    if (run.length === 0) return;
+    const plain = run.map((i) => lines[i]!.trim()).join(" ");
+    const sentence = SENTENCE_END.exec(plain);
+    out.push({ text: sentence ? sentence[0] : plain, line: baseLine + run[0]! });
+    run = [];
+  };
+
+  if (options.html) {
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i]!;
+      if (line.trim().length === 0) {
+        flush();
+      } else if (headings.has(i)) {
+        flush();
+        out.push({ text: line.trim(), line: baseLine + i });
+      } else {
+        run.push(i);
+      }
+    }
+    flush();
+    return out;
+  }
+
+  const kinds: LineKind[] = [];
+  const indents: number[] = [];
+  let fence: { char: string; length: number } | undefined;
+  let comment = false;
+  let continuing = false;
+  /** A head of a list: the nearest line above that is neither blank nor a continuation is not an item, or is one indented less. */
+  const isHead = (i: number): boolean => {
+    let j = i - 1;
+    while (j >= 0 && (kinds[j] === "blank" || kinds[j] === "continuation")) j--;
+    return j < 0 || kinds[j] !== "item" || indents[j]! < indents[i]!;
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const marker = FENCE_LINE.exec(line);
+    let kind: LineKind = "other";
+    if (fence) {
+      // The block's fence lines and body lines yield nothing, to its closing fence.
+      if (closesFence(line, fence)) fence = undefined;
+    } else if (marker && !(marker[1]![0] === "`" && marker[2]!.includes("`"))) {
+      // Opens exactly what `maskCode` blanks: never a backtick fence whose info text has a backtick.
+      flush();
+      fence = { char: marker[1]![0]!, length: marker[1]!.length };
+      const next = lines[i + 1];
+      const lang = marker[2]!.trim().split(/\s+/)[0] || "code";
+      const first = next === undefined || closesFence(next, fence) ? "" : ` ${next.trim()}`;
+      out.push({ text: `${lang}:${first}`, line: baseLine + i });
+      continuing = false;
+    } else if (headings.has(i)) {
+      flush();
+      out.push({ text: line.trim(), line: baseLine + i });
+      continuing = false;
+    } else if (comment) {
+      if (line.includes("-->")) comment = false;
+    } else if (line.trimStart().startsWith("<!--")) {
+      flush();
+      comment = !line.includes("-->");
+      continuing = false;
+    } else if (line.trim().length === 0) {
+      kind = "blank";
+      flush();
+      continuing = false;
+    } else if (THEMATIC_BREAK.test(line) || REFERENCE_DEFINITION.test(line)) {
+      flush();
+      continuing = false;
+    } else if (line.trimStart().startsWith(">")) {
+      flush();
+      continuing = true;
+    } else if (LIST_ITEM.test(line)) {
+      const item = LIST_ITEM.exec(line)!;
+      flush();
+      kind = "item";
+      indents[i] = item[1]!.length;
+      if (isHead(i)) out.push({ text: item[3]!.trim(), line: baseLine + i });
+      continuing = true;
+    } else if (line.trimStart().startsWith("|")) {
+      // A table: only a header row (the next line a separator row) is kept; separator and body rows yield nothing.
+      flush();
+      if (lines[i + 1] !== undefined && SEPARATOR_ROW.test(lines[i + 1]!) && lines[i + 1]!.includes("-")) {
+        out.push({ text: line.trim(), line: baseLine + i });
+      }
+      continuing = false;
+    } else if (continuing) {
+      kind = "continuation";
+    } else {
+      run.push(i);
+    }
+    kinds[i] = kind;
+  }
+  flush();
+  return out;
+}
+
+/** Whether `line` closes `fence`, as `maskCode` reads it: the same character, at least as long, no info text. */
+function closesFence(line: string, fence: { char: string; length: number }): boolean {
+  const marker = FENCE_LINE.exec(line);
+  return marker !== null && marker[1]![0] === fence.char && marker[1]!.length >= fence.length && !marker[2]!.trim();
+}
+
 // --- internals -------------------------------------------------------------
 
 function base(firstLine: number): number {
@@ -296,7 +469,7 @@ function leadOf(lines: string[], masked: string[], from: number, to: number): st
 function dropMarkers(line: string): string {
   let text = line;
   for (;;) {
-    const next = text.replace(/^\s*(?:>|[-+*]|\d{1,9}[.)])\s+/, "");
+    const next = text.replace(LIST_MARKER, "");
     if (next === text) return text;
     text = next;
   }

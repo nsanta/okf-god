@@ -39,8 +39,24 @@ import {
   type Ontology,
 } from "./ontology.ts";
 import { GraphPopupComponent } from "./graph-popup.ts";
-import { limitText, readResource, SectionIndexCache } from "./reader.ts";
-import { findSection, sliceSection, truncate, type Section, type SectionLookup } from "./sections.ts";
+import { isHtmlPath } from "./htmlmeta.ts";
+import {
+  cutLines,
+  cutSection,
+  readResource,
+  resolveCap,
+  SectionIndexCache,
+  type EntryIndex,
+  type ReadView,
+} from "./reader.ts";
+import {
+  findSection,
+  sliceSection,
+  skeletonLines,
+  truncate,
+  type Section,
+  type SectionLookup,
+} from "./sections.ts";
 import { EXPORT_FILE_NAMES, EXPORT_FORMATS, exportGraph, type ExportFormat, type ExportInput } from "./export.ts";
 import { proposeScaffold, renderScaffold, type ScaffoldLink, type ScaffoldRequest } from "./scaffold.ts";
 import { isCurrent, replacementFor } from "./policy.ts";
@@ -91,7 +107,7 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
   let graphPromise: Promise<LinkGraph> | null = null;
   let ontologyPromise: Promise<Ontology> | null = null;
   let vocabularyPromise: Promise<Vocabulary> | null = null;
-  // Section indexes are read per entry, on demand (okf_read's outline and section views, okf_search's body scope), never at scan time.
+  // Section indexes are read per entry, on demand (every okf_read view but full, okf_search's body scope), never at scan time.
   const sectionIndexes = new SectionIndexCache();
   const usage = new UsageRegistry();
   // Native tool detection stashes catalog matches per tool call; `via` keeps
@@ -353,17 +369,26 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     name: "okf_read",
     label: "OKF Read",
     description:
-      "Read an OKF resource by path or unique name: its frontmatter summary (type, status, trust, staleness, replaced-by), its links, then the body; when truncated, the marker names the file to read the rest from.",
+      "Read an OKF resource by path or unique name: its frontmatter summary (type, status, trust, staleness, replaced-by), its links, then the view's text; a view that leaves text out ends with the okf_read call that gets the rest.",
     promptSnippet: "Load an OKF resource with trust/lifecycle signals and related links",
     parameters: Type.Object({
       path: Type.Optional(Type.String()),
       name: Type.Optional(Type.String()),
-      maxChars: Type.Optional(Type.Number({ description: "Body characters (default 20000)" })),
+      maxChars: Type.Optional(
+        Type.Number({ description: "Characters (default: 20000 full/outline/skeleton, 6000 auto, 12000 section)" }),
+      ),
+      maxTokens: Type.Optional(
+        Type.Number({ description: "Budget in tokens (characters ÷ 4); the smaller of it and maxChars applies" }),
+      ),
       links: Type.Optional(Type.Boolean({ description: "Include the Links: line" })),
       view: Type.Optional(
-        Type.Union([Type.Literal("full"), Type.Literal("outline"), Type.Literal("section")], {
-          description: "full (default): whole text; outline: one line per section; section: one section's slice",
-        }),
+        Type.Union(
+          [Type.Literal("auto"), Type.Literal("full"), Type.Literal("outline"), Type.Literal("skeleton"), Type.Literal("section")],
+          {
+            description:
+              "auto (default): outline plus the opening text; full: whole text; outline: one line per section; skeleton: headings, first sentences and list heads; section: one section's slice",
+          },
+        ),
       ),
       section: Type.Optional(
         Type.String({
@@ -375,7 +400,7 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
       try {
         const view = viewOf(params.view, params.section);
         if (view === "invalid") {
-          const error = `Unknown view "${params.view}" for okf_read: use "full", "outline" or "section".`;
+          const error = `Unknown view "${params.view}" for okf_read: use "auto", "full", "outline", "skeleton" or "section".`;
           return textResult(error, { error });
         }
         const resolved = await resolveEntry(params);
@@ -383,13 +408,13 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
           return textResult(resolved, { error: resolved });
         }
         const entry = resolved;
-        const maxChars = params.maxChars ?? undefined;
+        const cap = resolveCap(view, params.maxChars, params.maxTokens);
         // links: false omits the Links: line, so the graph is not requested at all.
         const withLinks = params.links !== false;
 
         if (view === "full") {
           const [read, graph, state] = await Promise.all([
-            readResource(entry, maxChars),
+            readResource(entry, cap),
             withLinks ? ensureGraph().catch(() => undefined) : undefined,
             ensureCatalog(),
           ]);
@@ -413,36 +438,36 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
           return textResult(text, readDetails(entry, read.truncated));
         }
 
-        // outline and section views: the lazy section index, one read per (re)build. Each
+        // auto, outline, skeleton and section views: the lazy section index, one read per (re)build. Each
         // books the text it returns against the whole file, as the full view does.
         const index = await sectionIndexes.get(entry);
-        const outline = outlineLines(index.sections);
         if (view === "section") {
           const found = findSection(index.sections, params.section);
           if (found.status !== "found") {
             // A miss carries the outline so the model self-corrects in one call; no usage.
             const error = sectionMiss(entry, params.section, found);
-            return textResult([error, "Outline:", ...outline.lines].join("\n"), { error });
+            return textResult([error, "Outline:", ...outlineLines(index.sections).lines].join("\n"), { error });
           }
-          const slice = limitText(sliceSection(index, found.section), entry.path, maxChars);
+          const slice = cutSection(sliceSection(index, found.section), found.section, cap);
           const text = `${sectionRange(found.section)}\n\n${slice.text}`;
           recordUsage([readUsage(entry, text, index.rawChars)], ctx);
           return textResult(text, readDetails(entry, slice.truncated));
         }
 
-        // The same header the full view prints (no Links: line when links: false), then one line per section.
+        // The same header the full view prints (no Links: line when links: false), then the view's
+        // own lines: bounded by the cap, and followed by a report when lines were left out.
         const [graph, state] = await Promise.all([
           withLinks ? ensureGraph().catch(() => undefined) : undefined,
           ensureCatalog(),
         ]);
-        const lines = readSummary(entry, index.data, state.entries);
+        const header = readSummary(entry, index.data, state.entries);
         if (graph) {
-          lines.push(linksSection(entry, graph));
+          header.push(linksSection(entry, graph));
         }
-        lines.push("", ...outline.lines);
-        const bounded = limitText(lines.join("\n"), entry.path, maxChars);
-        recordUsage([readUsage(entry, bounded.text, index.rawChars)], ctx);
-        return textResult(bounded.text, readDetails(entry, bounded.truncated || outline.dropped > 0));
+        const body = lineView(view, index, isHtmlPath(entry.path), cap);
+        const text = [header.join("\n"), ...body.parts].join("\n\n");
+        recordUsage([readUsage(entry, text, index.rawChars)], ctx);
+        return textResult(text, readDetails(entry, body.truncated));
       } catch (error) {
         warn(ctx, error);
         return textResult(
@@ -1481,12 +1506,12 @@ function countSources(value: unknown): number {
   return 0;
 }
 
-type ReadView = "full" | "outline" | "section";
+const READ_VIEWS: readonly string[] = ["auto", "full", "outline", "skeleton", "section"];
 
-/** The effective okf_read view: `view`, else `section` when one is given, else `full`; any other view string is invalid. */
+/** The effective okf_read view: `view`, else `section` when one is given, else `auto`; any other view string is invalid. */
 function viewOf(view: string | undefined, section: string | undefined): ReadView | "invalid" {
-  if (view === undefined) return section === undefined ? "full" : "section";
-  return view === "full" || view === "outline" || view === "section" ? view : "invalid";
+  if (view === undefined) return section === undefined ? "auto" : "section";
+  return READ_VIEWS.includes(view) ? (view as ReadView) : "invalid";
 }
 
 type SearchScope = "frontmatter" | "body";
@@ -1554,18 +1579,201 @@ function sectionRange(section: Section): string {
   return `${section.label} · L${section.firstLine}-${section.lastLine}`;
 }
 
+/** `<label> · L<first>-<last> · <chars> chars`: a section's address and size, as a report lists it. */
+function sectionSize(section: Section): string {
+  return `${sectionRange(section)} · ${section.chars} chars`;
+}
+
 /** One outline line per section: range, characters, then the lead unless it is empty. */
 function sectionLine(section: Section): string {
-  const range = `${sectionRange(section)} · ${section.chars} chars`;
-  return section.lead ? `${range} · ${section.lead}` : range;
+  return section.lead ? `${sectionSize(section)} · ${section.lead}` : sectionSize(section);
+}
+
+/** At most OUTLINE_CAP lines, then a last line naming how many were dropped. */
+function capped(lines: string[]): { lines: string[]; dropped: number } {
+  const shown = lines.slice(0, OUTLINE_CAP);
+  const dropped = lines.length - shown.length;
+  const unit = dropped === 1 ? "section" : "sections";
+  return { lines: dropped > 0 ? [...shown, `… and ${dropped} more ${unit}`] : shown, dropped };
 }
 
 /** The outline's lines in document order, capped at OUTLINE_CAP plus a last line naming how many were dropped. */
 function outlineLines(sections: Section[]): { lines: string[]; dropped: number } {
-  const shown = sections.slice(0, OUTLINE_CAP).map(sectionLine);
-  const dropped = sections.length - shown.length;
-  const unit = dropped === 1 ? "section" : "sections";
-  return { lines: dropped > 0 ? [...shown, `… and ${dropped} more ${unit}`] : shown, dropped };
+  return capped(sections.map(sectionLine));
+}
+
+const WHOLE_FILE_LINE = `For the whole document, call okf_read with view: "full".`;
+
+/**
+ * The report of a view that left lines out: its first line, then the sections
+ * left out — one line each, no lead, since the label is the exact `section`
+ * value to ask for; at most OUTLINE_CAP of them, then `… and N more sections` —
+ * then the closing line, which is always present. A section whose range
+ * contains `shownTo` (the cut's last kept line) says where its text stopped.
+ */
+function leftOutReport(first: string, sections: Section[], shownTo?: number): string[] {
+  return [
+    `[... ${first} ask for it with okf_read { section: "<label>" }:]`,
+    ...capped(
+      sections.map((section) =>
+        shownTo !== undefined && section.firstLine <= shownTo && shownTo < section.lastLine
+          ? `${sectionSize(section)} · shown to L${shownTo}`
+          : sectionSize(section),
+      ),
+    ).lines,
+    WHOLE_FILE_LINE,
+  ];
+}
+
+/** The report of a document without a heading whose body was cut: no section to ask for, so the budget or the full view. */
+function shortReport(leftChars: number, lastKept: number): string {
+  return `[... ${leftChars} characters left out after L${lastKept}. Call again with a larger maxTokens or maxChars, or with view: "full".]`;
+}
+
+/** The innermost section containing each of `lines`, distinct and in document order. */
+function innermostSections(sections: Section[], lines: number[]): Section[] {
+  const chosen = new Set<Section>();
+  for (const line of lines) {
+    const inner = sections
+      .filter((section) => section.firstLine <= line && line <= section.lastLine)
+      .reduce<Section | undefined>((deepest, section) => (!deepest || section.firstLine > deepest.firstLine ? section : deepest), undefined);
+    if (inner) chosen.add(inner);
+  }
+  return sections.filter((section) => chosen.has(section));
+}
+
+/** What a view includes of a body, and what it leaves out after its last kept line. */
+interface IncludedText {
+  /** The kept lines joined with newlines; empty when none is kept. */
+  text: string;
+  /** The last kept line, or the line before the kept range when none is kept. */
+  lastKept: number;
+  /** The sections ending after `lastKept`: those left out (none for a document without a heading). */
+  leftOut: Section[];
+  /** The length of the body's lines from the first non-blank one after `lastKept` to the end; 0 when none follows. */
+  leftChars: number;
+}
+
+/**
+ * The `outline`, `skeleton` and `auto` views after the header: the parts the
+ * result is made of, and whether anything was left out. Each view's own lines
+ * are cut by `cap` (whole lines), the header and the report sit outside it,
+ * and a cut ends the result with the report of what was dropped and the
+ * `okf_read` calls that get it.
+ */
+function lineView(
+  view: "outline" | "skeleton" | "auto",
+  index: EntryIndex,
+  html: boolean,
+  cap: number,
+): { parts: string[]; truncated: boolean } {
+  const outline = outlineLines(index.sections);
+  if (view === "outline") {
+    const kept = cutLines(outline.lines, cap);
+    const dropped = outline.lines.slice(kept.length);
+    return {
+      parts: [
+        ...(kept.length > 0 ? [kept.join("\n")] : []),
+        ...(dropped.length > 0
+          ? [
+              leftOutReport(
+                `${dropped.length} lines of the outline left out (${dropped.join("\n").length} characters). Each line below is a section whose lines were left out;`,
+                index.sections.slice(kept.length),
+              ).join("\n"),
+            ]
+          : []),
+      ],
+      truncated: dropped.length > 0 || outline.dropped > 0,
+    };
+  }
+  if (view === "skeleton") {
+    const lines = skeletonLines(index, { html });
+    const kept = cutLines(
+      lines.map((line) => line.text),
+      cap,
+    );
+    const dropped = lines.slice(kept.length);
+    return {
+      parts: [
+        ...(kept.length > 0 ? [kept.join("\n")] : []),
+        ...(dropped.length > 0
+          ? [
+              leftOutReport(
+                `${dropped.length} lines of the skeleton left out (${dropped.map((line) => line.text).join("\n").length} characters). Each line below is a section whose lines were left out;`,
+                innermostSections(index.sections, dropped.map((line) => line.line)),
+              ).join("\n"),
+            ]
+          : []),
+      ],
+      truncated: dropped.length > 0,
+    };
+  }
+  // auto: with a heading, the outline, then the opening text (the preamble and the first
+  // heading section) within the cap; without one, the body as the full view sends it, and no outline.
+  const heading = index.sections.some((section) => section.level >= 1);
+  const included = heading ? autoText(index, cap) : headingLessText(index, cap);
+  const report =
+    included.leftChars === 0
+      ? []
+      : [
+          included.leftOut.length > 0
+            ? leftOutReport(
+                `${included.leftChars} characters left out after L${included.lastKept}. Each line below is a section left out;`,
+                included.leftOut,
+                included.lastKept,
+              ).join("\n")
+            : shortReport(included.leftChars, included.lastKept),
+        ];
+  return {
+    parts: [...(heading ? [outline.lines.join("\n")] : []), ...(included.text ? [included.text] : []), ...report],
+    truncated: included.leftChars > 0 || outline.dropped > 0,
+  };
+}
+
+/** The length of `lines` from the first non-blank one at or after `from` to the end, joined with newlines; 0 when none is. */
+function leftOutChars(lines: string[], from: number): number {
+  const rest = lines.slice(from);
+  const first = rest.findIndex((line) => line.trim().length > 0);
+  return first === -1 ? 0 : rest.slice(first).join("\n").length;
+}
+
+/**
+ * The `auto` view's text in a document with a heading: the body's lines from
+ * the preamble's first line (else the first heading section's) to the first
+ * heading section's last line, nested lines included, kept whole and in order
+ * while they fit `cap`. The sections ending after the last kept line are left
+ * out; nothing left out means nothing follows it.
+ */
+function autoText(index: EntryIndex, cap: number): IncludedText {
+  const offset = index.firstLine - 1;
+  const lines = index.text.split("\n");
+  const heading = index.sections.find((section) => section.level >= 1)!;
+  const preamble = index.sections.find((section) => section.level === 0);
+  const from = (preamble ?? heading).firstLine - 1 - offset;
+  const kept = cutLines(lines.slice(from, heading.lastLine - offset), cap);
+  const lastKept = offset + from + kept.length; // file lines: the line before the range when nothing is kept
+  return {
+    text: kept.join("\n"),
+    lastKept,
+    leftOut: index.sections.filter((section) => section.lastLine > lastKept),
+    leftChars: leftOutChars(lines, from + kept.length),
+  };
+}
+
+/**
+ * The `auto` view's text in a document without a heading: the body as the full
+ * view sends it, whole when it fits `cap`, else kept line by line. A cut leaves
+ * out the rest of the body and no section.
+ */
+function headingLessText(index: EntryIndex, cap: number): IncludedText {
+  const lines = index.text.split("\n");
+  const kept = cutLines(lines, cap);
+  return {
+    text: kept.length === lines.length ? index.text : kept.join("\n"),
+    lastKept: index.firstLine + kept.length - 1,
+    leftOut: [],
+    leftChars: leftOutChars(lines, kept.length),
+  };
 }
 
 /** The one-line error of a section view that resolved to no single section. */
