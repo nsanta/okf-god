@@ -3,6 +3,8 @@
 ### Added
 
 - Benchmark: `--docs S|L` selects the fixture's document flavour (default `S`, unchanged); `--docs L` writes 6,000–30,000-character concept documents with the gold fact in an H3 whose titles do not reveal it, and every dry-run and live run writes `manifest.json` — the gold section per task (file, heading path, line range, chars) — beside `tasks.json`.
+- `okf_read` views over a lazy section index (`src/sections.ts`, `SectionIndexCache` in `src/reader.ts`): `view: "outline"` returns the summary and `Links:` header (that line follows the `links` switch) plus one line per heading section (label, file lines, chars, lead; capped at 100 lines); `view: "section"` (or `section` alone) returns one section's slice — a heading path such as `Usage > Options`, or a heading text unique in the document — and a miss returns the outline with the candidates. Markdown is split at ATX headings with a stack walk (an H3 belongs to its H2; a `(preamble)` section before the first heading; same-text siblings get `#2`), OKF-HTML at its `h1`–`h6`; line numbers are file lines, so they match pi's `read`. The index is built per entry from one read, only when a view asks for it, keyed by `{mtimeMs, size}`, and dropped by `/okf-reload`; sections never enter the catalog, the link graph or the vocabulary. With `view` unset the output is unchanged.
+- Declared size: `okf_read` grows by exactly its two new parameters (374 chars); the three declared tools measure 1,448 → 1,822 chars (≈362 → ≈456 tokens) per request, `okf_search` and `okf_list` unchanged. Pinned by a test.
 
 ### Changed
 
