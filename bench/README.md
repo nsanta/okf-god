@@ -19,6 +19,7 @@ these into the live runner.
 
 - `fact-qa`, `multi-hop`: the default plan (`--tasks` unset).
 - `typed-multihop`, `in-force`, `negative-control`: opt-in via `--tasks`. They are generated into a second bundle root, `typed/`, listed beside `docs/` in the workspace `.pi/okf.json`, so `docs/` and its invariants stay untouched. The gold of every negative-control task is the literal `not stated`.
+- Every `typed-multihop` chain asks for a metric that differs from the base metric of its own A concept: A's `# Facts` never states the chain's question, and the sentence `The <metric> of <A entity> is` occurs only in C (the gold) and in the decoy (a wrong value for the same question). `bench/test/fixtures.test.ts` checks both at S, M and L. The M and L `typed/` trees changed when this was fixed (S has no such chain and is byte-identical), so `typed-multihop` results recorded at M and L before it were read from an ill-posed suite.
 - The fixture tests cross-check the typed suites against `src/` itself: `neighborhood` follows `depends_on` to the gold, `isCurrent`/`replacementFor` resolve the retired pair, and the controls have no `supersedes` edge.
 
 ### Fixture flavours
