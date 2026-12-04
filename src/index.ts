@@ -39,7 +39,6 @@ import {
   type Ontology,
 } from "./ontology.ts";
 import { GraphPopupComponent } from "./graph-popup.ts";
-import { parseFrontmatter } from "./frontmatter.ts";
 import { readResource } from "./reader.ts";
 import { EXPORT_FILE_NAMES, EXPORT_FORMATS, exportGraph, type ExportFormat, type ExportInput } from "./export.ts";
 import { proposeScaffold, renderScaffold, type ScaffoldLink, type ScaffoldRequest } from "./scaffold.ts";
@@ -319,6 +318,7 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
       path: Type.Optional(Type.String({ description: "Exact resource file path (from okf_search)" })),
       name: Type.Optional(Type.String({ description: "Unique resource name (alternative to path)" })),
       maxChars: Type.Optional(Type.Number({ description: "Maximum characters of body content to return" })),
+      links: Type.Optional(Type.Boolean({ description: "Include the Links: line" })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       try {
@@ -327,9 +327,11 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
           return textResult(resolved, { error: resolved });
         }
         const entry = resolved;
+        // links: false omits the Links: line, so the graph is not requested at all.
+        const withLinks = params.links !== false;
         const [read, graph, state] = await Promise.all([
           readResource(entry, params.maxChars ?? undefined),
-          ensureGraph().catch(() => undefined),
+          withLinks ? ensureGraph().catch(() => undefined) : undefined,
           ensureCatalog(),
         ]);
 
@@ -344,11 +346,10 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
           ctx,
         );
 
-        // Frontmatter summary: re-parse from the (top of the) content; frontmatter
-        // sits at the top, so truncation does not affect it. Sources are not kept
-        // in the catalog, so their count is summarized here (§5.1).
-        const parsed = parseFrontmatter(read.text);
-        const data = parsed.ok ? parsed.data : {};
+        // Frontmatter summary, built from the reader's parse: the body goes out
+        // without its block, so this is the one place the block is read. Sources
+        // are not kept in the catalog, so their count is summarized here (§5.1).
+        const data = read.frontmatter?.ok ? read.frontmatter.data : {};
         const sourcesCount = countSources(data["sources"]);
 
         const status = `${entry.status ?? "stable"}${isCurrent(entry) ? "" : " (not current)"}`;
