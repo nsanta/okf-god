@@ -24,8 +24,8 @@
  * Outputs under --out: raw.jsonl (one record per run, flushed per run so
  * partial results survive a crash), raw.csv (same data, quoted), summary.md
  * (per arm x suite stats, two-arm delta table, honesty notes), plan.json
- * (resolved matrix), tasks.json (prompts + golds), workspace/ (fixture kept
- * for inspection).
+ * (resolved matrix), tasks.json (prompts + golds), manifest.json (the gold
+ * section per task), workspace/ (fixture kept for inspection).
  *
  * Zero new dependencies: node:child_process, node:fs, node:fs/promises,
  * node:path, node:url, and hand-parsed process.argv. Must stay
@@ -40,10 +40,12 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { chainCountFor, generateFixture, negativeControlCountFor, SIZE_CONCEPTS, supersededPairCountFor, typedChainCountFor } from "./lib/fixtures.ts";
+import { buildManifest } from "./lib/manifest.ts";
 import { buildTasks } from "./lib/tasks.ts";
 import { scoreRun } from "./lib/score.ts";
 import { parseEventStream } from "./lib/usage.ts";
 import type { DocsFlavour, FixtureSize } from "./lib/fixtures.ts";
+import type { Manifest } from "./lib/manifest.ts";
 import { ALL_SUITES, DEFAULT_SUITES, type Suite, type TaskSpec } from "./lib/tasks.ts";
 
 /** Repo root: parent of bench/ (this file lives at <repo>/bench/run.ts). */
@@ -878,6 +880,17 @@ async function main(argv: readonly string[]): Promise<number> {
     return 2;
   }
 
+  // The gold section of every task, read back from the generated files. A task
+  // that cannot be resolved fails the run before any plan, task or manifest file
+  // is written: a silent miss would be indistinguishable from a negative control.
+  let manifest: Manifest;
+  try {
+    manifest = buildManifest(spec, tasks);
+  } catch (err) {
+    console.error(`fatal: ${err instanceof Error ? err.message : String(err)}`);
+    return 2;
+  }
+
   const totalCells = tasks.length * opts.reps * opts.arms.length;
   const plan = {
     generatedAt: new Date().toISOString(),
@@ -907,6 +920,7 @@ async function main(argv: readonly string[]): Promise<number> {
     JSON.stringify({ tasks: plan.tasks }, null, 2) + "\n",
     "utf8",
   );
+  await writeFile(join(outDir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n", "utf8");
 
   const planInfo: PlanInfo = {
     size: opts.size,
