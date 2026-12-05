@@ -80,11 +80,9 @@ Relative paths resolve against cwd; `~` is expanded; missing roots are skipped s
 
 | Tool         | Parameters                                        | What it does                                                                                         |
 | ------------ | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `okf_search` | `query`, `kind?`, `current?`, `scope?` (`frontmatter` \| `body`) | Weighted ranking (tags ×3, name ×2.5, title ×2, description/section ×1), top 8, with trust/status. `scope: "body"` also scores each document's sections (heading path ×2, first sentence ×1; the best section's score is added to the entry's) and names that section on the line, `doc/usage-guide · stable · unverified › Usage > Options · L9-11 · score 3.0` — a heading path `okf_read` takes as `section`; a body hit needs the word in a heading or in a section's first sentence. |
-| `okf_read`   | `path`/`name?`, `view?` (`auto` (default) \| `full` \| `outline` \| `skeleton` \| `section`), `section?`, `maxChars?`/`maxTokens?` (one budget per view: 20,000 characters for `full`, `outline` and `skeleton`, 6,000 for `auto`, 12,000 for `section`; a token is 4 characters), `links?` (default true) | Resolves entry by exact path or unique name; returns the view's text with the OKF summary (type/status/trust/stale/sources) + `Links:` section (dropped with `links: false`); records usage. `view: "auto"` is the summary, the outline (one line per heading section: label, file lines, chars, lead) and the opening text — the preamble and the first heading section — within the budget; `view: "skeleton"` is the summary plus the document's skeleton (headings, first sentence per paragraph, list heads, `lang: first line` per code block, table header rows); `view: "full"` the whole body without its frontmatter block; `view: "outline"` the outline alone; `view: "section"` (or `section` alone) one section's slice only — a heading path such as `Usage > Options`, or a heading text unique in the document — and a miss returns the outline. Every view but `full` that leaves text out ends with a report naming the sections left out and the `okf_read` call that gets each. |
+| `okf` | `operation` (`search` \| `read` \| `list`); then, for `search`: `query`, `kind?`, `current?`, `scope?` (`frontmatter` \| `body`); for `read`: `path`/`name?`, `view?` (`auto` (default) \| `full` \| `outline` \| `skeleton` \| `section`), `section?`, `maxChars?`/`maxTokens?` (one budget per view: 20,000 characters for `full`, `outline` and `skeleton`, 6,000 for `auto`, 12,000 for `section`; a token is 4 characters), `links?` (default true); for `list`: `kind?` | The one declared tool: each operation reads only its own parameters. `search`: weighted ranking (tags ×3, name ×2.5, title ×2, description/section ×1), top 8, with trust/status. `scope: "body"` also scores each document's sections (heading path ×2, first sentence ×1; the best section's score is added to the entry's) and names that section on the line, `doc/usage-guide · stable · unverified › Usage > Options · L9-11 · score 3.0` — a heading path `okf { operation: "read", section: … }` takes; a body hit needs the word in a heading or in a section's first sentence. `read`: resolves the entry by exact path or unique name and returns the view's text with the OKF summary (type/status/trust/stale/sources) + `Links:` section (dropped with `links: false`); records usage. `view: "auto"` is the summary, the outline (one line per heading section: label, file lines, chars, lead) and the opening text — the preamble and the first heading section — within the budget; `view: "skeleton"` is the summary plus the document's skeleton (headings, first sentence per paragraph, list heads, `lang: first line` per code block, table header rows); `view: "full"` the whole body without its frontmatter block; `view: "outline"` the outline alone; `view: "section"` (or `section` alone) one section's slice only — a heading path such as `Usage > Options`, or a heading text unique in the document — and a miss returns the outline. Every view but `full` that leaves text out ends with a report naming the sections left out and the `okf` read call that gets each. `list`: compact table: name / kind / description (80 chars) / status. |
 | `okf_links` (deferred) | `path?`/`name?`, `direction?`, `type?` (predicate or `link`), `max?` (10) | Graph navigation: every edge with its predicate (path fields); `broken` and `not a concept` targets marked.                     |
-| `okf_list`   | `kind?`                                           | Compact table: name / kind / description (80 chars) / status.                                        |
-| `okf_map` (deferred) | `maxTokens?` (1500) | The bundle in one budgeted page (4 characters per token): a line per concept, `kind/name · status · trust · used N times this session` (an `okf_read` path), ranked by this session's usage, then link degree, then trust; then, with what remains of the budget, the heading outline of the top entries (each label an `okf_read` `section` value, at most 5 lines per entry); a last `truncated` line names what the budget left out and the call that gets more. Records no usage. |
+| `okf_map` (deferred) | `maxTokens?` (1500) | The bundle in one budgeted page (4 characters per token): a line per concept, `kind/name · status · trust · used N times this session` (an `okf { operation: "read" }` path), ranked by this session's usage, then link degree, then trust; then, with what remains of the budget, the heading outline of the top entries (each label that call's `section` value, at most 5 lines per entry); a last `truncated` line names what the budget left out and the call that gets more. Records no usage. |
 | `okf_schema` (deferred) | `type?`, `diagnostics?` | The map before searching: concept types with counts, predicates with carriers and observed from → to types, hubs, orphans, section tree. |
 | `okf_query` (deferred) | `from?`, `via?`, `direction?`, `depth?`, `current?`, `types?`, `max?`, `to?`, `impact?` | Traversal without reading bodies: a predicate-filtered neighborhood, the shortest chains between two concepts, what points at a concept, or the directory tree around it. |
 | `okf_scaffold` (deferred) | `title`, `type?`, `section?`, `root?`, `name?`, `format?`, `description?`, `tags?`, `links?`, `actor?`, `write?` | Proposes a new concept from the live bundle (path, slug, type like its neighbours; Markdown, or OKF-HTML on request) and renders its skeleton with honest provenance (`status: draft`, `generated.by/at`, no `verified`). Writes only on request, never overwrites; the body stays yours. |
@@ -94,9 +92,9 @@ Relative paths resolve against cwd; `~` is expanded; missing roots are skipped s
 `okf_map` orients in a whole bundle, and `okf_scaffold` and `okf_check` write documentation, so all six are
 not declared in every prompt. They
 stay registered and unchanged, but in a default session the system prompt does not name them and the
-model gets no hint that they exist. The three declared tools (`okf_search`, `okf_read`, `okf_list`) cost
-about 604 tokens per request (2,415 chars, pinned by a test; 1,822 before `okf_read`'s `maxTokens`, `auto` and
-`skeleton` and `okf_search`'s `scope`), against about 1,060 with six tools. To reach a
+model gets no hint that they exist. The one declared tool, `okf`, costs about 555 tokens per request (2,218
+chars, pinned by a test; 2,415, ≈ 604 tokens, as the three lookup tools it collapses, and 1,822 before their
+`maxTokens`, `auto`, `skeleton` and `scope` parameters), against about 1,060 with six tools. To reach a
 deferred tool:
 
 - `pi --tools +okf_links,+okf_schema,+okf_query` (likewise `+okf_map,+okf_scaffold,+okf_check`), or once in
@@ -110,19 +108,28 @@ deferred tool:
 - The slash commands always work without activation: `/okf-links`, `/okf-types`, `/okf-graph`,
   `/okf-check`.
 
-`okf_read` summarizes a document's frontmatter block once, in the header, and sends the body without
+**Hidden tools.** `okf_search`, `okf_read` and `okf_list` are registered but `hidden`: pi never declares
+them, and no activation reaches them (`--tools +name`, the `defaultTools` setting and an extension's
+`setActiveTools` ignore a hidden name), `tool_search` cannot find them and codemode cannot call them. The
+migration is `okf { operation: "search" | "read" | "list", … }`. They stay registered with their results
+unchanged — the reference the parity test compares `okf` against — so a later version that re-registers
+one as `direct` brings it back as it was, never pointing the model at `okf`.
+
+A read (`okf { operation: "read" }`) summarizes a document's frontmatter block once, in the header, and sends the body without
 the block; the budget counts that body: `maxChars`, or `maxTokens` counted as characters ÷ 4 (the
 smaller of the two when both are given), defaulting to the view's — 20,000 characters for `full`,
 `outline` and `skeleton`, 6,000 for `auto`, 12,000 for `section`. Only `view: "full"` ends a
 truncated body with the marker naming the file path, so the model can read the rest itself. The
 other views keep whole lines within the budget and end with a report of what was left out and the
-`okf_read` call that gets it: the sections left out, each with the exact `section` value to ask for,
-then `view: "full"` for the whole document (a section slice names how much of it is left and asks for
-a larger budget). `links: false` drops the `Links:` line.
+`okf` read call that gets it: the sections left out, each with the exact `section` value to ask for
+(`okf { operation: "read", section: "<label>" }`), then `okf { operation: "read", view: "full" }` for the
+whole document (a section slice names how much of it is left and asks for a larger budget). `links: false`
+drops the `Links:` line. A read whose path or name resolves to nothing names
+`okf { operation: "search" }` as the way to find resources.
 
-Lifecycle (OKF v0.3): `okf_read` names the replacement of a deprecated concept (`Replaced by:`),
+Lifecycle (OKF v0.3): the read operation names the replacement of a deprecated concept (`Replaced by:`),
 marks a status outside `stable`/`draft` as `(not current)`, and treats a `stale_after` it cannot
-parse as not fresh (`malformed`). `okf_search` with `current: true` leaves deprecated and unknown
+parse as not fresh (`malformed`). A search with `current: true` leaves deprecated and unknown
 statuses out.
 
 ## Commands
@@ -243,13 +250,16 @@ A `belowEditor` widget shows live counts, e.g. `OKF ▸ 2 skills · 1 doc · 1 a
 hidden when zero. Every usage event is appended to the session as a custom entry
 (`okf-god:usage`) and reconstructed on `session_start` from `ctx.sessionManager.getBranch()`.
 
-Usage sources (six): `okf_read` (tool), `skill_read` / `agent_read` / `doc_read` (native read-shaped
+Usage sources (six): `okf_read` (a read through `okf`'s read operation; the source keeps that name
+because it is a persisted session value, written by every entry before the three tools collapsed),
+`skill_read` / `agent_read` / `doc_read` (native read-shaped
 tool calls whose path matches a cataloged `SKILL.md`, agent file or doc), `bash_read` (cataloged files
 a bash-shaped command names) and `agent_spawn` (subagent-style tool calls naming a cataloged agent).
 Detection is defensive: unknown event shapes never throw.
 
 **Token ledger.** Every read is booked against the whole file it stands in for, as an estimate of
-characters ÷ 4: `okf_read` counts the complete text it returns (summary, `Links:` line, body — or, for
+characters ÷ 4: a read through `okf` (booked under the `okf_read` source) counts the complete text it
+returns (summary, `Links:` line, body — or, for
 its `auto`, `skeleton`, `outline` and `section` views, the opening text with its outline, the skeleton,
 the outline or the slice, report included) against the file as it sits on disk; a native or bash read is a whole-file read with `saved = 0`. A file's
 counterfactual is credited once per session — by the first call that surfaces it, at most 8 files
@@ -266,20 +276,20 @@ okf-god reads OKF v0.3 and keeps v0.2 bundles working through the §12.1 fallbac
 | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | §4.1 frontmatter fields           | `CatalogEntry.okfType/resource/staleAfter/generatedAt/supersededBy/trustTier`                                                                               |
 | §5.2–5.3 trust tiers              | `src/trust.ts`: `deriveTrustTier` counts only verifications at or after `generated.at`; every `verified` entry needs `by` and `at`; `team:` is non-human   |
-| §5.4 status & `superseded_by`     | `src/trust.ts` (`isCurrent`: `stable` and `draft` only), `src/policy.ts` (`replacementFor`); `okf_read` prints `Replaced by:` and marks other statuses `(not current)` |
+| §5.4 status & `superseded_by`     | `src/trust.ts` (`isCurrent`: `stable` and `draft` only), `src/policy.ts` (`replacementFor`); the `okf` read operation prints `Replaced by:` and marks other statuses `(not current)` |
 | §5.5 staleness                    | `stalenessState`: `none`, `fresh`, `stale`, or `malformed` (a present value that does not parse is never fresh)                                              |
 | §6 links and paths                | `src/graph.ts`: inline, full/collapsed/shortcut reference links to `.md` and `.html` concepts, `<angle>` destinations, percent-decoding; fenced code, inline code and images hold no links |
 | §6.2, §6.4 path fields            | `superseded_by`, `resource`, `computation`, `executor.resource`, `attester.resource`, `sources[].resource` become edges when they resolve; v0.2 bundles may fall back to the bundle root |
 | §3.1 reserved filenames           | `index.md` / `log.md` / `index.html` / `log.html` skipped at scan; a root `index.md` frontmatter is read as bundle metadata (§8.1)                           |
 | §8.1 bundle metadata              | `src/bundle.ts`: `okf_version`, `title`, `description`, `license` and extension keys of each scan root's `index.md` (or OKF-HTML `index.html`)             |
-| OKF-HTML v0.1 profile             | `src/htmlmeta.ts` (never-throw parser); `.html` scanning in `src/catalog.ts` (incl. `headings`); anchor-link graph + format-agnostic `/name` resolution in `src/graph.ts`; readable-text `okf_read` in `src/reader.ts`; heading search terms in `src/search.ts` ([docs/okf-html.html](docs/okf-html.html)) |
+| OKF-HTML v0.1 profile             | `src/htmlmeta.ts` (never-throw parser); `.html` scanning in `src/catalog.ts` (incl. `headings`); anchor-link graph + format-agnostic `/name` resolution in `src/graph.ts`; readable text for the `okf` read operation in `src/reader.ts`; heading search terms in `src/search.ts` ([docs/okf-html.html](docs/okf-html.html)) |
 | §11 permissive conformance        | no document is ever rejected; unknown keys/types ignored; a scalar list value is one item                                                                   |
 
 One deliberate deviation: a `.md` file without `type` is still indexed as a generic concept. OKF §3.2
 lets a consumer skip such files, but pi skills and agents never carry `type`, so okf-god keeps them
 and shows `type: unknown`.
 
-`sources` (§5.1) are not retained in the catalog (size); `okf_read` summarizes their count.
+`sources` (§5.1) are not retained in the catalog (size); the `okf` read operation summarizes their count.
 ## Development
 
 ```bash
