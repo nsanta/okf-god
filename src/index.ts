@@ -40,6 +40,7 @@ import {
 } from "./ontology.ts";
 import { GraphPopupComponent } from "./graph-popup.ts";
 import { isHtmlPath } from "./htmlmeta.ts";
+import { capped, describeEntry, mapBundle, sectionLine, sectionRange, sectionSize } from "./map.ts";
 import {
   cutLines,
   cutSection,
@@ -251,12 +252,6 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
 
   function textResult(text: string, details: unknown) {
     return { content: [{ type: "text" as const, text }], details };
-  }
-
-  function describeEntry(entry: CatalogEntry): string {
-    const signals: string[] = [entry.status ?? "stable"];
-    signals.push(entry.trustTier ?? "unverified");
-    return `${entry.kind}/${entry.name} · ${signals.join(" · ")}`;
   }
 
   /**
@@ -651,6 +646,48 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
         warn(ctx, error);
         return textResult(
           `okf_list failed: ${error instanceof Error ? error.message : String(error)}`,
+          { error: String(error) },
+        );
+      }
+    },
+  });
+
+  pi.registerTool({
+    name: "okf_map",
+    label: "OKF Map",
+    // Deferred: not declared until activated (--tools +okf_map, defaultTools, tool_search).
+    exposure: "deferred",
+    description:
+      "One budgeted page of the whole OKF bundle: a line per concept (`kind/name · status · trust · used N times this session`, " +
+      "an okf_read path), ranked by this session's usage, then link degree, then trust; then the heading outline of the " +
+      "top entries (each label is an okf_read `section` value); a last line names what the budget left out.",
+    promptSnippet: "See what an OKF bundle holds, ranked by what this session used",
+    parameters: Type.Object({
+      maxTokens: Type.Optional(
+        Type.Number({ description: "Budget in tokens for the whole page, 4 characters per token (default 1500)" }),
+      ),
+    }),
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      try {
+        const state = await ensureCatalog();
+        // Degrees are half the ranking: a failed graph build leaves every entry at 0, with a warning.
+        const graph = await ensureGraph().catch((error) => {
+          warn(ctx, error);
+          return undefined;
+        });
+        const { text, details } = await mapBundle({
+          entries: state.entries,
+          events: usage.events(),
+          degreeOf: (path) => graph?.neighbors(path).length ?? 0,
+          maxTokens: params.maxTokens,
+          sectionsOf: async (entry) => (await sectionIndexes.get(entry)).sections,
+        });
+        // No usage event and no ledger entry: the map must not lift its own ranking.
+        return textResult(text, details);
+      } catch (error) {
+        warn(ctx, error);
+        return textResult(
+          `okf_map failed: ${error instanceof Error ? error.message : String(error)}`,
           { error: String(error) },
         );
       }
@@ -1574,32 +1611,9 @@ function readSummary(
   return summary;
 }
 
-/** `<label> · L<first>-<last>`: the line a section view opens with. */
-function sectionRange(section: Section): string {
-  return `${section.label} · L${section.firstLine}-${section.lastLine}`;
-}
-
-/** `<label> · L<first>-<last> · <chars> chars`: a section's address and size, as a report lists it. */
-function sectionSize(section: Section): string {
-  return `${sectionRange(section)} · ${section.chars} chars`;
-}
-
-/** One outline line per section: range, characters, then the lead unless it is empty. */
-function sectionLine(section: Section): string {
-  return section.lead ? `${sectionSize(section)} · ${section.lead}` : sectionSize(section);
-}
-
-/** At most OUTLINE_CAP lines, then a last line naming how many were dropped. */
-function capped(lines: string[]): { lines: string[]; dropped: number } {
-  const shown = lines.slice(0, OUTLINE_CAP);
-  const dropped = lines.length - shown.length;
-  const unit = dropped === 1 ? "section" : "sections";
-  return { lines: dropped > 0 ? [...shown, `… and ${dropped} more ${unit}`] : shown, dropped };
-}
-
 /** The outline's lines in document order, capped at OUTLINE_CAP plus a last line naming how many were dropped. */
 function outlineLines(sections: Section[]): { lines: string[]; dropped: number } {
-  return capped(sections.map(sectionLine));
+  return capped(sections.map(sectionLine), OUTLINE_CAP);
 }
 
 const WHOLE_FILE_LINE = `For the whole document, call okf_read with view: "full".`;
@@ -1620,6 +1634,7 @@ function leftOutReport(first: string, sections: Section[], shownTo?: number): st
           ? `${sectionSize(section)} · shown to L${shownTo}`
           : sectionSize(section),
       ),
+      OUTLINE_CAP,
     ).lines,
     WHOLE_FILE_LINE,
   ];

@@ -84,21 +84,23 @@ Relative paths resolve against cwd; `~` is expanded; missing roots are skipped s
 | `okf_read`   | `path`/`name?`, `view?` (`auto` (default) \| `full` \| `outline` \| `skeleton` \| `section`), `section?`, `maxChars?`/`maxTokens?` (one budget per view: 20,000 characters for `full`, `outline` and `skeleton`, 6,000 for `auto`, 12,000 for `section`; a token is 4 characters), `links?` (default true) | Resolves entry by exact path or unique name; returns the view's text with the OKF summary (type/status/trust/stale/sources) + `Links:` section (dropped with `links: false`); records usage. `view: "auto"` is the summary, the outline (one line per heading section: label, file lines, chars, lead) and the opening text — the preamble and the first heading section — within the budget; `view: "skeleton"` is the summary plus the document's skeleton (headings, first sentence per paragraph, list heads, `lang: first line` per code block, table header rows); `view: "full"` the whole body without its frontmatter block; `view: "outline"` the outline alone; `view: "section"` (or `section` alone) one section's slice only — a heading path such as `Usage > Options`, or a heading text unique in the document — and a miss returns the outline. Every view but `full` that leaves text out ends with a report naming the sections left out and the `okf_read` call that gets each. |
 | `okf_links` (deferred) | `path?`/`name?`, `direction?`, `type?` (predicate or `link`), `max?` (10) | Graph navigation: every edge with its predicate (path fields); `broken` and `not a concept` targets marked.                     |
 | `okf_list`   | `kind?`                                           | Compact table: name / kind / description (80 chars) / status.                                        |
+| `okf_map` (deferred) | `maxTokens?` (1500) | The bundle in one budgeted page (4 characters per token): a line per concept, `kind/name · status · trust · used N times this session` (an `okf_read` path), ranked by this session's usage, then link degree, then trust; then, with what remains of the budget, the heading outline of the top entries (each label an `okf_read` `section` value, at most 5 lines per entry); a last `truncated` line names what the budget left out and the call that gets more. Records no usage. |
 | `okf_schema` (deferred) | `type?`, `diagnostics?` | The map before searching: concept types with counts, predicates with carriers and observed from → to types, hubs, orphans, section tree. |
 | `okf_query` (deferred) | `from?`, `via?`, `direction?`, `depth?`, `current?`, `types?`, `max?`, `to?`, `impact?` | Traversal without reading bodies: a predicate-filtered neighborhood, the shortest chains between two concepts, what points at a concept, or the directory tree around it. |
 | `okf_scaffold` (deferred) | `title`, `type?`, `section?`, `root?`, `name?`, `format?`, `description?`, `tags?`, `links?`, `actor?`, `write?` | Proposes a new concept from the live bundle (path, slug, type like its neighbours; Markdown, or OKF-HTML on request) and renders its skeleton with honest provenance (`status: draft`, `generated.by/at`, no `verified`). Writes only on request, never overwrites; the body stays yours. |
 | `okf_check` (deferred) | `path` | The gate before a draft enters the bundle: required type, provenance, lifecycle values, links, predicates, name shadowing. Advisory; nothing is modified. |
 
-**Deferred tools.** `okf_links`, `okf_schema` and `okf_query` navigate the typed link graph, and
-`okf_scaffold` and `okf_check` write documentation, so all five are not declared in every prompt. They
+**Deferred tools.** `okf_links`, `okf_schema` and `okf_query` navigate the typed link graph,
+`okf_map` orients in a whole bundle, and `okf_scaffold` and `okf_check` write documentation, so all six are
+not declared in every prompt. They
 stay registered and unchanged, but in a default session the system prompt does not name them and the
 model gets no hint that they exist. The three declared tools (`okf_search`, `okf_read`, `okf_list`) cost
 about 604 tokens per request (2,415 chars, pinned by a test; 1,822 before `okf_read`'s `maxTokens`, `auto` and
 `skeleton` and `okf_search`'s `scope`), against about 1,060 with six tools. To reach a
 deferred tool:
 
-- `pi --tools +okf_links,+okf_schema,+okf_query` (likewise `+okf_scaffold,+okf_check`), or once in
-  settings (`"defaultTools": ["+okf_links", "+okf_schema", "+okf_query"]`).
+- `pi --tools +okf_links,+okf_schema,+okf_query` (likewise `+okf_map,+okf_scaffold,+okf_check`), or once in
+  settings (`"defaultTools": ["+okf_links", "+okf_schema", "+okf_query", "+okf_map"]`).
 - `tool_search`, pi's built-in tool that ranks the tools that are not declared and makes the matches
   active for the next call. It is off by default: turn it on with `pi --tools +tool_search` or
   `"defaultTools": ["+tool_search"]`.
