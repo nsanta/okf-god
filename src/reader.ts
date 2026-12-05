@@ -101,8 +101,8 @@ export const VIEW_MAX_CHARS: Readonly<Record<ReadView, number>> = {
   section: 12000,
 };
 
-/** A usable bound: a finite number > 0. */
-function isBound(value: unknown): value is number {
+/** A usable bound: a finite number > 0. The rule `resolveCap` and `okf_map`'s budget share (`mapCap` in `src/map.ts`). */
+export function isBound(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
 
