@@ -62,7 +62,7 @@ import { EXPORT_FILE_NAMES, EXPORT_FORMATS, exportGraph, type ExportFormat, type
 import { proposeScaffold, renderScaffold, type ScaffoldLink, type ScaffoldRequest } from "./scaffold.ts";
 import { isCurrent, replacementFor } from "./policy.ts";
 import { configExclude, loadConfig, resolveRoots, type OkfConfig } from "./roots.ts";
-import { resolveCatalogEntry } from "./resolve.ts";
+import { resolveCatalogEntry, OKF_SEARCH_CALL } from "./resolve.ts";
 import { searchEntries, tokenize, type SectionMap } from "./search.ts";
 import {
   impact,
@@ -235,14 +235,15 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
 
   // --- resolution helpers -------------------------------------------------
 
-  async function resolveEntry(query: {
-    path?: string;
-    name?: string;
-  }): Promise<CatalogEntry | string> {
+  async function resolveEntry(
+    query: { path?: string; name?: string },
+    hints: LookupHints,
+  ): Promise<CatalogEntry | string> {
     const state = await ensureCatalog();
     // resolveCatalogEntry implements the full path ladder (absolute, display
-    // form kind/name, root-relative suffix) plus the historical name fallbacks.
-    const resolved = resolveCatalogEntry(state.entries, query);
+    // form kind/name, root-relative suffix) plus the historical name fallbacks;
+    // its not-found messages name the calling tool's search call.
+    const resolved = resolveCatalogEntry(state.entries, query, { searchCall: hints.search });
     return "error" in resolved ? resolved.error : resolved;
   }
 
@@ -300,8 +301,124 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
   }
 
   pi.registerTool({
+    name: "okf",
+    label: "OKF",
+    description:
+      "The OKF catalog in one tool: search ranks it by keyword; read loads a resource by path or name with its frontmatter summary " +
+      "and links, then the view's text, ending with a report of what was left out and the okf calls that get it; list tabulates it. " +
+      "Each operation reads only its own parameters.",
+    promptSnippet: "Search, read and list OKF resources",
+    promptGuidelines: ['okf { operation: "search" } to discover, okf { operation: "read" } to load.'],
+    parameters: Type.Object({
+      operation: Type.Union([Type.Literal("search"), Type.Literal("read"), Type.Literal("list")], {
+        description:
+          "search: query, kind, current, scope; read: path, name, view, section, maxChars, maxTokens, links; list: kind",
+      }),
+      query: Type.Optional(Type.String()),
+      kind: Type.Optional(kindSchema),
+      current: Type.Optional(
+        Type.Boolean({ description: "Leaves out deprecated and unknown statuses" }),
+      ),
+      scope: Type.Optional(
+        Type.Union([Type.Literal("frontmatter"), Type.Literal("body")], {
+          description:
+            "frontmatter (default): catalog fields only; body: also matches section headings and first sentences, and names the best section with its lines",
+        }),
+      ),
+      path: Type.Optional(Type.String()),
+      name: Type.Optional(Type.String({ description: "Unique resource name, alternative to path" })),
+      maxChars: Type.Optional(
+        Type.Number({ description: "Characters (default: 20000 full/outline/skeleton, 6000 auto, 12000 section)" }),
+      ),
+      maxTokens: Type.Optional(
+        Type.Number({ description: "Budget in tokens (characters ÷ 4); the smaller of it and maxChars applies" }),
+      ),
+      links: Type.Optional(Type.Boolean({ description: "Include the Links: line" })),
+      view: Type.Optional(
+        Type.Union(
+          [Type.Literal("auto"), Type.Literal("full"), Type.Literal("outline"), Type.Literal("skeleton"), Type.Literal("section")],
+          {
+            description:
+              "auto (default): outline plus the opening text; full: whole text; outline: one line per section; skeleton: headings, first sentences and list heads; section: one section's slice",
+          },
+        ),
+      ),
+      section: Type.Optional(
+        Type.String({
+          description: "Heading path (\"Usage > Options\") or a heading text unique in the document; selects the section view",
+        }),
+      ),
+    }),
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      // A direct call carries no schema validation: the operation is read loosely, and
+      // the three dispatch errors are answered before any scan.
+      const { operation } = params as { operation?: unknown };
+      if (operation === undefined) {
+        const error = 'okf needs an operation: "search", "read" or "list".';
+        return textResult(error, { error });
+      }
+      if (operation === "search") {
+        if (params.query === undefined) {
+          const error = 'okf { operation: "search" } needs a query.';
+          return textResult(error, { error });
+        }
+        return searchView({ ...params, query: params.query }, ctx, OKF_HINTS);
+      }
+      if (operation === "read") return readView(params, ctx, OKF_HINTS);
+      if (operation === "list") return listView(params, ctx, OKF_HINTS);
+      const error = `Unknown operation "${String(operation)}" for okf: use "search", "read" or "list".`;
+      return textResult(error, { error });
+    },
+  });
+
+  /** `okf_search` and `okf { operation: "search" }`: one search; the error names the calling tool's call. */
+  async function searchView(params: SearchParams, ctx: ExtensionContext, hints: LookupHints): Promise<TextResult> {
+    try {
+      const scope = scopeOf(params.scope);
+      if (scope === "invalid") {
+        const error = `Unknown scope "${params.scope}" for ${hints.search}: use "frontmatter" or "body".`;
+        return textResult(error, { error });
+      }
+      const state = await ensureCatalog();
+      const pool = params.current ? state.entries.filter(isCurrent) : state.entries;
+      // The body scope adds each entry's best section, read through the memo;
+      // the default never asks for an index, so no body is read.
+      const matches = searchEntries(pool, params.query, {
+        kind: params.kind,
+        sections: scope === "body" ? await poolSections(pool, params.query, params.kind) : undefined,
+      });
+      if (matches.length === 0) {
+        return textResult(`No OKF resources match "${params.query}".`, { results: [] });
+      }
+      const lines = matches.map((match, index) => {
+        const desc = match.entry.description
+          ? ` — ${truncate(match.entry.description, 100)}`
+          : "";
+        const section = match.section ? ` › ${sectionRange(match.section)}` : "";
+        return `${index + 1}. ${describeEntry(match.entry)}${section} · score ${match.score.toFixed(1)}${desc}`;
+      });
+      const header = `OKF search "${params.query}"${params.kind ? ` (${params.kind}s only)` : ""}${params.current ? " (current only)" : ""}${scope === "body" ? " (scope: body)" : ""} — ${matches.length} match${matches.length === 1 ? "" : "es"}:`;
+      return textResult([header, ...lines].join("\n"), {
+        results: matches.map((match) => ({
+          kind: match.entry.kind,
+          name: match.entry.name,
+          path: match.entry.path,
+        })),
+      });
+    } catch (error) {
+      warn(ctx, error);
+      return textResult(
+        `${hints.search} failed: ${error instanceof Error ? error.message : String(error)}`,
+        { results: [] },
+      );
+    }
+  }
+
+  pi.registerTool({
     name: "okf_search",
     label: "OKF Search",
+    // Hidden: registered but unreachable, the declared lookup being `okf`. Unchanged, so un-hiding it brings it back as it was.
+    exposure: "hidden",
     description:
       "Keyword search over the OKF catalog (skills, docs, agents): the top 8 matches with status and trust signals. `current: true` leaves out deprecated and unknown statuses.",
     promptSnippet: "Search the OKF catalog before reading resources",
@@ -318,51 +435,97 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
       ),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-      try {
-        const scope = scopeOf(params.scope);
-        if (scope === "invalid") {
-          const error = `Unknown scope "${params.scope}" for okf_search: use "frontmatter" or "body".`;
-          return textResult(error, { error });
-        }
-        const state = await ensureCatalog();
-        const pool = params.current ? state.entries.filter(isCurrent) : state.entries;
-        // The body scope adds each entry's best section, read through the memo;
-        // the default never asks for an index, so no body is read.
-        const matches = searchEntries(pool, params.query, {
-          kind: params.kind,
-          sections: scope === "body" ? await poolSections(pool, params.query, params.kind) : undefined,
-        });
-        if (matches.length === 0) {
-          return textResult(`No OKF resources match "${params.query}".`, { results: [] });
-        }
-        const lines = matches.map((match, index) => {
-          const desc = match.entry.description
-            ? ` — ${truncate(match.entry.description, 100)}`
-            : "";
-          const section = match.section ? ` › ${sectionRange(match.section)}` : "";
-          return `${index + 1}. ${describeEntry(match.entry)}${section} · score ${match.score.toFixed(1)}${desc}`;
-        });
-        const header = `OKF search "${params.query}"${params.kind ? ` (${params.kind}s only)` : ""}${params.current ? " (current only)" : ""}${scope === "body" ? " (scope: body)" : ""} — ${matches.length} match${matches.length === 1 ? "" : "es"}:`;
-        return textResult([header, ...lines].join("\n"), {
-          results: matches.map((match) => ({
-            kind: match.entry.kind,
-            name: match.entry.name,
-            path: match.entry.path,
-          })),
-        });
-      } catch (error) {
-        warn(ctx, error);
-        return textResult(
-          `okf_search failed: ${error instanceof Error ? error.message : String(error)}`,
-          { results: [] },
-        );
-      }
+      return searchView(params, ctx, HIDDEN_HINTS);
     },
   });
+
+  /** `okf_read` and `okf { operation: "read" }`: one read; every hint and error names the calling tool's call. */
+  async function readView(params: ReadParams, ctx: ExtensionContext, hints: LookupHints): Promise<TextResult> {
+    try {
+      const view = viewOf(params.view, params.section);
+      if (view === "invalid") {
+        const error = `Unknown view "${params.view}" for ${hints.read}: use "auto", "full", "outline", "skeleton" or "section".`;
+        return textResult(error, { error });
+      }
+      const resolved = await resolveEntry(params, hints);
+      if (typeof resolved === "string") {
+        return textResult(resolved, { error: resolved });
+      }
+      const entry = resolved;
+      const cap = resolveCap(view, params.maxChars, params.maxTokens);
+      // links: false omits the Links: line, so the graph is not requested at all.
+      const withLinks = params.links !== false;
+
+      if (view === "full") {
+        const [read, graph, state] = await Promise.all([
+          readResource(entry, cap),
+          withLinks ? ensureGraph().catch(() => undefined) : undefined,
+          ensureCatalog(),
+        ]);
+
+        // Frontmatter summary, built from the reader's parse: the body goes out
+        // without its block, so this is the one place the block is read.
+        const lines = readSummary(
+          entry,
+          read.frontmatter?.ok ? read.frontmatter.data : {},
+          state.entries,
+        );
+        if (graph) {
+          lines.push(linksSection(entry, graph));
+        }
+        lines.push("", read.text);
+        const text = lines.join("\n");
+        // The ledger measures the text this call returns, so the read is recorded
+        // once that text is assembled: what stands in for the file against the
+        // whole file, from the one read the reader already made.
+        recordUsage([readUsage(entry, text, read.rawChars)], ctx);
+        return textResult(text, readDetails(entry, read.truncated));
+      }
+
+      // auto, outline, skeleton and section views: the lazy section index, one read per (re)build. Each
+      // books the text it returns against the whole file, as the full view does.
+      const index = await sectionIndexes.get(entry);
+      if (view === "section") {
+        const found = findSection(index.sections, params.section);
+        if (found.status !== "found") {
+          // A miss carries the outline so the model self-corrects in one call; no usage.
+          const error = sectionMiss(entry, params.section, found);
+          return textResult([error, "Outline:", ...outlineLines(index.sections).lines].join("\n"), { error });
+        }
+        const slice = cutSection(sliceSection(index, found.section), found.section, cap);
+        const text = `${sectionRange(found.section)}\n\n${slice.text}`;
+        recordUsage([readUsage(entry, text, index.rawChars)], ctx);
+        return textResult(text, readDetails(entry, slice.truncated));
+      }
+
+      // The same header the full view prints (no Links: line when links: false), then the view's
+      // own lines: bounded by the cap, and followed by a report when lines were left out.
+      const [graph, state] = await Promise.all([
+        withLinks ? ensureGraph().catch(() => undefined) : undefined,
+        ensureCatalog(),
+      ]);
+      const header = readSummary(entry, index.data, state.entries);
+      if (graph) {
+        header.push(linksSection(entry, graph));
+      }
+      const body = lineView(view, index, isHtmlPath(entry.path), cap, hints);
+      const text = [header.join("\n"), ...body.parts].join("\n\n");
+      recordUsage([readUsage(entry, text, index.rawChars)], ctx);
+      return textResult(text, readDetails(entry, body.truncated));
+    } catch (error) {
+      warn(ctx, error);
+      return textResult(
+        `${hints.read} failed: ${error instanceof Error ? error.message : String(error)}`,
+        { error: String(error) },
+      );
+    }
+  }
 
   pi.registerTool({
     name: "okf_read",
     label: "OKF Read",
+    // Hidden: registered but unreachable, the declared lookup being `okf`. Unchanged, so un-hiding it brings it back as it was.
+    exposure: "hidden",
     description:
       "Read an OKF resource by path or unique name: its frontmatter summary (type, status, trust, staleness, replaced-by), its links, then the view's text; a view that leaves text out ends with the okf_read call that gets the rest.",
     promptSnippet: "Load an OKF resource with trust/lifecycle signals and related links",
@@ -392,84 +555,7 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
       ),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-      try {
-        const view = viewOf(params.view, params.section);
-        if (view === "invalid") {
-          const error = `Unknown view "${params.view}" for okf_read: use "auto", "full", "outline", "skeleton" or "section".`;
-          return textResult(error, { error });
-        }
-        const resolved = await resolveEntry(params);
-        if (typeof resolved === "string") {
-          return textResult(resolved, { error: resolved });
-        }
-        const entry = resolved;
-        const cap = resolveCap(view, params.maxChars, params.maxTokens);
-        // links: false omits the Links: line, so the graph is not requested at all.
-        const withLinks = params.links !== false;
-
-        if (view === "full") {
-          const [read, graph, state] = await Promise.all([
-            readResource(entry, cap),
-            withLinks ? ensureGraph().catch(() => undefined) : undefined,
-            ensureCatalog(),
-          ]);
-
-          // Frontmatter summary, built from the reader's parse: the body goes out
-          // without its block, so this is the one place the block is read.
-          const lines = readSummary(
-            entry,
-            read.frontmatter?.ok ? read.frontmatter.data : {},
-            state.entries,
-          );
-          if (graph) {
-            lines.push(linksSection(entry, graph));
-          }
-          lines.push("", read.text);
-          const text = lines.join("\n");
-          // The ledger measures the text this call returns, so the read is recorded
-          // once that text is assembled: what stands in for the file against the
-          // whole file, from the one read the reader already made.
-          recordUsage([readUsage(entry, text, read.rawChars)], ctx);
-          return textResult(text, readDetails(entry, read.truncated));
-        }
-
-        // auto, outline, skeleton and section views: the lazy section index, one read per (re)build. Each
-        // books the text it returns against the whole file, as the full view does.
-        const index = await sectionIndexes.get(entry);
-        if (view === "section") {
-          const found = findSection(index.sections, params.section);
-          if (found.status !== "found") {
-            // A miss carries the outline so the model self-corrects in one call; no usage.
-            const error = sectionMiss(entry, params.section, found);
-            return textResult([error, "Outline:", ...outlineLines(index.sections).lines].join("\n"), { error });
-          }
-          const slice = cutSection(sliceSection(index, found.section), found.section, cap);
-          const text = `${sectionRange(found.section)}\n\n${slice.text}`;
-          recordUsage([readUsage(entry, text, index.rawChars)], ctx);
-          return textResult(text, readDetails(entry, slice.truncated));
-        }
-
-        // The same header the full view prints (no Links: line when links: false), then the view's
-        // own lines: bounded by the cap, and followed by a report when lines were left out.
-        const [graph, state] = await Promise.all([
-          withLinks ? ensureGraph().catch(() => undefined) : undefined,
-          ensureCatalog(),
-        ]);
-        const header = readSummary(entry, index.data, state.entries);
-        if (graph) {
-          header.push(linksSection(entry, graph));
-        }
-        const body = lineView(view, index, isHtmlPath(entry.path), cap);
-        const text = [header.join("\n"), ...body.parts].join("\n\n");
-        recordUsage([readUsage(entry, text, index.rawChars)], ctx);
-        return textResult(text, readDetails(entry, body.truncated));
-      } catch (error) {
-        warn(ctx, error);
-        return textResult(
-          `okf_read failed: ${error instanceof Error ? error.message : String(error)}`,
-          { error: String(error) },
-        );
-      }
+      return readView(params, ctx, HIDDEN_HINTS);
     },
   });
 
@@ -548,7 +634,8 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       try {
-        const resolved = await resolveEntry(params);
+        // A reachable tool sends the model to the declared lookup, never to a hidden one.
+        const resolved = await resolveEntry(params, OKF_HINTS);
         if (typeof resolved === "string") {
           return textResult(resolved, { error: resolved });
         }
@@ -607,9 +694,47 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     },
   });
 
+  /** `okf_list` and `okf { operation: "list" }`: one table; the failure prefix names the calling tool's call. */
+  async function listView(params: ListParams, ctx: ExtensionContext, hints: LookupHints): Promise<TextResult> {
+    try {
+      const state = await ensureCatalog();
+      const entries = params.kind
+        ? state.entries.filter((entry) => entry.kind === params.kind)
+        : state.entries;
+      if (entries.length === 0) {
+        return textResult("The OKF catalog is empty for this selection.", { count: 0 });
+      }
+      const lines = entries.slice(0, 50).map((entry) => {
+        const desc = truncate(entry.description, LIST_DESCRIPTION_WIDTH);
+        return `${entry.name} (${entry.kind}) · ${entry.status ?? "stable"} — ${desc}`;
+      });
+      if (entries.length > 50) lines.push(`… and ${entries.length - 50} more`);
+      return textResult(
+        [
+          `OKF catalog — ${entries.length} resource${entries.length === 1 ? "" : "s"}:`,
+          ...lines,
+        ].join("\n"),
+        {
+          count: entries.length,
+          entries: entries
+            .slice(0, 50)
+            .map((entry) => ({ kind: entry.kind, name: entry.name, path: entry.path })),
+        },
+      );
+    } catch (error) {
+      warn(ctx, error);
+      return textResult(
+        `${hints.list} failed: ${error instanceof Error ? error.message : String(error)}`,
+        { error: String(error) },
+      );
+    }
+  }
+
   pi.registerTool({
     name: "okf_list",
     label: "OKF List",
+    // Hidden: registered but unreachable, the declared lookup being `okf`. Unchanged, so un-hiding it brings it back as it was.
+    exposure: "hidden",
     description:
       "Compact table of the cataloged OKF resources (optionally one kind) with status; at most 50 rows.",
     promptSnippet: "List available OKF skills, docs, and agents",
@@ -617,38 +742,7 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
       kind: Type.Optional(kindSchema),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-      try {
-        const state = await ensureCatalog();
-        const entries = params.kind
-          ? state.entries.filter((entry) => entry.kind === params.kind)
-          : state.entries;
-        if (entries.length === 0) {
-          return textResult("The OKF catalog is empty for this selection.", { count: 0 });
-        }
-        const lines = entries.slice(0, 50).map((entry) => {
-          const desc = truncate(entry.description, LIST_DESCRIPTION_WIDTH);
-          return `${entry.name} (${entry.kind}) · ${entry.status ?? "stable"} — ${desc}`;
-        });
-        if (entries.length > 50) lines.push(`… and ${entries.length - 50} more`);
-        return textResult(
-          [
-            `OKF catalog — ${entries.length} resource${entries.length === 1 ? "" : "s"}:`,
-            ...lines,
-          ].join("\n"),
-          {
-            count: entries.length,
-            entries: entries
-              .slice(0, 50)
-              .map((entry) => ({ kind: entry.kind, name: entry.name, path: entry.path })),
-          },
-        );
-      } catch (error) {
-        warn(ctx, error);
-        return textResult(
-          `okf_list failed: ${error instanceof Error ? error.message : String(error)}`,
-          { error: String(error) },
-        );
-      }
+      return listView(params, ctx, HIDDEN_HINTS);
     },
   });
 
@@ -659,8 +753,8 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     exposure: "deferred",
     description:
       "One budgeted page of the whole OKF bundle: a line per concept (`kind/name · status · trust · used N times this session`, " +
-      "an okf_read path), ranked by this session's usage, then link degree, then trust; then the heading outline of the " +
-      "top entries (each label is an okf_read `section` value); a last line names what the budget left out.",
+      "an okf { operation: \"read\" } path), ranked by this session's usage, then link degree, then trust; then the heading outline of the " +
+      "top entries (each label is that call's `section` value); a last line names what the budget left out.",
     promptSnippet: "See what an OKF bundle holds, ranked by what this session used",
     parameters: Type.Object({
       maxTokens: Type.Optional(
@@ -1390,7 +1484,7 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
       const input = (event.input ?? {}) as Record<string, unknown>;
 
       // Agent spawns: subagent-ish tools carrying an agent name parameter.
-      if (/subagent|agent/i.test(event.toolName) && event.toolName !== "okf_read") {
+      if (/subagent|agent/i.test(event.toolName)) {
         const agentName = typeof input["agent"] === "string" ? input["agent"].trim() : "";
         if (agentName) {
           try {
@@ -1430,11 +1524,9 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
       }
 
       // Read-shaped tools reading a cataloged skill, doc, or agent file. Awaited so
-      // pendingReads is settled before the matching tool_result can fire.
-      if (
-        event.toolName === "read" ||
-        (/read/i.test(event.toolName) && event.toolName !== "okf_read")
-      ) {
+      // pendingReads is settled before the matching tool_result can fire. `okf` matches
+      // none of the detection shapes above or below: its reads are booked by its handler.
+      if (/read/i.test(event.toolName)) {
         const pathValue = readPathFrom(input);
         if (pathValue) {
           try {
@@ -1543,6 +1635,74 @@ function countSources(value: unknown): number {
   return 0;
 }
 
+// --- the lookup tools: one handler per operation, two call forms -------------
+
+/** A lookup's result: one or more text blocks and the `details` the host reads. */
+interface TextResult {
+  content: { type: "text"; text: string }[];
+  details: unknown;
+}
+
+/** What a search reads of its parameters; a direct call is unvalidated, so `scope` is read as a string. */
+interface SearchParams {
+  query: string;
+  kind?: CatalogKind;
+  current?: boolean;
+  scope?: string;
+}
+
+/** What a read reads of its parameters; a direct call is unvalidated, so `view` is read as a string. */
+interface ReadParams {
+  path?: string;
+  name?: string;
+  maxChars?: number;
+  maxTokens?: number;
+  links?: boolean;
+  view?: string;
+  section?: string;
+}
+
+interface ListParams {
+  kind?: CatalogKind;
+}
+
+/**
+ * How a lookup's hints name the calls to make next. Every hint is built in
+ * the form of the tool that prints it — the hidden tools name themselves,
+ * `okf` names its operations — so no finished result is ever rewritten: a
+ * document that quotes `okf_read { section: … }` comes back as it is.
+ */
+interface LookupHints {
+  /** The read call, as the unknown-view error and the `… failed:` prefix name it. */
+  readonly read: string;
+  /** The search call, as the resolver's errors, the unknown-scope error and its `… failed:` prefix name it. */
+  readonly search: string;
+  /** The list call, as its `… failed:` prefix names it. */
+  readonly list: string;
+  /** The call that reads one section, in a report's first line. */
+  sectionRead(label: string): string;
+  /** The call that reads the whole document, in a report's closing line. */
+  wholeRead(): string;
+}
+
+/** The hidden tools' hints: each names the tool that prints it, as it always did. */
+const HIDDEN_HINTS: LookupHints = {
+  read: "okf_read",
+  search: "okf_search",
+  list: "okf_list",
+  sectionRead: (label) => `okf_read { section: "${label}" }`,
+  wholeRead: () => `okf_read with view: "full"`,
+};
+
+/** `okf`'s hints: one call shape, `okf { operation: "…", … }`. */
+const OKF_HINTS: LookupHints = {
+  read: 'okf { operation: "read" }',
+  search: OKF_SEARCH_CALL,
+  list: 'okf { operation: "list" }',
+  sectionRead: (label) => `okf { operation: "read", section: "${label}" }`,
+  wholeRead: () => 'okf { operation: "read", view: "full" }',
+};
+
 const READ_VIEWS: readonly string[] = ["auto", "full", "outline", "skeleton", "section"];
 
 /** The effective okf_read view: `view`, else `section` when one is given, else `auto`; any other view string is invalid. */
@@ -1616,18 +1776,17 @@ function outlineLines(sections: Section[]): { lines: string[]; dropped: number }
   return capped(sections.map(sectionLine), OUTLINE_CAP);
 }
 
-const WHOLE_FILE_LINE = `For the whole document, call okf_read with view: "full".`;
-
 /**
  * The report of a view that left lines out: its first line, then the sections
  * left out — one line each, no lead, since the label is the exact `section`
  * value to ask for; at most OUTLINE_CAP of them, then `… and N more sections` —
  * then the closing line, which is always present. A section whose range
  * contains `shownTo` (the cut's last kept line) says where its text stopped.
+ * The two calls it names are the calling tool's (`hints`).
  */
-function leftOutReport(first: string, sections: Section[], shownTo?: number): string[] {
+function leftOutReport(first: string, sections: Section[], hints: LookupHints, shownTo?: number): string[] {
   return [
-    `[... ${first} ask for it with okf_read { section: "<label>" }:]`,
+    `[... ${first} ask for it with ${hints.sectionRead("<label>")}:]`,
     ...capped(
       sections.map((section) =>
         shownTo !== undefined && section.firstLine <= shownTo && shownTo < section.lastLine
@@ -1636,7 +1795,7 @@ function leftOutReport(first: string, sections: Section[], shownTo?: number): st
       ),
       OUTLINE_CAP,
     ).lines,
-    WHOLE_FILE_LINE,
+    `For the whole document, call ${hints.wholeRead()}.`,
   ];
 }
 
@@ -1674,13 +1833,14 @@ interface IncludedText {
  * result is made of, and whether anything was left out. Each view's own lines
  * are cut by `cap` (whole lines), the header and the report sit outside it,
  * and a cut ends the result with the report of what was dropped and the
- * `okf_read` calls that get it.
+ * calls that get it, in the calling tool's form (`hints`).
  */
 function lineView(
   view: "outline" | "skeleton" | "auto",
   index: EntryIndex,
   html: boolean,
   cap: number,
+  hints: LookupHints,
 ): { parts: string[]; truncated: boolean } {
   const outline = outlineLines(index.sections);
   if (view === "outline") {
@@ -1694,6 +1854,7 @@ function lineView(
               leftOutReport(
                 `${dropped.length} lines of the outline left out (${dropped.join("\n").length} characters). Each line below is a section whose lines were left out;`,
                 index.sections.slice(kept.length),
+                hints,
               ).join("\n"),
             ]
           : []),
@@ -1716,6 +1877,7 @@ function lineView(
               leftOutReport(
                 `${dropped.length} lines of the skeleton left out (${dropped.map((line) => line.text).join("\n").length} characters). Each line below is a section whose lines were left out;`,
                 innermostSections(index.sections, dropped.map((line) => line.line)),
+                hints,
               ).join("\n"),
             ]
           : []),
@@ -1735,6 +1897,7 @@ function lineView(
             ? leftOutReport(
                 `${included.leftChars} characters left out after L${included.lastKept}. Each line below is a section left out;`,
                 included.leftOut,
+                hints,
                 included.lastKept,
               ).join("\n")
             : shortReport(included.leftChars, included.lastKept),
