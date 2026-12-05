@@ -32,7 +32,11 @@
  *     model call); isError. pi-agent-core/dist/agent-loop.js
  *     (createToolResultMessage, emitToolResultMessage) emits it as a
  *     `message_end` record: the text the model received is in `content`.
- *     `tool_execution_end` carries the same result and is not read.
+ *     `tool_execution_end` carries the same result and is not read. A result
+ *     carries the call's id and the tool's name but not the call's arguments:
+ *     an `okf` result is a document read when the assistant message that made
+ *     the call (a `{type:"toolCall", id, name, arguments}` block) gave it
+ *     `operation: "read"`; `okf_read` and `read` results are reads by name.
  *
  * Defensive by contract: unknown event types, non-object lines, malformed or
  * truncated JSON lines, missing usage fields (treated as 0), and empty stdout
@@ -66,14 +70,17 @@ export interface PiRunStats {
   tools: Record<string, ToolStat>;
   /** Every tool result, all tools: the sum of `tools[*].calls`. */
   toolCalls: number;
-  /** The `okf_read` and `read` entries' `calls`, summed. */
+  /** Document reads: `okf_read` and `read` results, and `okf` results whose call had `operation: "read"` — `calls`, summed. */
   readCalls: number;
-  /** Document content: the `okf_read` and `read` entries' `tokens`, summed. */
+  /** Document content: the `okf_read` and `read` entries' `tokens`, plus the `okf` read results' chars/4. */
   contentTokens: number;
 }
 
-/** The two tools an arm reads a document with: pi's `read`, okf-god's `okf_read`. */
+/** The tools an arm reads a document with, whole: pi's `read`, and okf-god's `okf_read` as captures recorded before `okf` replaced it. */
 const READ_TOOLS = new Set(["okf_read", "read"]);
+/** The one okf-god lookup; a result of its `read` operation is a document read, its other operations are not. */
+const OKF_TOOL = "okf";
+const OKF_READ_OPERATION = "read";
 
 export function emptyStats(): PiRunStats {
   return {
@@ -148,15 +155,39 @@ function splitSegments(stdout: string): Record<string, unknown>[][] {
   return segments;
 }
 
-/** Count one tool-result message under its `toolName`. */
-function countToolResult(tools: Record<string, ToolStat>, message: Record<string, unknown>): void {
+/** Count one tool-result message under its `toolName`, and return the length of its text. */
+function countToolResult(tools: Record<string, ToolStat>, message: Record<string, unknown>): number {
   const toolName = message["toolName"];
   const name = typeof toolName === "string" ? toolName : "";
+  const chars = textOfContent(message["content"]).length;
   const stat = tools[name] ?? { calls: 0, chars: 0, tokens: 0 };
   tools[name] = stat;
   stat.calls += 1;
-  stat.chars += textOfContent(message["content"]).length;
+  stat.chars += chars;
   stat.tokens = Math.floor(stat.chars / 4);
+  return chars;
+}
+
+/**
+ * The arguments of every tool call an assistant message made, by call id: a
+ * tool result carries the call's id but not its arguments, so an `okf`
+ * result's `operation` is read from the message that made the call.
+ */
+function rememberToolCalls(calls: Map<string, unknown>, content: unknown): void {
+  if (!Array.isArray(content)) return;
+  for (const block of content) {
+    if (isObject(block) && block["type"] === "toolCall" && typeof block["id"] === "string") {
+      calls.set(block["id"], block["arguments"]);
+    }
+  }
+}
+
+/** Whether an `okf` tool result is a document read: its call's `operation` is `read`. A call that is unknown, or made with another operation, is not. */
+function isOkfRead(toolName: unknown, message: Record<string, unknown>, calls: ReadonlyMap<string, unknown>): boolean {
+  if (toolName !== OKF_TOOL) return false;
+  const toolCallId = message["toolCallId"];
+  const args = typeof toolCallId === "string" ? calls.get(toolCallId) : undefined;
+  return isObject(args) && args["operation"] === OKF_READ_OPERATION;
 }
 
 /** Same entries with their keys in sorted order. */
@@ -170,6 +201,11 @@ function sortedTools(tools: Record<string, ToolStat>): Record<string, ToolStat> 
 function statsOfSegment(events: readonly Record<string, unknown>[]): PiRunStats {
   const stats = emptyStats();
   const tools: Record<string, ToolStat> = {};
+  // The calls this segment made, by id: an `okf` result's operation lives in the message that made it.
+  const calls = new Map<string, unknown>();
+  // The `okf` results that were reads, apart from the per-tool breakdown, which stays keyed by tool name.
+  let okfReadCalls = 0;
+  let okfReadChars = 0;
   let lastFinalText: string | null = null;
   let lastStopReason: string | null = null;
 
@@ -185,12 +221,17 @@ function statsOfSegment(events: readonly Record<string, unknown>[]): PiRunStats 
     if (!isObject(message)) continue;
     if (message["role"] === "toolResult") {
       // What the model received; `details` and a nested `usage` never count.
-      countToolResult(tools, message);
+      const chars = countToolResult(tools, message);
+      if (isOkfRead(message["toolName"], message, calls)) {
+        okfReadCalls += 1;
+        okfReadChars += chars;
+      }
       continue;
     }
     if (message["role"] !== "assistant") continue;
 
     stats.modelCalls += 1;
+    rememberToolCalls(calls, message["content"]);
 
     const usage = isObject(message["usage"]) ? message["usage"] : {};
     const input = tokenCount(usage["input"]);
@@ -215,7 +256,8 @@ function statsOfSegment(events: readonly Record<string, unknown>[]): PiRunStats 
 
   stats.finalText = lastFinalText ?? "";
   stats.stopReason = lastStopReason;
-  // Defined over `tools`, so a reader of the breakdown reproduces them.
+  // Defined over `tools`, so a reader of the breakdown reproduces them: the read
+  // tools whole, and the `okf` results whose call was a read, floored over their summed chars.
   stats.tools = sortedTools(tools);
   for (const [name, stat] of Object.entries(stats.tools)) {
     stats.toolCalls += stat.calls;
@@ -224,6 +266,8 @@ function statsOfSegment(events: readonly Record<string, unknown>[]): PiRunStats 
       stats.contentTokens += stat.tokens;
     }
   }
+  stats.readCalls += okfReadCalls;
+  stats.contentTokens += Math.floor(okfReadChars / 4);
   return stats;
 }
 
