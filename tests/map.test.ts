@@ -61,7 +61,7 @@ const concepts = (count: number): CatalogEntry[] =>
   Array.from({ length: count }, (_, index) => entry({ kind: "doc", name: `concept-${index}` }));
 
 const LINE = (kind: string, name: string, uses = 0): string =>
-  `${kind}/${name} · stable · unverified · used ${uses} ${uses === 1 ? "time" : "times"} this session`;
+  `${kind}/${name} · stable · unverified${uses > 0 ? ` · used ${uses} ${uses === 1 ? "time" : "times"} this session` : ""}`;
 
 describe("rankForMap", () => {
   const used = entry({ kind: "doc", name: "used", path: "/b/doc/used.md" });
@@ -120,15 +120,17 @@ describe("the map's lines", () => {
     );
   });
 
-  it("ends in used N time[s] this session: every source counts, and a path without events counts 0", async () => {
+  it("ends in used N time[s] this session only for a concept the session used: every source counts, and a path without events ends at the trust tier", async () => {
     const six = entry({ kind: "doc", name: "six", path: "/b/doc/six.md" });
     const once = entry({ kind: "doc", name: "once", path: "/b/doc/once.md" });
+    const never = entry({ kind: "doc", name: "never", path: "/b/doc/never.md" });
     const events = SOURCES.map((source, index) => use(six.path, source, index + 1));
     events.push(use(once.path, "agent_spawn", 7));
-    const { lines } = await mapOf([six, once], { events });
+    const { lines } = await mapOf([never, six, once], { events });
     expect(lines.slice(1)).toEqual([
       "doc/six · stable · unverified · used 6 times this session",
       "doc/once · stable · unverified · used 1 time this session",
+      "doc/never · stable · unverified",
     ]);
   });
 
@@ -151,32 +153,46 @@ describe("mapBundle", () => {
     expect(MAP_OUTLINE_CAP).toBe(5);
   });
 
-  it("keeps whole concept lines under the default cap and names what it left out: a cut concept line means no outline and no lookup", async () => {
+  it("names every concept of a 128-concept bundle under the default cap: no line is cut, so the walk reads every shown entry's index", async () => {
     const { text, lines, details, lookup } = await mapOf(concepts(128));
-    expect(text.length).toBeLessThanOrEqual(6000);
-    expect(lines[0]).toBe("OKF map — 128 concepts, 89 shown (budget 1500 tokens):");
+    expect(lines[0]).toBe("OKF map — 128 concepts, 128 shown (budget 1500 tokens):");
     // Equal on every signal, so in code-unit order by name: concept-1 before concept-10 before concept-2.
     const ranked = concepts(128).map((candidate) => candidate.name).sort();
     expect(ranked.slice(0, 4)).toEqual(["concept-0", "concept-1", "concept-10", "concept-100"]);
-    expect(lines.slice(1, -2)).toEqual(ranked.slice(0, 89).map((name) => LINE("doc", name)));
+    expect(lines.slice(1)).toEqual(ranked.map((name) => LINE("doc", name)));
+    expect(lines.filter((line) => line.startsWith("truncated:"))).toEqual([]);
+    expect(text.length).toBeLessThanOrEqual(6000);
+    expect(details).toEqual({ concepts: 128, shown: 128, omitted: 0, truncated: false });
+    // An empty index prints no block, so no outline line, and the walk reaches every entry.
+    expect(lines.filter((line) => line.startsWith(" "))).toEqual([]);
+    expect(lookup).toHaveBeenCalledTimes(128);
+  });
+
+  it("keeps whole concept lines and names what it left out at a budget that cuts one: a cut concept line means no outline and no lookup", async () => {
+    const { text, lines, details, lookup } = await mapOf(concepts(128), { maxTokens: 1200 });
+    expect(lines[0]).toBe("OKF map — 128 concepts, 125 shown (budget 1200 tokens):");
+    // Equal on every signal, so in code-unit order by name: concept-1 before concept-10 before concept-2.
+    const ranked = concepts(128).map((candidate) => candidate.name).sort();
+    expect(lines.slice(1, -2)).toEqual(ranked.slice(0, 125).map((name) => LINE("doc", name)));
     expect(lines.at(-2)).toBe("");
     expect(lines.at(-1)).toBe(
-      "truncated: 39 of 128 concepts omitted. Call okf_map with a larger maxTokens for more.",
+      "truncated: 3 of 128 concepts omitted. Call okf_map with a larger maxTokens for more.",
     );
-    expect(details).toEqual({ concepts: 128, shown: 89, omitted: 39, truncated: true });
+    expect(details).toEqual({ concepts: 128, shown: 125, omitted: 3, truncated: true });
     expect(details.shown + details.omitted).toBe(128);
     expect(lines.filter((line) => line.startsWith(" "))).toEqual([]);
+    expect(text.length).toBeLessThanOrEqual(4800);
     expect(lookup).not.toHaveBeenCalled();
   });
 
   it("outlines whole blocks of the top entries in rank order, and when the report needs room drops blocks before any concept line", async () => {
     const entries = Array.from({ length: 10 }, (_, index) => entry({ kind: "doc", name: `c${index}` }));
     const sections = Object.fromEntries(entries.map((candidate) => [candidate.path, [section("S")]]));
-    const { text, lines, details, lookup } = await mapOf(entries, { sections, maxTokens: 220 });
+    const { text, lines, details, lookup } = await mapOf(entries, { sections, maxTokens: 150 });
     // c0–c6 are read and their blocks fit the walk; c7 is refused without a read, the rest never asked.
     expect(lookup.mock.calls.map(([candidate]) => candidate.name)).toEqual(["c0", "c1", "c2", "c3", "c4", "c5", "c6"]);
     expect(lines.slice(0, 11)).toEqual([
-      "OKF map — 10 concepts, 10 shown (budget 220 tokens):",
+      "OKF map — 10 concepts, 10 shown (budget 150 tokens):",
       ...entries.map((candidate) => LINE("doc", candidate.name)),
     ]);
     // The report does not fit after seven, six or five blocks: four stay, and every concept line with them.
@@ -193,7 +209,7 @@ describe("mapBundle", () => {
       "",
       "truncated: all 10 concepts shown; outlines omitted for the last 6 entries. Call okf_map with a larger maxTokens for more.",
     ]);
-    expect(text.length).toBeLessThanOrEqual(880);
+    expect(text.length).toBeLessThanOrEqual(600);
     expect(details).toEqual({ concepts: 10, shown: 10, omitted: 0, truncated: true });
   });
 
@@ -206,10 +222,10 @@ describe("mapBundle", () => {
       [b.path]: ["B1", "B2", "B3", "B4", "B5"].map((label) => section(label)),
       [c.path]: [section("S")],
     };
-    const { text, lines, details, lookup } = await mapOf([a, b, c], { sections, maxTokens: 93 });
+    const { text, lines, details, lookup } = await mapOf([a, b, c], { sections, maxTokens: 76 });
     expect(lookup.mock.calls.map(([candidate]) => candidate.name)).toEqual(["a", "b"]);
     expect(lines).toEqual([
-      "OKF map — 3 concepts, 3 shown (budget 93 tokens):",
+      "OKF map — 3 concepts, 3 shown (budget 76 tokens):",
       LINE("doc", "a"),
       LINE("doc", "b"),
       LINE("doc", "c"),
@@ -219,7 +235,7 @@ describe("mapBundle", () => {
       "",
       "truncated: all 3 concepts shown; outlines omitted for the last 2 entries. Call okf_map with a larger maxTokens for more.",
     ]);
-    expect(text.length).toBeLessThanOrEqual(372);
+    expect(text.length).toBeLessThanOrEqual(304);
     expect(details).toEqual({ concepts: 3, shown: 3, omitted: 0, truncated: true });
   });
 
@@ -261,6 +277,20 @@ describe("mapBundle", () => {
       ].join("\n"),
     );
     expect(details.truncated).toBe(false);
+  });
+
+  it("spells the singular for one concept when the walk reads its index and the remainder refuses its block", async () => {
+    const long = entry({ kind: "doc", name: "long" });
+    const headings = Array.from({ length: 7 }, (_, index) => section(`H${index + 1}`));
+    const { lines, details, lookup } = await mapOf([long], { sections: { [long.path]: headings }, maxTokens: 54 });
+    expect(lines).toEqual([
+      "OKF map — 1 concept, 1 shown (budget 54 tokens):",
+      "doc/long · stable · unverified",
+      "",
+      "truncated: all 1 concept shown; outlines omitted for the last 1 entry. Call okf_map with a larger maxTokens for more.",
+    ]);
+    expect(details).toEqual({ concepts: 1, shown: 1, omitted: 0, truncated: true });
+    expect(lookup.mock.calls.map(([candidate]) => candidate.name)).toEqual(["long"]);
   });
 
   it("prints each block as the shared section-line formatter's output, indented, when everything fits", async () => {
@@ -331,7 +361,7 @@ describe("mapBundle", () => {
   it("never throws on a hand-built entry, and maps an empty catalog to one line", async () => {
     const bare: CatalogEntry = { kind: "doc", name: "bare", description: "", tags: [], path: "/b/doc/bare.md" };
     const { text, details } = await mapOf([bare]); // no status, no trustTier, no degree
-    expect(text).toBe("OKF map — 1 concept, 1 shown (budget 1500 tokens):\ndoc/bare · stable · unverified · used 0 times this session");
+    expect(text).toBe("OKF map — 1 concept, 1 shown (budget 1500 tokens):\ndoc/bare · stable · unverified");
     expect(details).toEqual({ concepts: 1, shown: 1, omitted: 0, truncated: false });
     const empty = await mapOf([]);
     expect(empty.text).toBe("The OKF catalog is empty.");

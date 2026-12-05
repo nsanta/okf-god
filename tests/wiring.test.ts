@@ -146,10 +146,10 @@ describe("okf-god wiring", () => {
 
   // --- okf_map: the base fixture only (runbook, deploy, reviewer, nested) ---
 
-  const RUNBOOK_LINE = "doc/runbook · stable · human-reviewed · used 0 times this session";
-  const DEPLOY_LINE = "skill/deploy · stable · unverified · used 0 times this session";
-  const REVIEWER_LINE = "agent/reviewer · stable · unverified · used 0 times this session";
-  const NESTED_LINE = "doc/nested · stable · unverified · used 0 times this session";
+  const RUNBOOK_LINE = "doc/runbook · stable · human-reviewed";
+  const DEPLOY_LINE = "skill/deploy · stable · unverified";
+  const REVIEWER_LINE = "agent/reviewer · stable · unverified";
+  const NESTED_LINE = "doc/nested · stable · unverified";
   const OMITTED = "Call okf_map with a larger maxTokens for more.";
   const mapWith =
     (tools: Map<string, any>) =>
@@ -222,18 +222,18 @@ describe("okf-god wiring", () => {
     };
     const full = await budgeted({});
     requested.mockClear(); // the default map read the four shown entries; what follows is counted from zero
-    const small = await budgeted({ maxTokens: 60 });
+    const small = await budgeted({ maxTokens: 47 });
     expect(small.content[0].text).toBe(
-      ["OKF map — 4 concepts, 1 shown (budget 60 tokens):", RUNBOOK_LINE, "", `truncated: 3 of 4 concepts omitted. ${OMITTED}`].join("\n"),
+      ["OKF map — 4 concepts, 1 shown (budget 47 tokens):", RUNBOOK_LINE, "", `truncated: 3 of 4 concepts omitted. ${OMITTED}`].join("\n"),
     );
     expect(small.details).toEqual({ concepts: 4, shown: 1, omitted: 3, truncated: true });
     expect(requested).not.toHaveBeenCalled();
-    const medium = await budgeted({ maxTokens: 100 });
+    const medium = await budgeted({ maxTokens: 67 });
     // runbook's block fits the remainder and deploy's is refused without a read; the report then costs the block and one line.
     expect(requested.mock.calls.map(([entry]) => entry.name)).toEqual(["runbook"]);
     requested.mockClear();
     expect(medium.content[0].text.split("\n")).toEqual([
-      "OKF map — 4 concepts, 3 shown (budget 100 tokens):",
+      "OKF map — 4 concepts, 3 shown (budget 67 tokens):",
       RUNBOOK_LINE,
       DEPLOY_LINE,
       REVIEWER_LINE,
@@ -2189,7 +2189,7 @@ describe("okf-god wiring", () => {
       // usage-guide links to runbook, so runbook's degree is 2; then usage-guide and deploy (degree 1, doc before skill).
       "OKF map — 5 concepts, 5 shown (budget 1500 tokens):",
       RUNBOOK_LINE,
-      "doc/usage-guide · stable · unverified · used 0 times this session",
+      "doc/usage-guide · stable · unverified",
       DEPLOY_LINE,
       REVIEWER_LINE,
       NESTED_LINE,
