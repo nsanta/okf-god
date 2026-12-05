@@ -6,6 +6,7 @@ import okfGodExtension from "../src/index.ts";
 import { GraphPopupComponent } from "../src/graph-popup.ts";
 import { LinkGraph } from "../src/graph.ts";
 import { SectionIndexCache } from "../src/reader.ts";
+import { CatalogCache } from "../src/catalog.ts";
 import { estimateTokens } from "../src/usage.ts";
 
 const FIXTURES = mkdtempSync(join(tmpdir(), "okf-wiring-"));
@@ -109,7 +110,7 @@ const firstLine = (result: any): string => result.content[0].text.split("\n")[0]
 describe("okf-god wiring", () => {
   it("registers tools, commands, and lifecycle handlers lazily (no scans in the factory body)", async () => {
     const { tools, commands, handlers } = await setup();
-    for (const name of ["okf_search", "okf_read", "okf_links", "okf_list", "okf_map", "okf_query", "okf_schema", "okf_scaffold", "okf_check"]) {
+    for (const name of ["okf", "okf_search", "okf_read", "okf_links", "okf_list", "okf_map", "okf_query", "okf_schema", "okf_scaffold", "okf_check"]) {
       expect(tools.get(name)?.parameters).toBeDefined();
       expect(tools.get(name)?.label).toBeTypeOf("string");
     }
@@ -1873,7 +1874,7 @@ describe("okf-god wiring", () => {
 
   // --- prompt budget and tool exposure ---
 
-  it("keeps a prompt budget: six tools are deferred, every declaration stays short", async () => {
+  it("keeps a prompt budget: six tools are deferred, three are hidden, and the one declaration stays short", async () => {
     const { tools } = await setup();
     const size = (tool: any): number =>
       JSON.stringify({
@@ -1891,16 +1892,24 @@ describe("okf-god wiring", () => {
     expect(tools.get("okf_scaffold")).toMatchObject({ exposure: "deferred" });
     expect(tools.get("okf_check")).toMatchObject({ exposure: "deferred" });
     expect(tools.get("okf_map")).toMatchObject({ exposure: "deferred" });
+    // Registered but unreachable: `okf` replaced them, and they stay as they were, the reference
+    // the parity test compares `okf` against. Re-registering one as `direct` undoes the collapse.
+    expect(tools.get("okf_search")).toMatchObject({ exposure: "hidden" });
+    expect(tools.get("okf_read")).toMatchObject({ exposure: "hidden" });
+    expect(tools.get("okf_list")).toMatchObject({ exposure: "hidden" });
     // Pins, not targets: okf_query (9 parameters) and the deferred okf_scaffold (11) are the
     // heaviest because of their JSON schemas; none may grow past these without a deliberate decision.
-    for (const [name, tool] of tools) expect(size(tool), name).toBeLessThanOrEqual(1600);
-    // What every session pays: the declared tools (the six deferred ones cost nothing until activated).
-    const declared = [...tools.values()].filter((tool: any) => tool.exposure !== "deferred");
-    expect(declared.map((tool: any) => tool.name).sort()).toEqual([
-      "okf_list",
-      "okf_read",
-      "okf_search",
-    ]);
+    // `okf` is pinned at its measured size below instead: the union of the three parameter sets
+    // alone is about 1,300 characters, past this cap before a word is described.
+    for (const [name, tool] of tools) {
+      if (name !== "okf") expect(size(tool), name).toBeLessThanOrEqual(1600);
+    }
+    // What every session pays: the declared tools (the six deferred ones cost nothing until
+    // activated, and the three hidden ones are never declared).
+    const declared = [...tools.values()].filter(
+      (tool: any) => tool.exposure !== "deferred" && tool.exposure !== "hidden",
+    );
+    expect(declared.map((tool: any) => tool.name)).toEqual(["okf"]);
     // Measured 2026-12-04: 4,229 chars (≈1,060 tokens) → 1,381 chars (≈350 tokens) for the three
     // shortened tools → 1,448 chars (≈362 tokens) with okf_read's `links` parameter: a pin moves
     // by exactly a parameter's measured cost (44 chars + its 23-char description) → 1,822 chars
@@ -1911,7 +1920,14 @@ describe("okf-god wiring", () => {
     // `skeleton` literals and three descriptions rewritten to stay true: okf_read 923 → 1,264, i.e.
     // +341 = the `maxTokens` property (120) + the two enum literals (70) + the `view` description
     // (+89) + the `maxChars` description (+44) + the tool description (+18); okf_list measures as
-    // on the base.
+    // on the base → 2,218 chars (≈555 tokens) with the three declared tools collapsed into `okf`
+    // (2026-12-05) and their registrations turned `hidden`: the three declarations' non-schema
+    // parts, 862 chars (three names, three descriptions, two snippets, okf_search's guideline and
+    // the schema headers), become 477, while the parameter schemas grow 1,553 → 1,741: `operation`
+    // adds 237 (its 112-char schema and the 108-char description saying which parameters each
+    // operation takes), `current` and `name` gain the descriptions their tools' descriptions used
+    // to carry (59 and 58), and `kind` is declared once, not twice. The hidden declarations did
+    // not change, so their pins stay as they were.
     const read = tools.get("okf_read");
     const { view, section, maxTokens, ...before } = read.parameters.properties;
     const grown = JSON.stringify(read.parameters.properties).length - JSON.stringify(before).length;
@@ -1925,8 +1941,10 @@ describe("okf-god wiring", () => {
     expect(size(search) - scopeCost).toBe(559);
     expect(size(tools.get("okf_list"))).toBe(340);
     const total = declared.reduce((sum: number, tool: any) => sum + size(tool), 0);
-    expect(total).toBe(size(read) + size(search) + size(tools.get("okf_list")));
-    expect(total).toBe(2415);
+    expect(size(tools.get("okf"))).toBe(2218);
+    expect(total).toBe(size(tools.get("okf")));
+    expect(total).toBe(2218);
+    expect(total).toBeLessThan(2415);
   });
 
   // --- token ledger: returned vs counterfactual tokens (fixtures after every count-sensitive test) ---
@@ -2083,6 +2101,10 @@ describe("okf-god wiring", () => {
       ["okf_read", { name: "runbook" }],
       ["okf_read", { name: "deploy", links: false, maxChars: 10 }],
       ["okf_list", {}],
+      ["okf", { operation: "search", query: "runbook" }],
+      ["okf", { operation: "read", name: "runbook" }],
+      ["okf", { operation: "read", name: "deploy", links: false, maxChars: 10 }],
+      ["okf", { operation: "list" }],
     ];
     for (const [name, params] of calls) {
       const result = await tools.get(name).execute("id", params, undefined, undefined, mockCtx({ hasUI: true }));
@@ -2092,6 +2114,9 @@ describe("okf-god wiring", () => {
     const read = await tools.get("okf_read").execute("id", { name: "runbook" }, undefined, undefined, mockCtx());
     expect(Object.keys(read.details)).toEqual(["kind", "name", "path", "truncated"]);
     expect(read.content[0].text).not.toContain("tokens saved");
+    const merged = await tools.get("okf").execute("id", { operation: "read", name: "runbook" }, undefined, undefined, mockCtx());
+    expect(Object.keys(merged.details)).toEqual(["kind", "name", "path", "truncated"]);
+    expect(merged.content[0].text).not.toContain("tokens saved");
   });
 
   it("session_start replays a branch without appending: booked sums only, both resources counted, no second credit", async () => {
@@ -2214,5 +2239,398 @@ describe("okf-god wiring", () => {
     const at = lines.indexOf("  doc/usage-guide:");
     expect(lines.slice(at + 1, at + 6)).toEqual(afterBlank(read.content[0].text).map((line) => `    ${line}`));
     rmSync(fresh, { recursive: true, force: true });
+  });
+
+  // --- okf: one tool, an operation; okf_search, okf_read and okf_list stay registered, hidden (same fixtures) ---
+
+  const HIDDEN_TOOL = /okf_search|okf_read|okf_list/;
+  /** Every string that names a hidden tool, and the `okf` form that replaces it in `okf`'s results. */
+  const OKF_FORM: ReadonlyArray<readonly [string, string]> = [
+    ['ask for it with okf_read { section: "<label>" }', 'ask for it with okf { operation: "read", section: "<label>" }'],
+    ['For the whole document, call okf_read with view: "full".', 'For the whole document, call okf { operation: "read", view: "full" }.'],
+    ["for okf_read:", 'for okf { operation: "read" }:'],
+    ["for okf_search:", 'for okf { operation: "search" }:'],
+    ["okf_read failed:", 'okf { operation: "read" } failed:'],
+    ["okf_search failed:", 'okf { operation: "search" } failed:'],
+    ["okf_list failed:", 'okf { operation: "list" } failed:'],
+    ["Use okf_search to find resources", 'Use okf { operation: "search" } to find resources'],
+    ["Try okf_search to find resource names.", 'Try okf { operation: "search" } to find resource names.'],
+  ];
+  /** A hidden tool's text or `details` as `okf` prints it: the strings that name a tool take the `okf` form, and nothing else moves. */
+  function okfForm(value: unknown): unknown {
+    if (typeof value === "string") {
+      return OKF_FORM.reduce((text, [hidden, okf]) => text.replaceAll(hidden, okf), value);
+    }
+    if (Array.isArray(value)) return value.map(okfForm);
+    if (value !== null && typeof value === "object") {
+      return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, okfForm(item)]));
+    }
+    return value;
+  }
+  const okfWith =
+    (tools: Map<string, any>) =>
+    async (params: Record<string, unknown>, ctx: Record<string, unknown> = mockCtx()): Promise<any> =>
+      tools.get("okf").execute("id", params, undefined, undefined, ctx);
+  /** The usage entries a session appended, without their timestamps. */
+  const usageOf = (mock: ReturnType<typeof mockPi>): unknown[] =>
+    mock.appended
+      .filter((entry) => entry.customType === "okf-god:usage")
+      .map((entry) => {
+        const { ts, ...data } = entry.data as Record<string, unknown>;
+        return data;
+      });
+
+  /**
+   * The same call through the hidden tool and through `okf`, each in a fresh
+   * session (a file's credit is given once per session): equal `details`, the
+   * hidden tool's in its `okf` form; equal text; the same warnings; and where
+   * the call books usage, one event each, equal save `tokensReturned`, which is
+   * each text's own characters ÷ 4.
+   */
+  async function parity(
+    hidden: string,
+    operation: string,
+    params: Record<string, unknown>,
+  ): Promise<{ legacy: any; merged: any }> {
+    const before = await setup();
+    const after = await setup();
+    const legacyCtx = mockCtx();
+    const mergedCtx = mockCtx();
+    const legacy = await before.tools.get(hidden).execute("id", params, undefined, undefined, legacyCtx);
+    const merged = await after.tools.get("okf").execute("id", { operation, ...params }, undefined, undefined, mergedCtx);
+    const legacyText = legacy.content[0].text as string;
+    const mergedText = merged.content[0].text as string;
+    expect(mergedText, JSON.stringify(params)).toBe(okfForm(legacyText));
+    expect(merged.details, JSON.stringify(params)).toEqual(okfForm(legacy.details));
+    expect(mergedCtx.ui.notify.mock.calls, JSON.stringify(params)).toEqual(legacyCtx.ui.notify.mock.calls);
+    // Where the call books usage, one event each: equal, `tokensReturned` being the `okf` text's characters ÷ 4.
+    expect(usageOf(after), JSON.stringify(params)).toEqual(
+      usageOf(before).map((data) => {
+        const event = data as Record<string, unknown>;
+        return "tokensReturned" in event ? { ...event, tokensReturned: Math.floor(mergedText.length / 4) } : event;
+      }),
+    );
+    for (const [mock, text] of [[before, legacyText], [after, mergedText]] as const) {
+      for (const data of usageOf(mock)) {
+        const event = data as Record<string, unknown>;
+        if ("tokensReturned" in event) expect(event.tokensReturned, JSON.stringify(params)).toBe(Math.floor(text.length / 4));
+      }
+    }
+    return { legacy, merged };
+  }
+
+  it('okf declares operation first and required, then exactly the union of the three parameter sets, each optional', async () => {
+    const { tools } = await setup();
+    const { label, parameters } = tools.get("okf");
+    expect(label).toBe("OKF");
+    const { properties, required } = parameters;
+    expect(Object.keys(properties)).toEqual([
+      "operation",
+      "query",
+      "kind",
+      "current",
+      "scope",
+      "path",
+      "name",
+      "maxChars",
+      "maxTokens",
+      "links",
+      "view",
+      "section",
+    ]);
+    expect(required).toEqual(["operation"]);
+    expect(properties.operation.description).toEqual(expect.stringMatching(/\S/));
+    const literals = (schema: any): string[] => schema.anyOf.map((option: any) => option.const);
+    expect(literals(properties.operation)).toEqual(["search", "read", "list"]);
+    // What each tool accepts today: the same literals, types and defaults.
+    const search = tools.get("okf_search").parameters.properties;
+    const read = tools.get("okf_read").parameters.properties;
+    const list = tools.get("okf_list").parameters.properties;
+    expect(literals(properties.kind)).toEqual(literals(search.kind));
+    expect(literals(properties.kind)).toEqual(literals(list.kind));
+    expect(literals(properties.scope)).toEqual(literals(search.scope));
+    expect(literals(properties.view)).toEqual(literals(read.view));
+    for (const name of ["query", "path", "name", "section"]) expect(properties[name].type).toBe("string");
+    for (const name of ["current", "links"]) expect(properties[name].type).toBe("boolean");
+    for (const name of ["maxChars", "maxTokens"]) expect(properties[name].type).toBe("number");
+    // One description, one snippet, one guideline line, and the description or operation's says which parameters each operation takes.
+    expect(tools.get("okf").description).toEqual(expect.stringMatching(/\S/));
+    expect(tools.get("okf").promptGuidelines).toHaveLength(1);
+    for (const operation of ["search", "read", "list"]) {
+      expect(properties.operation.description).toContain(`${operation}:`);
+    }
+  });
+
+  it('okf { operation: "search" } is okf_search: the same text, details and warnings over the fixtures', async () => {
+    write("docs/usage-guide.md", USAGE_GUIDE);
+    write("docs/deploy-guide.md", "---\ntype: Guide\ntitle: Deploy guide\ndescription: Deploys things the old way.\nstatus: deprecated\n---\nOld.\n");
+    const ranked = await parity("okf_search", "search", { query: "deploy" });
+    expect(ranked.merged.details.results.map((result: any) => result.name)).toEqual(["deploy", "deploy-guide"]);
+    expect(ranked.merged.content[0].text).toContain("skill/deploy · stable");
+    const byKind = await parity("okf_search", "search", { query: "deploy", kind: "skill" });
+    expect(byKind.merged.details.results.map((result: any) => result.name)).toEqual(["deploy"]);
+    const current = await parity("okf_search", "search", { query: "deploy", current: true });
+    expect(current.merged.details.results.map((result: any) => result.name)).toEqual(["deploy"]);
+    const body = await parity("okf_search", "search", { query: "third", scope: "body" });
+    expect(body.merged.content[0].text).toBe('OKF search "third" (scope: body) — 1 match:\n1. doc/usage-guide · stable · unverified › Usage#2 > Options · L16-17 · score 1.0');
+    const miss = await parity("okf_search", "search", { query: "zzz-nothing" });
+    expect(miss.merged.content[0].text).toBe('No OKF resources match "zzz-nothing".');
+    expect(miss.merged.details).toEqual({ results: [] });
+    const badScope = await parity("okf_search", "search", { query: "usage", scope: "everything" });
+    expect(badScope.merged.details.error).toBe('Unknown scope "everything" for okf { operation: "search" }: use "frontmatter" or "body".');
+    expect(badScope.legacy.details.error).toBe('Unknown scope "everything" for okf_search: use "frontmatter" or "body".');
+  }, 20000);
+
+  it('okf { operation: "read" } is okf_read: the same text, details, usage and warnings over the fixtures', async () => {
+    write("docs/usage-guide.md", USAGE_GUIDE);
+    write("docs/setup-page.html", HTML_PAGE);
+    const plain = await parity("okf_read", "read", { name: "runbook" });
+    expect(plain.merged.details).toEqual({ kind: "doc", name: "runbook", path: join(CWD, "docs/runbook.md"), truncated: false });
+    expect(plain.merged.content[0].text).toContain("Runbook body.");
+    const marked = await parity("okf_read", "read", { name: "runbook", view: "full", maxChars: 10 });
+    expect(marked.merged.details.truncated).toBe(true);
+    expect(marked.merged.content[0].text).toContain(`The full file is at ${join(CWD, "docs/runbook.md")} — read it from there for the rest.`);
+    const auto = await parity("okf_read", "read", { name: "usage-guide" });
+    expect(auto.merged.details.truncated).toBe(true);
+    expect(auto.merged.content[0].text).toContain("left out after L11.");
+    const outline = await parity("okf_read", "read", { name: "usage-guide", view: "outline", maxChars: 10 });
+    expect(outline.merged.content[0].text).toContain("5 lines of the outline left out");
+    const skeleton = await parity("okf_read", "read", { name: "usage-guide", view: "skeleton", maxChars: 10 });
+    expect(skeleton.merged.content[0].text).toContain("9 lines of the skeleton left out");
+    const slice = await parity("okf_read", "read", { name: "usage-guide", section: "Usage > Options" });
+    expect(slice.merged.details.truncated).toBe(false);
+    const cut = await parity("okf_read", "read", { name: "usage-guide", section: "Usage > Options", maxChars: 10 });
+    expect(cut.merged.content[0].text).toContain("[... 32 of 42 characters of this section are left after L9. ");
+    const miss = await parity("okf_read", "read", { name: "usage-guide", section: "Install" });
+    expect(miss.merged.details.error).toBe('Section "Install" not found in doc/usage-guide.');
+    const badView = await parity("okf_read", "read", { name: "usage-guide", view: "summary" });
+    expect(badView.merged.details.error).toBe('Unknown view "summary" for okf { operation: "read" }: use "auto", "full", "outline", "skeleton" or "section".');
+    const noName = await parity("okf_read", "read", { name: "ghost" });
+    expect(noName.merged.content[0].text).toBe('No catalog entry named "ghost". Try okf { operation: "search" } to find resource names.');
+    const noPath = await parity("okf_read", "read", { path: "nowhere/ghost" });
+    expect(noPath.merged.content[0].text).toMatch(/Use okf \{ operation: "search" \} to find resources, or pass a resource name\.$/);
+    const nested = await parity("okf_read", "read", { path: "doc/guides/nested" });
+    expect(nested.merged.details).toMatchObject({ name: "nested", path: join(CWD, "docs/guides/nested.md") });
+    const page = await parity("okf_read", "read", { name: "setup-page" });
+    expect(page.merged.details.truncated).toBe(true);
+    expect(page.merged.content[0].text).toContain("Page title · L1-3");
+    const noLinks = await parity("okf_read", "read", { name: "usage-guide", links: false });
+    expect(noLinks.merged.content[0].text).not.toContain("Links:");
+  }, 60000);
+
+  it('okf { operation: "list" } is okf_list: the whole catalog and one kind', async () => {
+    const all = await parity("okf_list", "list", {});
+    expect(all.merged.content[0].text).toMatch(/^OKF catalog — \d+ resources:/);
+    expect(all.merged.details.count).toBeGreaterThan(4);
+    const skills = await parity("okf_list", "list", { kind: "skill" });
+    expect(skills.merged.details).toEqual({ count: 1, entries: [{ kind: "skill", name: "deploy", path: join(CWD, "skills/deploy/SKILL.md") }] });
+  });
+
+  it("a failure warns and returns the error result with the okf prefix, one per operation, as the hidden tools do", async () => {
+    // The scan throws, so every operation fails before it reads anything; the memo resets, so each call retries.
+    const broken = vi.spyOn(CatalogCache.prototype, "set").mockImplementation(() => {
+      throw new Error("scan unavailable");
+    });
+    try {
+      const read = await parity("okf_read", "read", { name: "runbook" });
+      expect(read.merged.content[0].text).toBe('okf { operation: "read" } failed: scan unavailable');
+      expect(read.merged.details).toEqual({ error: "Error: scan unavailable" });
+      const search = await parity("okf_search", "search", { query: "runbook" });
+      expect(search.merged.content[0].text).toBe('okf { operation: "search" } failed: scan unavailable');
+      expect(search.merged.details).toEqual({ results: [] });
+      const list = await parity("okf_list", "list", {});
+      expect(list.merged.content[0].text).toBe('okf { operation: "list" } failed: scan unavailable');
+      expect(list.merged.details).toEqual({ error: "Error: scan unavailable" });
+    } finally {
+      broken.mockRestore();
+    }
+    const { tools } = await setup();
+    const ctx = mockCtx();
+    const result = await okfWith(tools)({ operation: "read", name: "runbook" }, ctx);
+    expect(result.details).toMatchObject({ name: "runbook" }); // the scan is back
+    expect(ctx.ui.notify).not.toHaveBeenCalled();
+  });
+
+  it("okf's hints name the okf call form, character for character", async () => {
+    write("docs/usage-guide.md", USAGE_GUIDE);
+    const { tools } = await setup();
+    const call = okfWith(tools);
+    // The auto view cut inside its first heading section: the report's first line, then the closing line.
+    const cut = await call({ operation: "read", name: "usage-guide", maxChars: 60 });
+    const text = cut.content[0].text as string;
+    const leftOut = USAGE_GUIDE.split("\n").slice(6).join("\n").length;
+    expect(text).toContain(
+      `[... ${leftOut} characters left out after L6. Each line below is a section left out; ask for it with okf { operation: "read", section: "<label>" }:]`,
+    );
+    expect(text.endsWith('For the whole document, call okf { operation: "read", view: "full" }.')).toBe(true);
+    // The outline and skeleton views name the same section call.
+    expect((await call({ operation: "read", name: "usage-guide", view: "outline", maxChars: 10 })).content[0].text).toContain(
+      'Each line below is a section whose lines were left out; ask for it with okf { operation: "read", section: "<label>" }:]',
+    );
+    const badView = await call({ operation: "read", name: "usage-guide", view: "summary" });
+    expect(badView.details.error).toBe('Unknown view "summary" for okf { operation: "read" }: use "auto", "full", "outline", "skeleton" or "section".');
+    expect(badView.content[0].text).toBe(badView.details.error);
+    const badScope = await call({ operation: "search", query: "usage", scope: "everything" });
+    expect(badScope.details.error).toBe('Unknown scope "everything" for okf { operation: "search" }: use "frontmatter" or "body".');
+    expect(badScope.content[0].text).toBe(badScope.details.error);
+  });
+
+  it("a document that quotes the old hints comes back byte for byte, equal to the hidden tool's result", async () => {
+    // A fresh workspace: the shared one's fixtures must keep quoting no hint.
+    const fresh = freshWorkspace({
+      "docs/quoted.md": [
+        "---",
+        "type: Reference",
+        "---",
+        "# Hints",
+        "[... 76 characters left out after L11. Each line below is a section left out; ask for it with okf_read { section: \"<label>\" }:]",
+        'For the whole document, call okf_read with view: "full".',
+      ].join("\n"),
+    });
+    const mock = mockPi();
+    okfGodExtension(mock.pi as any);
+    mock.handlers.get("session_start")![0]({ type: "session_start", reason: "startup" }, mockCtx({ cwd: fresh }));
+    const ctx = mockCtx({ cwd: fresh });
+    const params = { name: "quoted", view: "full" };
+    const legacy = await mock.tools.get("okf_read").execute("id", params, undefined, undefined, ctx);
+    const merged = await mock.tools.get("okf").execute("id", { operation: "read", ...params }, undefined, undefined, ctx);
+    const text = merged.content[0].text as string;
+    expect(text).toBe(legacy.content[0].text);
+    expect(merged.details).toEqual(legacy.details);
+    expect(text).toContain('ask for it with okf_read { section: "<label>" }:]');
+    expect(text).toContain('For the whole document, call okf_read with view: "full".');
+    expect(text).not.toContain('okf { operation: "read"');
+    rmSync(fresh, { recursive: true, force: true });
+  });
+
+  it("missing input is a plain error result: no operation, an unknown one, or a search without a query, before any scan; a read without path or name through the resolver", async () => {
+    const { tools, appended } = await setup();
+    const ctx = mockCtx();
+    const call = okfWith(tools);
+    const scanned = vi.spyOn(CatalogCache.prototype, "set");
+    try {
+      const errors: Array<[Record<string, unknown>, string]> = [
+        [{}, 'okf needs an operation: "search", "read" or "list".'],
+        [{ operation: "publish" }, 'Unknown operation "publish" for okf: use "search", "read" or "list".'],
+        [{ operation: "search" }, 'okf { operation: "search" } needs a query.'],
+      ];
+      for (const [params, error] of errors) {
+        const result = await call(params, ctx);
+        expect(result.details, JSON.stringify(params)).toEqual({ error });
+        expect(result.content[0].text, JSON.stringify(params)).toBe(error);
+      }
+      expect(scanned).not.toHaveBeenCalled();
+      // The read takes the resolver's path, as any read does: the catalog is built first, then nothing is found.
+      const none = await call({ operation: "read" }, ctx);
+      expect(none.details).toEqual({ error: "Provide either a resource path or a resource name." });
+      expect(none.content[0].text).toBe("Provide either a resource path or a resource name.");
+      expect(scanned).toHaveBeenCalled();
+      // An empty or blank query keeps okf_search's answer.
+      expect((await call({ operation: "search", query: "" }, ctx)).content[0].text).toBe('No OKF resources match "".');
+      expect((await call({ operation: "search", query: "   " }, ctx)).content[0].text).toBe('No OKF resources match "   ".');
+      expect(appended).toHaveLength(0);
+      expect(ctx.ui.notify).not.toHaveBeenCalled();
+    } finally {
+      scanned.mockRestore();
+    }
+  });
+
+  it("okf ignores the parameters of another operation", async () => {
+    write("docs/usage-guide.md", USAGE_GUIDE);
+    const { tools } = await setup();
+    const call = okfWith(tools);
+    const pairs: Array<[Record<string, unknown>, Record<string, unknown>]> = [
+      [{ operation: "read", name: "usage-guide", scope: "everything" }, { operation: "read", name: "usage-guide" }],
+      [{ operation: "read", name: "usage-guide", view: "outline", query: "" }, { operation: "read", name: "usage-guide", view: "outline" }],
+      [{ operation: "read", name: "usage-guide", section: "Usage", query: "deploy", kind: "skill", current: true }, { operation: "read", name: "usage-guide", section: "Usage" }],
+      [{ operation: "search", query: "usage", view: "summary", section: "Install" }, { operation: "search", query: "usage" }],
+      [{ operation: "search", query: "usage", scope: "body", path: "nowhere", name: "ghost", maxChars: 10 }, { operation: "search", query: "usage", scope: "body" }],
+      [{ operation: "list", view: "summary", section: "Install" }, { operation: "list" }],
+      [{ operation: "list", kind: "skill", query: "zzz-nothing", scope: "everything" }, { operation: "list", kind: "skill" }],
+    ];
+    for (const [withForeign, plain] of pairs) {
+      const a = await call(withForeign);
+      const b = await call(plain);
+      expect(a.details, JSON.stringify(withForeign)).toEqual(b.details);
+      expect(a.content[0].text, JSON.stringify(withForeign)).toBe(b.content[0].text);
+    }
+  });
+
+  it("okf books one read under the okf_read source, nothing for a search or a list, and the hooks add nothing for its calls", async () => {
+    const { tools, appended, handlers } = await setup();
+    const ctx = mockCtx({ hasUI: true });
+    const call = okfWith(tools);
+    await call({ operation: "search", query: "runbook" }, ctx);
+    await call({ operation: "list" }, ctx);
+    expect(appended).toHaveLength(0);
+    const read = await call({ operation: "read", name: "runbook" }, ctx);
+    const path = join(CWD, "docs/runbook.md");
+    expect(appended).toHaveLength(1);
+    expect(appended[0]).toMatchObject({ customType: "okf-god:usage" });
+    expect(appended[0]?.data).toEqual({
+      kind: "doc",
+      name: "runbook",
+      path,
+      source: "okf_read",
+      ts: expect.any(Number),
+      tokensReturned: Math.floor(read.content[0].text.length / 4),
+      counterfactual: Math.floor(readFileSync(path, "utf8").length / 4),
+    });
+    // The native-activity hooks see an `okf` call like any other: no shape matches, so the read is booked once, by its handler.
+    await handlers.get("tool_call")![0](
+      { type: "tool_call", toolCallId: "okf-read", toolName: "okf", input: { operation: "read", path } },
+      ctx,
+    );
+    handlers.get("tool_result")![0](
+      { type: "tool_result", toolCallId: "okf-read", toolName: "okf", input: {}, content: [], isError: false },
+      ctx,
+    );
+    expect(appended).toHaveLength(1);
+  });
+
+  it("nothing reachable names a hidden tool: not okf's results or declaration, nor the deferred tools' resolver errors", async () => {
+    write("docs/usage-guide.md", USAGE_GUIDE);
+    write("docs/setup-page.html", HTML_PAGE);
+    const { tools } = await setup();
+    expect(JSON.stringify(tools.get("okf"))).not.toMatch(HIDDEN_TOOL);
+    expect(JSON.stringify(tools.get("okf_map"))).not.toMatch(HIDDEN_TOOL);
+    const calls: Array<Record<string, unknown>> = [
+      { operation: "search", query: "deploy" },
+      { operation: "search", query: "deploy", kind: "skill", current: true },
+      { operation: "search", query: "third", scope: "body" },
+      { operation: "search", query: "zzz-nothing" },
+      { operation: "read", name: "runbook" },
+      { operation: "read", name: "runbook", view: "full", maxChars: 10 },
+      { operation: "read", name: "usage-guide", maxChars: 60 },
+      { operation: "read", name: "usage-guide", view: "outline", maxChars: 10 },
+      { operation: "read", name: "usage-guide", view: "skeleton", maxChars: 10 },
+      { operation: "read", name: "usage-guide", section: "Usage > Options", maxChars: 10 },
+      { operation: "read", name: "usage-guide", section: "Install" },
+      { operation: "read", name: "usage-guide", view: "summary" },
+      { operation: "read", name: "ghost" },
+      { operation: "read", path: "nowhere/ghost" },
+      { operation: "read", name: "setup-page" },
+      { operation: "search", query: "usage", scope: "everything" },
+      { operation: "list" },
+      { operation: "list", kind: "doc" },
+    ];
+    for (const params of calls) {
+      const result = await okfWith(tools)(params);
+      expect(result.content[0].text, JSON.stringify(params)).not.toMatch(HIDDEN_TOOL);
+      expect(JSON.stringify(result.details), JSON.stringify(params)).not.toMatch(HIDDEN_TOOL);
+    }
+    // The deferred tools send the model to the declared lookup, never to a hidden one.
+    for (const params of [{ name: "nope" }, { path: "nowhere/nope" }]) {
+      const links = await tools.get("okf_links").execute("id", params, undefined, undefined, mockCtx());
+      expect(links.content[0].text).toMatch(/okf \{ operation: "search" \}/);
+      expect(links.content[0].text).not.toMatch(HIDDEN_TOOL);
+    }
+    for (const params of [{ from: "nope" }, { to: "runbook", from: "nope" }, { impact: "nope" }]) {
+      const query = await tools.get("okf_query").execute("id", params, undefined, undefined, mockCtx());
+      expect(query.content[0].text).toMatch(/okf \{ operation: "search" \}/);
+      expect(query.content[0].text).not.toMatch(HIDDEN_TOOL);
+    }
+    expect(JSON.stringify(tools.get("okf_links"))).not.toMatch(HIDDEN_TOOL);
+    expect(JSON.stringify(tools.get("okf_query"))).not.toMatch(HIDDEN_TOOL);
   });
 });

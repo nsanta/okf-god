@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildEntry, type CatalogEntry, type CatalogKind } from "../src/catalog.ts";
-import { resolveCatalogEntry } from "../src/resolve.ts";
+import { resolveCatalogEntry, OKF_SEARCH_CALL } from "../src/resolve.ts";
 
 const R1 = "/root-one";
 const R2 = "/root-two";
@@ -109,12 +109,26 @@ describe("resolveCatalogEntry path ladder", () => {
     expect(error).toContain("ambiguous");
   });
 
-  it("an unknown path lists the accepted forms and suggests okf_search", () => {
+  it("an unknown path lists the accepted forms and names the okf search call", () => {
     const error = expectError(resolveCatalogEntry(entries, { path: "elusive/target" }));
     expect(error).toContain("elusive/target");
     expect(error).toContain("doc/mock");
     expect(error).toContain("docs/mock.md");
-    expect(error).toContain("okf_search");
+    expect(error).toContain('Use okf { operation: "search" } to find resources, or pass a resource name.');
+    expect(error).not.toContain("okf_search");
+  });
+
+  it("the not-found messages name the search call a caller passes: the hidden okf_read keeps its own", () => {
+    const legacy = { searchCall: "okf_search" };
+    expect(expectError(resolveCatalogEntry(entries, { path: "elusive/target" }, legacy))).toContain(
+      "Use okf_search to find resources, or pass a resource name.",
+    );
+    expect(expectError(resolveCatalogEntry(entries, { name: "ghost" }, legacy))).toBe(
+      'No catalog entry named "ghost". Try okf_search to find resource names.',
+    );
+    // A blank call changes the wording, not the resolution; a resolved entry never carries it.
+    expectEntry(resolveCatalogEntry(entries, { name: "status" }, legacy));
+    expect(OKF_SEARCH_CALL).toBe('okf { operation: "search" }');
   });
 });
 
@@ -138,7 +152,7 @@ describe("resolveCatalogEntry name handling", () => {
   it("reports a missing name", () => {
     const error = expectError(resolveCatalogEntry(entries, { name: "ghost" }));
     expect(error).toContain("ghost");
-    expect(error).toContain("okf_search");
+    expect(error).toBe('No catalog entry named "ghost". Try okf { operation: "search" } to find resource names.');
   });
 
   it("falls through to the name when the path matches nothing", () => {
