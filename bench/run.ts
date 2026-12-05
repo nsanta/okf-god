@@ -261,7 +261,7 @@ export interface RunRecord {
   prompt: string;
   /** Full spawn argv (including the node prefix when the cli.js fallback is used). */
   argv: string[];
-  /** chars/4 of the text of every `okf_read` and `read` result the model received. */
+  /** chars/4 of the text of every document read the model received: a `read` result, or an `okf` result whose call had `operation: "read"`. */
   contentTokens: number;
   /** chars/4 of the task's gold section (manifest.json); null when unavailable. */
   neededTokens: number | null;
@@ -269,7 +269,7 @@ export interface RunRecord {
   readingEfficiency: number | null;
   /** Every tool result, all tools. */
   toolCalls: number;
-  /** `okf_read` and `read` results. */
+  /** Document reads: `read` results and `okf` results whose call had `operation: "read"`. */
   readCalls: number;
   /** Per tool name: `calls`, `chars` and chars/4 `tokens` of its results. */
   tools: Record<string, ToolStat>;
@@ -643,13 +643,13 @@ export function renderSummary(info: SummaryInfo, rows: readonly CellSummary[]): 
     "- `Content tok`, `Needed tok` and `Efficiency` are chars/4 estimates, not the provider's tokenizer.",
   );
   lines.push(
-    "- `Efficiency` is `—` when an invocation returned no `okf_read` or `read` result, or when needed tokens are unavailable. Document content fetched through `bash` or another tool is not counted in `Content tok`: it shows only in that tool's entry of the raw `tools` breakdown.",
+    "- `Efficiency` is `—` when an invocation returned no document read (a `read` result, an `okf` result whose call had `operation: \"read\"`, or `okf_read` as in captures recorded before `okf` replaced it), or when needed tokens are unavailable. Document content fetched through `bash` or another tool is not counted in `Content tok`: it shows only in that tool's entry of the raw `tools` breakdown.",
   );
   lines.push(
     "- `Needed tok` come from `manifest.json` (issue #3) and are unavailable (`—`) without it.",
   );
   lines.push(
-    "- `Content tok` counts whole tool results: an `okf_read` result carries its summary header and links line, a `read` result the file's lines, frontmatter included, and any truncation notice, so an efficiency below 1 does not by itself mean the arm read more than the gold section.",
+    "- `Content tok` counts whole tool results: an `okf` read result (`okf_read` in older captures) carries its summary header and links line, a `read` result the file's lines, frontmatter included, and any truncation notice, so an efficiency below 1 does not by itself mean the arm read more than the gold section.",
   );
   lines.push("");
   return lines.join("\n");
