@@ -1,10 +1,12 @@
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import okfGodExtension from "../src/index.ts";
 import { GraphPopupComponent } from "../src/graph-popup.ts";
+import { LinkGraph } from "../src/graph.ts";
 import { SectionIndexCache } from "../src/reader.ts";
+import { estimateTokens } from "../src/usage.ts";
 
 const FIXTURES = mkdtempSync(join(tmpdir(), "okf-wiring-"));
 afterAll(() => {
@@ -19,30 +21,37 @@ function write(relPath: string, content: string): void {
 
 // Fixture workspace: skills/docs/agents roots + okf.json pointing at them.
 const CWD = join(FIXTURES, "ws");
-write(
-  "skills/deploy/SKILL.md",
-  "---\nname: deploy\ntitle: Deploy Skill\ndescription: Deploys services.\ntags: [ops]\nstatus: stable\n---\nDeploy body. See [runbook](../../docs/runbook.md).\n",
-);
-write(
-  "docs/runbook.md",
-  "---\ntype: Playbook\ntitle: Runbook\ndescription: Operational runbook.\ntags: [ops]\nstatus: stable\nverified: { by: human:amy, at: 2026-01-01T00:00:00Z }\n---\nRunbook body.\n",
-);
-write(
-  "docs/guides/nested.md",
-  "---\ntype: Guide\ntitle: Nested Guide\ndescription: Nested guide inside a docs subfolder.\ntags: [guide]\n---\nNested body.\n",
-);
-write(
-  "agents/reviewer.md",
-  "---\nname: reviewer\ndescription: Reviews changes.\ntags: [quality]\n---\n",
-);
-write(
-  ".pi/okf.json",
-  JSON.stringify({
-    skills: ["skills"],
-    docs: ["docs"],
-    agents: ["agents"],
-  }),
-);
+const BASE_FIXTURES: Record<string, string> = {
+  "skills/deploy/SKILL.md":
+    "---\nname: deploy\ntitle: Deploy Skill\ndescription: Deploys services.\ntags: [ops]\nstatus: stable\n---\nDeploy body. See [runbook](../../docs/runbook.md).\n",
+  "docs/runbook.md":
+    "---\ntype: Playbook\ntitle: Runbook\ndescription: Operational runbook.\ntags: [ops]\nstatus: stable\nverified: { by: human:amy, at: 2026-01-01T00:00:00Z }\n---\nRunbook body.\n",
+  "docs/guides/nested.md":
+    "---\ntype: Guide\ntitle: Nested Guide\ndescription: Nested guide inside a docs subfolder.\ntags: [guide]\n---\nNested body.\n",
+  "agents/reviewer.md": "---\nname: reviewer\ndescription: Reviews changes.\ntags: [quality]\n---\n",
+};
+const OKF_JSON = JSON.stringify({
+  skills: ["skills"],
+  docs: ["docs"],
+  agents: ["agents"],
+});
+for (const [path, content] of Object.entries(BASE_FIXTURES)) write(path, content);
+write(".pi/okf.json", OKF_JSON);
+
+/**
+ * A new temporary workspace holding the base fixtures (and `okf.json`), plus
+ * `extra`: for a test that must see only those concepts, whatever earlier
+ * tests left in the shared workspace.
+ */
+function freshWorkspace(extra: Record<string, string> = {}): string {
+  const dir = mkdtempSync(join(tmpdir(), "okf-wiring-fresh-"));
+  const files = { ...BASE_FIXTURES, ".pi/okf.json": OKF_JSON, ...extra };
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), content, "utf8");
+  }
+  return dir;
+}
 
 type Handler = (event: any, ctx: any) => any;
 
@@ -100,7 +109,7 @@ const firstLine = (result: any): string => result.content[0].text.split("\n")[0]
 describe("okf-god wiring", () => {
   it("registers tools, commands, and lifecycle handlers lazily (no scans in the factory body)", async () => {
     const { tools, commands, handlers } = await setup();
-    for (const name of ["okf_search", "okf_read", "okf_links", "okf_list", "okf_query", "okf_schema", "okf_scaffold", "okf_check"]) {
+    for (const name of ["okf_search", "okf_read", "okf_links", "okf_list", "okf_map", "okf_query", "okf_schema", "okf_scaffold", "okf_check"]) {
       expect(tools.get(name)?.parameters).toBeDefined();
       expect(tools.get(name)?.label).toBeTypeOf("string");
     }
@@ -133,6 +142,146 @@ describe("okf-god wiring", () => {
     expect(firstLine(result)).toContain("1 resource");
     expect(result.content[0].text).toContain("deploy (skill)");
     expect(result.details.count).toBe(1);
+  });
+
+  // --- okf_map: the base fixture only (runbook, deploy, reviewer, nested) ---
+
+  const RUNBOOK_LINE = "doc/runbook · stable · human-reviewed · used 0 times this session";
+  const DEPLOY_LINE = "skill/deploy · stable · unverified · used 0 times this session";
+  const REVIEWER_LINE = "agent/reviewer · stable · unverified · used 0 times this session";
+  const NESTED_LINE = "doc/nested · stable · unverified · used 0 times this session";
+  const OMITTED = "Call okf_map with a larger maxTokens for more.";
+  const mapWith =
+    (tools: Map<string, any>) =>
+    async (params: Record<string, unknown>, ctx: Record<string, unknown> = mockCtx()): Promise<any> =>
+      tools.get("okf_map").execute("id", params, undefined, undefined, ctx);
+
+  it("okf_map lists every concept by degree, then trust, under one budget, then the outline of the entries with sections", async () => {
+    const { tools, appended } = await setup();
+    const ctx = mockCtx({ hasUI: true });
+    const requested = vi.spyOn(SectionIndexCache.prototype, "get");
+    const result = await mapWith(tools)({}, ctx);
+    const text = result.content[0].text as string;
+    expect(text.split("\n")).toEqual([
+      "OKF map — 4 concepts, 4 shown (budget 1500 tokens):",
+      RUNBOOK_LINE,
+      DEPLOY_LINE,
+      REVIEWER_LINE,
+      NESTED_LINE,
+      "",
+      "  doc/runbook:",
+      "    (preamble) · L9-9 · 13 chars · Runbook body.",
+      "  skill/deploy:",
+      "    (preamble) · L8-8 · 50 chars · Deploy body.",
+      "  doc/nested:",
+      "    (preamble) · L7-7 · 12 chars · Nested body.",
+    ]);
+    expect(text).not.toContain("truncated");
+    expect(result.details).toEqual({ concepts: 4, shown: 4, omitted: 0, truncated: false });
+    expect(estimateTokens(text.length)).toBeLessThanOrEqual(1500);
+    // Every shown entry's index, reviewer's included: its empty body has no sections, so no block.
+    expect(requested.mock.calls.map(([entry]) => entry.name)).toEqual(["runbook", "deploy", "reviewer", "nested"]);
+    // No usage event, no session entry, no widget call: the map must not lift its own ranking.
+    expect(appended).toHaveLength(0);
+    expect(ctx.ui.setWidget).not.toHaveBeenCalled();
+    expect(ctx.ui.notify).not.toHaveBeenCalled();
+  });
+
+  it("okf_map ranks what the session used first and records no usage of its own, with four details keys and no ledger number", async () => {
+    const { tools, appended } = await setup();
+    const ctx = mockCtx({ hasUI: true });
+    await tools.get("okf_read").execute("id", { name: "nested" }, undefined, undefined, ctx);
+    expect(appended).toHaveLength(1);
+    const widgetCalls = ctx.ui.setWidget.mock.calls.length;
+    const result = await mapWith(tools)({}, ctx);
+    const text = result.content[0].text as string;
+    expect(text.split("\n").slice(1, 5)).toEqual([
+      "doc/nested · stable · unverified · used 1 time this session",
+      RUNBOOK_LINE,
+      DEPLOY_LINE,
+      REVIEWER_LINE,
+    ]);
+    expect(Object.keys(result.details)).toEqual(["concepts", "shown", "omitted", "truncated"]);
+    for (const carried of [text, JSON.stringify(result.details)]) {
+      expect(carried).not.toMatch(/tokensReturned|counterfactual/);
+      expect(carried).not.toMatch(/saved -?\d+ \/ \d+ tokens/);
+    }
+    expect(appended).toHaveLength(1);
+    expect(ctx.ui.setWidget.mock.calls).toHaveLength(widgetCalls);
+  });
+
+  it("okf_map keeps whole lines within maxTokens and names what it left out; no index is read while a concept line is cut", async () => {
+    const { tools } = await setup();
+    const map = mapWith(tools);
+    const requested = vi.spyOn(SectionIndexCache.prototype, "get");
+    const budgeted = async (params: Record<string, unknown>): Promise<any> => {
+      const result = await map(params);
+      const maxTokens = typeof params.maxTokens === "number" && params.maxTokens > 0 ? params.maxTokens : 1500;
+      expect(estimateTokens(result.content[0].text.length), JSON.stringify(params)).toBeLessThanOrEqual(maxTokens);
+      return result;
+    };
+    const full = await budgeted({});
+    requested.mockClear(); // the default map read the four shown entries; what follows is counted from zero
+    const small = await budgeted({ maxTokens: 60 });
+    expect(small.content[0].text).toBe(
+      ["OKF map — 4 concepts, 1 shown (budget 60 tokens):", RUNBOOK_LINE, "", `truncated: 3 of 4 concepts omitted. ${OMITTED}`].join("\n"),
+    );
+    expect(small.details).toEqual({ concepts: 4, shown: 1, omitted: 3, truncated: true });
+    expect(requested).not.toHaveBeenCalled();
+    const medium = await budgeted({ maxTokens: 100 });
+    // runbook's block fits the remainder and deploy's is refused without a read; the report then costs the block and one line.
+    expect(requested.mock.calls.map(([entry]) => entry.name)).toEqual(["runbook"]);
+    requested.mockClear();
+    expect(medium.content[0].text.split("\n")).toEqual([
+      "OKF map — 4 concepts, 3 shown (budget 100 tokens):",
+      RUNBOOK_LINE,
+      DEPLOY_LINE,
+      REVIEWER_LINE,
+      "",
+      `truncated: 1 of 4 concepts omitted. ${OMITTED}`,
+    ]);
+    expect(medium.details).toEqual({ concepts: 4, shown: 3, omitted: 1, truncated: true });
+    // An invalid budget is the default's.
+    const invalid = await budgeted({ maxTokens: 0 });
+    expect(invalid.content[0].text).toBe(full.content[0].text);
+    expect(invalid.details).toEqual(full.details);
+    // Too small for a single concept line: the header, a blank line and the report, nothing else.
+    const floor = await map({ maxTokens: 5 });
+    expect(floor.content[0].text).toBe(
+      `OKF map — 4 concepts, 0 shown (budget 5 tokens):\n\ntruncated: 4 of 4 concepts omitted. ${OMITTED}`,
+    );
+    expect(floor.details.shown).toBe(0);
+  });
+
+  it("okf_map ranks by degree 0 for every entry, with a warning, when the graph build fails", async () => {
+    const { tools } = await setup();
+    const ctx = mockCtx();
+    const broken = vi.spyOn(LinkGraph.prototype, "rebuild").mockRejectedValue(new Error("graph unavailable"));
+    try {
+      const result = await mapWith(tools)({}, ctx);
+      // No degree for anyone: runbook keeps the lead on trust, the rest follow on kind.
+      expect(result.content[0].text.split("\n").slice(1, 5)).toEqual([RUNBOOK_LINE, REVIEWER_LINE, NESTED_LINE, DEPLOY_LINE]);
+      expect(result.details).toEqual({ concepts: 4, shown: 4, omitted: 0, truncated: false });
+      expect(ctx.ui.notify).toHaveBeenCalledWith("okf-god: graph unavailable", "warning");
+    } finally {
+      broken.mockRestore();
+    }
+  });
+
+  it("okf_map on an empty catalog is one line, with nothing shown or omitted", async () => {
+    const mock = mockPi();
+    okfGodExtension(mock.pi as any);
+    // Only the config, naming non-empty root arrays: an absent or empty one would fall back to the HOME roots.
+    const empty = mkdtempSync(join(tmpdir(), "okf-wiring-empty-"));
+    mkdirSync(join(empty, ".pi"));
+    writeFileSync(join(empty, ".pi/okf.json"), OKF_JSON, "utf8");
+    mock.handlers.get("session_start")![0]({ type: "session_start", reason: "startup" }, mockCtx({ cwd: empty }));
+    const result = await mock.tools
+      .get("okf_map")
+      .execute("id", {}, undefined, undefined, mockCtx({ cwd: empty }));
+    expect(result.content[0].text).toBe("The OKF catalog is empty.");
+    expect(result.details).toEqual({ concepts: 0, shown: 0, omitted: 0, truncated: false });
+    rmSync(empty, { recursive: true, force: true });
   });
 
   it("okf_search ranks and reports status/trust signals", async () => {
@@ -1724,7 +1873,7 @@ describe("okf-god wiring", () => {
 
   // --- prompt budget and tool exposure ---
 
-  it("keeps a prompt budget: five tools are deferred, every declaration stays short", async () => {
+  it("keeps a prompt budget: six tools are deferred, every declaration stays short", async () => {
     const { tools } = await setup();
     const size = (tool: any): number =>
       JSON.stringify({
@@ -1734,16 +1883,18 @@ describe("okf-god wiring", () => {
         promptGuidelines: tool.promptGuidelines,
       }).length + (tool.promptSnippet ?? "").length;
     // Not declared until activated (--tools +name, defaultTools, tool_search): three for walking
-    // the typed graph, two for writing documentation, none needed by a lookup on every request.
+    // the typed graph, two for writing documentation, one to orient in a whole bundle; none needed
+    // by a lookup on every request.
     expect(tools.get("okf_links")).toMatchObject({ exposure: "deferred" });
     expect(tools.get("okf_schema")).toMatchObject({ exposure: "deferred" });
     expect(tools.get("okf_query")).toMatchObject({ exposure: "deferred" });
     expect(tools.get("okf_scaffold")).toMatchObject({ exposure: "deferred" });
     expect(tools.get("okf_check")).toMatchObject({ exposure: "deferred" });
+    expect(tools.get("okf_map")).toMatchObject({ exposure: "deferred" });
     // Pins, not targets: okf_query (9 parameters) and the deferred okf_scaffold (11) are the
     // heaviest because of their JSON schemas; none may grow past these without a deliberate decision.
     for (const [name, tool] of tools) expect(size(tool), name).toBeLessThanOrEqual(1600);
-    // What every session pays: the declared tools (the five deferred ones cost nothing until activated).
+    // What every session pays: the declared tools (the six deferred ones cost nothing until activated).
     const declared = [...tools.values()].filter((tool: any) => tool.exposure !== "deferred");
     expect(declared.map((tool: any) => tool.name).sort()).toEqual([
       "okf_list",
@@ -2020,5 +2171,48 @@ describe("okf-god wiring", () => {
     const ctx = mockCtx();
     await commands.get("okf-usage")!.handler("", ctx);
     expect(ctx.ui.notify.mock.calls[0][0]).toBe("OKF usage — 0 skills · 1 docs · 0 agents\ndoc/runbook (doc_read)");
+  });
+
+  // --- okf_map with a multi-section entry on disk (after /okf-reload's 4 docs count) ---
+
+  it("okf_map outlines a multi-section entry as okf_read's outline view prints it, reading every shown entry's index", async () => {
+    // A fresh workspace: the base fixtures plus usage-guide, and none of what earlier tests left on disk.
+    const fresh = freshWorkspace({ "docs/usage-guide.md": USAGE_GUIDE });
+    const mock = mockPi();
+    okfGodExtension(mock.pi as any);
+    mock.handlers.get("session_start")![0]({ type: "session_start", reason: "startup" }, mockCtx({ cwd: fresh }));
+    const requested = vi.spyOn(SectionIndexCache.prototype, "get");
+    const result = await mock.tools.get("okf_map").execute("id", {}, undefined, undefined, mockCtx({ cwd: fresh }));
+    const text = result.content[0].text as string;
+    const lines = text.split("\n");
+    expect(lines).toEqual([
+      // usage-guide links to runbook, so runbook's degree is 2; then usage-guide and deploy (degree 1, doc before skill).
+      "OKF map — 5 concepts, 5 shown (budget 1500 tokens):",
+      RUNBOOK_LINE,
+      "doc/usage-guide · stable · unverified · used 0 times this session",
+      DEPLOY_LINE,
+      REVIEWER_LINE,
+      NESTED_LINE,
+      "",
+      "  doc/runbook:",
+      "    (preamble) · L9-9 · 13 chars · Runbook body.",
+      "  doc/usage-guide:",
+      ...OUTLINE_LINES.map((line) => `    ${line}`),
+      "  skill/deploy:",
+      "    (preamble) · L8-8 · 50 chars · Deploy body.",
+      "  doc/nested:",
+      "    (preamble) · L7-7 · 12 chars · Nested body.",
+    ]);
+    expect(text).not.toContain("truncated");
+    expect(result.details).toEqual({ concepts: 5, shown: 5, omitted: 0, truncated: false });
+    expect(requested.mock.calls.map(([entry]) => entry.name)).toEqual(["runbook", "usage-guide", "deploy", "reviewer", "nested"]);
+    requested.mockRestore();
+    // The same lines okf_read's outline view prints after its header.
+    const read = await mock.tools
+      .get("okf_read")
+      .execute("id", { name: "usage-guide", view: "outline" }, undefined, undefined, mockCtx({ cwd: fresh }));
+    const at = lines.indexOf("  doc/usage-guide:");
+    expect(lines.slice(at + 1, at + 6)).toEqual(afterBlank(read.content[0].text).map((line) => `    ${line}`));
+    rmSync(fresh, { recursive: true, force: true });
   });
 });
