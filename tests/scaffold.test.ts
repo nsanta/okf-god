@@ -12,6 +12,7 @@ import {
   renderScaffold,
   sameTypeSiblings,
   settleLinks,
+  siblingEdgesOf,
   suggestLinks,
   suggestedLinkDetails,
   suggestionBlock,
@@ -132,15 +133,6 @@ const proposalFor = (type: string, title: string): ScaffoldProposal => ({
   title,
   warnings: [],
 });
-
-/** The typed edges leaving a proposal's same-type siblings, as the handler hands them to the ranking. */
-function siblingEdges(entries: CatalogEntry[], proposal: ScaffoldProposal, graph: { outgoing: (path: string) => any[] }): SiblingEdge[] {
-  return sameTypeSiblings(entries, proposal).flatMap((sibling) =>
-    graph
-      .outgoing(sibling.path)
-      .flatMap((edge) => (edge.kind && edge.entry ? [{ sibling, predicate: edge.kind, target: edge.entry }] : [])),
-  );
-}
 
 /** Narrow a proposal or fail the test with the scaffold error. */
 function mustPropose(result: ReturnType<typeof proposeScaffold>) {
@@ -434,13 +426,13 @@ describe("suggestLinks", () => {
     const proposal = mustPropose(proposeScaffold(entries, roots, bundles, req));
     // Both siblings count, the lowercase `service` one too; their edges carry both predicates as authored.
     expect(sameTypeSiblings(entries, proposal).map((sibling) => sibling.name).sort()).toEqual(["ingest", "replay"]);
-    expect(siblingEdges(entries, proposal, graph).map((edge) => `${edge.sibling.name} ${edge.predicate} ${edge.target.name}`).sort()).toEqual([
+    expect(siblingEdgesOf(entries, proposal, graph).map((edge) => `${edge.sibling.name} ${edge.predicate} ${edge.target.name}`).sort()).toEqual([
       "ingest feeds_into raw",
       "ingest scheduled_by nightly",
       "replay feeds_into ingestion",
       "replay feeds_into raw",
     ]);
-    const set = suggestLinks(vocabulary, entries, proposal, undefined, siblingEdges(entries, proposal, graph), 5);
+    const set = suggestLinks(vocabulary, entries, proposal, undefined, siblingEdgesOf(entries, proposal, graph), 5);
     expect(set.declared.map((predicate) => predicate.name)).toEqual(["feeds_into"]);
     expect(suggestionBlock(set, "Service")).toEqual([
       "Predicates a Service may emit: feeds_into (Output of this concept flows into the target.)",
@@ -461,7 +453,7 @@ describe("suggestLinks", () => {
     const graph = await buildLinkGraph(entries, { roots, bundles, vocabulary });
     const req = request({ title: "Ingestion", type: "Service", section: "services" });
     const proposal = mustPropose(proposeScaffold(entries, roots, bundles, req));
-    const edges = siblingEdges(entries, proposal, graph);
+    const edges = siblingEdgesOf(entries, proposal, graph);
     const full = suggestLinks(vocabulary, entries, proposal, undefined, edges, 5).links;
     // raw is reached by two siblings and scores nothing; ingestion-pipeline scores highest and no sibling reaches it.
     expect(full.map((link) => link.target.name)).toEqual(["raw", "ingestion", "ingestion-pipeline"]);

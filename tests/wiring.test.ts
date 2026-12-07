@@ -1274,18 +1274,41 @@ describe("okf-god wiring", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it("okf_scaffold ranks a target that a same-type sibling reaches through a typed link before a higher-scoring search hit", async () => {
+    // One Playbook beside the draft carries a typed link to the runbook; the other scores higher on name and tags.
+    const dir = freshWorkspace({
+      "docs/guides/deploy-runbook.md":
+        "---\ntype: Playbook\ntitle: Deploy runbook\ndescription: Deploys the service.\ntags: [runbook]\n---\nSee [Runbook](../runbook.md \"{type: related_to}\").\n",
+    });
+    const { tools, ctx } = sessionIn(dir);
+    const result = await tools.get("okf_scaffold").execute("id", { title: "Rollback runbook", type: "Playbook", section: "guides" }, undefined, undefined, ctx);
+    const lines = (result.content[0].text as string).split("\n");
+    expect(lines.slice(3, 7)).toEqual([
+      "",
+      "Suggested links (2; printed, not written):",
+      "1. related_to → doc/runbook (score 2.5 · 1 sibling) — Operational runbook.",
+      "2. related_to → doc/deploy-runbook (score 5.5) — Deploys the service.",
+    ]);
+    expect(lines.slice(7, 9)).toEqual(["", "---"]);
+    expect(result.details.suggestedLinks).toEqual([
+      { predicate: "related_to", target: "doc/runbook", path: join(dir, "docs/runbook.md"), score: 2.5, siblings: 1 },
+      { predicate: "related_to", target: "doc/deploy-runbook", path: join(dir, "docs/guides/deploy-runbook.md"), score: 5.5 },
+    ]);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   it("okf_scaffold with suggest: 0 prints today's text and builds no graph, and every refusal returns before any graph is built", async () => {
     const dir = freshWorkspace();
     const { tools, ctx } = sessionIn(dir);
     const rebuild = vi.spyOn(LinkGraph.prototype, "rebuild");
     try {
       const off = await tools.get("okf_scaffold").execute("id", { title: "Rollback runbook", type: "Playbook", section: "guides", suggest: 0 }, undefined, undefined, ctx);
+      // Today's dry run: the skeleton follows the header's last line directly, with no blank line.
       const lines = (off.content[0].text as string).split("\n");
-      expect(lines.slice(0, 5)).toEqual([
+      expect(lines.slice(0, 4)).toEqual([
         `Proposed Markdown concept at ${join(dir, "docs/guides/rollback-runbook.md")}`,
         "type: Playbook (explicit) · section: guides · format: md",
         "(not written; pass write: true to create it, then fill the body)",
-        "",
         "---",
       ]);
       expect(off.content[0].text).not.toContain("Suggested links");
@@ -1331,13 +1354,13 @@ describe("okf-god wiring", () => {
     const note = "suggestions skipped: the link graph could not be built (graph unavailable).";
     try {
       const dry = await tools.get("okf_scaffold").execute("id", { title: "Rollback runbook", type: "Playbook", section: "guides" }, undefined, undefined, ctx);
+      // No block, so the skeleton follows the header directly, as with suggest: 0.
       const lines = (dry.content[0].text as string).split("\n");
-      expect(lines.slice(0, 6)).toEqual([
+      expect(lines.slice(0, 5)).toEqual([
         `Proposed Markdown concept at ${join(dir, "docs/guides/rollback-runbook.md")}`,
         "type: Playbook (explicit) · section: guides · format: md",
         `note: ${note}`,
         "(not written; pass write: true to create it, then fill the body)",
-        "",
         "---",
       ]);
       expect(dry.content[0].text).toContain("status: draft");

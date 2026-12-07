@@ -174,6 +174,30 @@ export function sameTypeSiblings(
   );
 }
 
+/** What the suggestion ranking needs of the link graph: the edges leaving a path. */
+export interface OutgoingView {
+  outgoing(path: string): readonly { kind?: string; entry?: CatalogEntry }[];
+}
+
+/**
+ * The typed edges leaving a proposal's same-type siblings, as the ranking
+ * takes them: one per edge that carries a predicate and reaches a concept.
+ * The graph is read through `outgoing` alone, so nothing here is built.
+ */
+export function siblingEdgesOf(
+  entries: readonly CatalogEntry[],
+  proposal: ScaffoldProposal,
+  graph: OutgoingView,
+): SiblingEdge[] {
+  const edges: SiblingEdge[] = [];
+  for (const sibling of sameTypeSiblings(entries, proposal)) {
+    for (const edge of graph.outgoing(sibling.path)) {
+      if (edge.kind && edge.entry) edges.push({ sibling, predicate: edge.kind, target: edge.entry });
+    }
+  }
+  return edges;
+}
+
 function isReserved(name: string): boolean {
   const lower = name.toLowerCase();
   return RESERVED_FILENAMES.has(`${lower}.md`) || RESERVED_FILENAMES.has(`${lower}.html`);

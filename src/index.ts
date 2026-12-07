@@ -62,16 +62,14 @@ import { EXPORT_FILE_NAMES, EXPORT_FORMATS, exportGraph, type ExportFormat, type
 import {
   proposeScaffold,
   renderScaffold,
-  sameTypeSiblings,
   settleLinks,
+  siblingEdgesOf,
   suggestLinks,
   suggestedLinkDetails,
   suggestionBlock,
   suggestionCount,
   type NamedLink,
-  type ScaffoldProposal,
   type ScaffoldRequest,
-  type SiblingEdge,
   type SuggestedLinkDetails,
 } from "./scaffold.ts";
 import { isCurrent, replacementFor } from "./policy.ts";
@@ -1065,17 +1063,6 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     return typeof target === "string" ? target : (JSON.stringify(target) ?? String(target));
   }
 
-  /** The typed edges leaving a proposal's same-type siblings, as the suggestion ranking takes them. */
-  function siblingEdges(entries: CatalogEntry[], proposal: ScaffoldProposal, graph: LinkGraph): SiblingEdge[] {
-    const edges: SiblingEdge[] = [];
-    for (const sibling of sameTypeSiblings(entries, proposal)) {
-      for (const edge of graph.outgoing(sibling.path)) {
-        if (edge.kind && edge.entry) edges.push({ sibling, predicate: edge.kind, target: edge.entry });
-      }
-    }
-    return edges;
-  }
-
   pi.registerTool({
     name: "okf_scaffold",
     label: "OKF Scaffold",
@@ -1175,22 +1162,24 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
           }
         }
 
-        // Suggestions are printed, never written: the graph is built only here, and a failed build only costs them.
+        // Suggestions are printed, never written: the graph is built only here, and only its build degrades.
+        // `details.warnings` is the same array, so the note lands in the header and in the details alike.
         let block: string[] = [];
         let suggested: SuggestedLinkDetails[] | undefined;
-        const suggest = suggestionCount(params.suggest);
+        const suggest = suggestionCount(request.suggest);
         if (suggest > 0) {
           suggested = [];
-          try {
-            const graph = await ensureGraph();
-            const edges = siblingEdges(state.entries, proposal, graph);
-            const set = suggestLinks(vocabulary, state.entries, proposal, request.description, edges, suggest);
-            block = suggestionBlock(set, proposal.type);
-            suggested = set.links.map(suggestedLinkDetails);
-          } catch (error) {
+          const graph = await ensureGraph().catch((error) => {
             warnings.push(
               `suggestions skipped: the link graph could not be built (${error instanceof Error ? error.message : String(error)}).`,
             );
+            return undefined;
+          });
+          if (graph) {
+            const edges = siblingEdgesOf(state.entries, proposal, graph);
+            const set = suggestLinks(vocabulary, state.entries, proposal, request.description, edges, suggest);
+            block = suggestionBlock(set, proposal.type);
+            suggested = set.links.map(suggestedLinkDetails);
           }
         }
         const resultDetails = suggested === undefined ? details : { ...details, suggestedLinks: suggested };
@@ -1201,8 +1190,9 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
           ...(unresolvedLinks.length ? [`not linked (not in the catalog): ${unresolvedLinks.join(", ")}`] : []),
           ...(params.write ? [] : ["(not written; pass write: true to create it, then fill the body)"]),
         ];
-        // The block, when there is one, sits between two blank lines; the header's blank line stays either way.
-        const blockLines = block.length > 0 ? ["", ...block, ""] : [""];
+        // The block sits between two blank lines; a write keeps its blank line before `Wrote …` either way,
+        // and a dry run without a block joins the skeleton to the header, as it always did.
+        const blockLines = block.length > 0 ? ["", ...block, ""] : params.write ? [""] : [];
         const skeleton = renderScaffold(proposal, request, settled.links);
         if (!params.write) return textResult([...head, ...blockLines, skeleton].join("\n"), resultDetails);
         await mkdir(dirname(proposal.path), { recursive: true });
