@@ -752,9 +752,10 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     // Deferred: not declared until activated (--tools +okf_map, defaultTools, tool_search).
     exposure: "deferred",
     description:
-      "One budgeted page of the whole OKF bundle: a line per concept (`kind/name · status · trust · used N times this session`, " +
-      "an okf { operation: \"read\" } path), ranked by this session's usage, then link degree, then trust; then the heading outline of the " +
-      "top entries (each label is that call's `section` value); a last line names what the budget left out.",
+      "One budgeted page of the whole OKF bundle: a line per concept (`kind/name · status · trust`, an okf { operation: \"read\" } path, " +
+      "then ` · used N time[s] this session` only for a concept this session used), ranked by this session's usage, then link degree, " +
+      "then trust; then the heading outline of the top entries (each label is that call's `section` value); a last line names what " +
+      "the budget left out.",
     promptSnippet: "See what an OKF bundle holds, ranked by what this session used",
     parameters: Type.Object({
       maxTokens: Type.Optional(

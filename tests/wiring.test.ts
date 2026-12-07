@@ -285,6 +285,15 @@ describe("okf-god wiring", () => {
     rmSync(empty, { recursive: true, force: true });
   });
 
+  it("okf_map's description says what its lines print: the usage tail only for a concept this session used", async () => {
+    const { tools } = await setup();
+    const description: string = tools.get("okf_map").description;
+    expect(description).toContain("`kind/name · status · trust`, an okf { operation: \"read\" } path");
+    expect(description).toContain("` · used N time[s] this session` only for a concept this session used");
+    // The old sentence, `trust · used N times this session`, promised the tail on every line.
+    expect(description).not.toContain("used N times this session");
+  });
+
   it("okf_search ranks and reports status/trust signals", async () => {
     const { tools } = await setup();
     const result = await tools
