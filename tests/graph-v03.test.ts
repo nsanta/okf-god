@@ -1,11 +1,13 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { readBundleMeta, type BundleMeta } from "../src/bundle.ts";
 import { scanCatalog, type CatalogKind } from "../src/catalog.ts";
 import {
   buildLinkGraph,
+  type BuildGraphOptions,
   extractHtmlLinkOccurrences,
   extractHtmlLinks,
   extractLinkOccurrences,
@@ -24,12 +26,13 @@ function write(relPath: string, content: string): void {
   writeFileSync(full, content, "utf8");
 }
 
-async function buildBundle(relRoot: string) {
+/** `read` is the graph's body reader (`BuildGraphOptions.read`): a test passes a recording one. */
+async function buildBundle(relRoot: string, read?: BuildGraphOptions["read"]) {
   const root = join(FIXTURES, relRoot);
   const roots: Record<CatalogKind, string[]> = { skill: [], doc: [root], agent: [] };
   const entries = await scanCatalog(roots);
   const bundles = [await readBundleMeta(root)].filter((b): b is BundleMeta => b !== undefined);
-  const graph = await buildLinkGraph(entries, { roots, bundles });
+  const graph = await buildLinkGraph(entries, { roots, bundles, read });
   return { root, graph };
 }
 
@@ -206,13 +209,17 @@ describe("graph resolution (OKF v0.3 §6)", () => {
       "states/docs/a.md",
       "---\ntype: Reference\n---\n[readme](../README.md) [index](./index.md) [ghost](./ghost.md)\n",
     );
-    const { root, graph } = await buildBundle("states/docs");
+    // The graph reads bodies through the injected reader only; a target outside
+    // the bundle root is classified by a stat, never read (§6, §11.2).
+    const read = vi.fn((path: string) => readFile(path, "utf8"));
+    const { root, graph } = await buildBundle("states/docs", read);
     const out = graph.outgoing(join(root, "a.md"));
     expect(out.map((e) => [e.rawTarget, e.targetState, e.broken])).toEqual([
       ["../README.md", "non-concept", true],
       ["./index.md", "non-concept", true],
       ["./ghost.md", "missing", true],
     ]);
+    expect(read.mock.calls.map(([path]) => path)).toEqual([join(root, "a.md")]);
   });
 });
 

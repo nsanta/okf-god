@@ -31,6 +31,14 @@ describe("deriveTrustTier (OKF §5.3)", () => {
     );
   });
 
+  it("treats a scheme OKF does not define as non-human (v0.3 §7)", () => {
+    // Only `human:` gives the human-reviewed tier; any other scheme is accepted and non-human.
+    expect(deriveTrustTier([{ by: "ci:github", at: "2026-06-26T02:00:00Z" }])).toBe("machine-confirmed");
+    expect(deriveTrustTier([{ by: "Human:ahormati", at: "2026-06-26T02:00:00Z" }])).toBe(
+      "machine-confirmed",
+    );
+  });
+
   it("returns human-reviewed when any human:<id> verifier is present", () => {
     expect(deriveTrustTier({ by: "human:ahormati", at: "2026-06-25T09:00:00Z" })).toBe(
       "human-reviewed",

@@ -29,7 +29,9 @@ the decisions behind the shape. The user-facing surface is documented in the
    scan time, so the catalog stays small.
 3. **Permissive conformance (OKF §11).** Nothing is ever rejected: unknown fields and types are
    ignored, missing frontmatter yields a minimal entry, broken links are kept as edges, and
-   malformed lifecycle values fall back to safe defaults.
+   malformed lifecycle values fall back to safe defaults. Which normative sentence of OKF v0.3
+   okf-god meets, partially meets or misses is recorded row by row in
+   [okf-v0.3-conformance.md](okf-v0.3-conformance.md).
 4. **Thin wiring.** `src/index.ts` owns only orchestration: memoization, resolution, formatting,
    and pi-API glue. All parsing, trust derivation, ranking, graph logic, and persistence live in
    pure, independently tested modules.
@@ -130,7 +132,9 @@ flowchart TB
 
 ## Module reference
 
-All export names below are verified against `grep '^export' src/*.ts`.
+All export names below are verified against `grep '^export' src/*.ts`; which OKF clause each
+module's behaviour answers is recorded in [okf-v0.3-conformance.md](okf-v0.3-conformance.md), the
+clause coverage of these modules.
 
 | Module | Exports | Role |
 | --- | --- | --- |
@@ -548,8 +552,14 @@ flowchart TB
 - **Wiring** (`tests/wiring.test.ts`) installs the factory against a mock `ExtensionAPI`
   (captured tools, commands, event handlers, `appendEntry` calls, and UI calls) and drives tools,
   commands, and events end-to-end.
-- Current state: **452 tests green across 34 files** (`npm test`), and `npm run typecheck`
-  (`tsc --noEmit`, strict) is clean.
+- **Conformance** (`tests/conformance.test.ts`) reads the vendored spec
+  (`tests/fixtures/okf-v0.3-SPEC.md`, pinned by SHA-256 to one upstream commit, beside its license)
+  and `docs/okf-v0.3-conformance.md`: it extracts every normative sentence of §3–§12 and Appendix B
+  with the repo's own `maskCode` and `parseSections`, and fails, naming each offender, when a sentence
+  has no row, when a row's sentence, clause or order is not the extractor's, or when a row cites a test
+  file, an `it` name or a `src/` module that does not exist.
+- Current state: `npm test` and `npm run typecheck` (`tsc --noEmit`, strict) are clean; the runner
+  prints the test count — the one place it is written.
 - Known non-blocking advisories from the approved native review — all informational, tracked as
   follow-up hygiene (line numbers as of this revision):
 

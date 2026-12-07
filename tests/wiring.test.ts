@@ -715,6 +715,48 @@ describe("okf-god wiring", () => {
     expect(text).toContain("trust: machine-confirmed");
   });
 
+  it('okf { operation: "read" } prints no attestation line for an Attested Computation, with or without runtime and attester (v0.3 §10.2, §11.2)', async () => {
+    // okf-god reads no attestation: the prohibition holds because nothing is ever
+    // shown as attested, whether or not the contract names a runtime and an attester.
+    const fresh = freshWorkspace({
+      "docs/attested.md": [
+        "---",
+        "type: Attested Computation",
+        "title: Revenue",
+        "runtime: bigquery",
+        "attester:",
+        "  resource: /references/attesters/sql-equality.py",
+        "---",
+        "Body.",
+      ].join("\n"),
+      "docs/unattested.md": "---\ntype: Attested Computation\ntitle: Profit\n---\nBody.\n",
+    });
+    const mock = mockPi();
+    okfGodExtension(mock.pi as any);
+    mock.handlers.get("session_start")![0]({ type: "session_start", reason: "startup" }, mockCtx({ cwd: fresh }));
+    const ctx = mockCtx({ cwd: fresh });
+    const header = async (name: string): Promise<string[]> => {
+      const result = await mock.tools
+        .get("okf")
+        .execute("id", { operation: "read", name, links: false }, undefined, undefined, ctx);
+      // The summary header is the text's first block: its lines, and nothing after them.
+      return ((result.content[0].text as string).split("\n\n")[0] as string).split("\n");
+    };
+    expect(await header("attested")).toEqual([
+      "# attested (doc)",
+      "type: Attested Computation · status: stable · trust: unverified",
+      "stale: no",
+      "sources: 0",
+    ]);
+    expect(await header("unattested")).toEqual([
+      "# unattested (doc)",
+      "type: Attested Computation · status: stable · trust: unverified",
+      "stale: no",
+      "sources: 0",
+    ]);
+    rmSync(fresh, { recursive: true, force: true });
+  });
+
   it("okf_links names the predicate of path-field edges and tells non-concept targets from missing ones", async () => {
     const { tools } = await setup();
     write("README.md", "# project readme outside the docs root\n");

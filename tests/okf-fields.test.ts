@@ -27,7 +27,8 @@ describe("OKF v0.2 field extraction at scan time", () => {
   it("skips reserved navigational files (§3.1) in every directory", async () => {
     write("docs/index.md", "# Listing\n");
     write("docs/deep/index.md", "# Listing\n");
-    write("docs/log.md", "# History\n");
+    // Reserved whatever frontmatter it carries.
+    write("docs/log.md", "---\ntype: Reference\n---\n# History\n");
     write("docs/real.md", "---\ntype: Reference\ndescription: Real concept.\ntags: []\n---\n");
 
     const entries = await scanCatalog(fixtureRoots());
@@ -147,6 +148,40 @@ describe("OKF v0.2 field extraction at scan time", () => {
     write("docs/scalar-tags.md", "---\ntype: Reference\ntags: sales\n---\n");
     const entries = await scanCatalog(fixtureRoots());
     expect(entries.find((entry) => entry.name === "scalar-tags")?.tags).toEqual(["sales"]);
+  });
+
+  it("keeps a comma inside one tag value as one tag (v0.3 §11.2 rule 2)", async () => {
+    write("docs/comma-tags.md", "---\ntype: Reference\ntags: \"sales, orders\"\n---\n");
+    const entries = await scanCatalog(fixtureRoots());
+    expect(entries.find((entry) => entry.name === "comma-tags")?.tags).toEqual(["sales, orders"]);
+  });
+
+  it("keeps type, tags, status and tier when unknown keys sit at nested levels (v0.3 §4.1, §11.2)", async () => {
+    write(
+      "docs/nested-keys.md",
+      [
+        "---",
+        "type: Metric",
+        "tags: [finance]",
+        "status: deprecated",
+        "generated: { by: human:amy, at: 2026-06-22T00:00:00Z, x-acme-run: r-1, note: second }",
+        "verified:",
+        "  - { by: process:ci, at: 2026-06-23T00:00:00Z, x-acme-job: 123, signature: abc }",
+        "sources:",
+        "  - { resource: /policies/margin.md, x-acme-weight: 2, note: policy }",
+        "executor: { resource: /references/exec.py, language: python }",
+        "attester: { resource: /references/attest.py, version: 3 }",
+        "x-top-level: anything",
+        "---",
+        "Body.",
+      ].join("\n"),
+    );
+    const entries = await scanCatalog(fixtureRoots());
+    const entry = entries.find((candidate) => candidate.name === "nested-keys");
+    expect(entry?.okfType).toBe("Metric");
+    expect(entry?.tags).toEqual(["finance"]);
+    expect(entry?.status).toBe("deprecated");
+    expect(entry?.trustTier).toBe("machine-confirmed");
   });
 
   it("leaves superseded_by undefined when absent, empty, or not a string", async () => {
