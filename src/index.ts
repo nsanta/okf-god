@@ -29,6 +29,7 @@ import {
   type CatalogRoots,
   CATALOG_KINDS,
 } from "./catalog.ts";
+import { describeDoctor, doctorBundle, DOCTOR_SECTIONS, type DoctorSection } from "./doctor.ts";
 import { toAsciiGraph } from "./graph-ascii.ts";
 import { buildLinkGraph, type LinkEdge, type LinkGraph } from "./graph.ts";
 import {
@@ -1374,6 +1375,39 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
           return;
         }
         ctx.ui.notify(boundText(describeOntology(ontology, { type: trimmed || undefined })), "info");
+      } catch (error) {
+        warn(ctx, error);
+      }
+    },
+  });
+
+  const doctorCompletions = (prefix: string) => {
+    const filtered = DOCTOR_SECTIONS.filter((section) => section.startsWith(prefix));
+    return filtered.length > 0 ? filtered.map((section) => ({ value: section, label: section })) : null;
+  };
+
+  pi.registerCommand("okf-doctor", {
+    description: "Report what the bundle asserts but does not declare: /okf-doctor [section]",
+    getArgumentCompletions: doctorCompletions,
+    handler: async (args, ctx) => {
+      const arg = args.trim() as DoctorSection | "";
+      if (arg && !DOCTOR_SECTIONS.includes(arg)) {
+        ctx.ui.notify(
+          `Unknown doctor section "${arg}". Known: ${DOCTOR_SECTIONS.join(", ")}.`,
+          "warning",
+        );
+        return;
+      }
+      const section = arg || undefined;
+      try {
+        // The text is not passed through boundText: its note names the okf_*
+        // tools, which hold no doctor data. The whole view is bounded here (five
+        // items per section) and a section view is meant to be complete.
+        const [ontology, graph] = await Promise.all([ensureOntology(), ensureGraph()]);
+        const report = doctorBundle(graph, ontology);
+        const sections = section ? [section] : [...DOCTOR_SECTIONS];
+        const reported = sections.some((name) => report[name].length > 0);
+        ctx.ui.notify(describeDoctor(report, section), reported ? "warning" : "info");
       } catch (error) {
         warn(ctx, error);
       }
