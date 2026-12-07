@@ -85,7 +85,7 @@ Relative paths resolve against cwd; `~` is expanded; missing roots are skipped s
 | `okf_map` (deferred) | `maxTokens?` (1500) | The bundle in one budgeted page (4 characters per token): a line per concept, `kind/name · status · trust` (an `okf { operation: "read" }` path), then ` · used N time[s] this session` only for a concept this session used, ranked by this session's usage, then link degree, then trust; then, with what remains of the budget, the heading outline of the top entries (each label that call's `section` value, at most 5 lines per entry); a last `truncated` line names what the budget left out and the call that gets more. Records no usage. |
 | `okf_schema` (deferred) | `type?`, `diagnostics?` | The map before searching: concept types with counts, predicates with carriers and observed from → to types, hubs, orphans, section tree. |
 | `okf_query` (deferred) | `from?`, `via?`, `direction?`, `depth?`, `current?`, `types?`, `max?`, `to?`, `impact?` | Traversal without reading bodies: a predicate-filtered neighborhood, the shortest chains between two concepts, what points at a concept, or the directory tree around it. |
-| `okf_scaffold` (deferred) | `title`, `type?`, `section?`, `root?`, `name?`, `format?`, `description?`, `tags?`, `links?`, `actor?`, `write?` | Proposes a new concept from the live bundle (path, slug, type like its neighbours; Markdown, or OKF-HTML on request) and renders its skeleton with honest provenance (`status: draft`, `generated.by/at`, no `verified`). Writes only on request, never overwrites; the body stays yours. |
+| `okf_scaffold` (deferred) | `title`, `type?`, `section?`, `root?`, `name?`, `format?`, `description?`, `tags?`, `links?` (a name or path, or `{ target, predicate }`), `suggest?` (5), `actor?`, `write?` | Proposes a new concept from the live bundle (path, slug, type like its neighbours; Markdown, or OKF-HTML on request) and renders its skeleton with honest provenance (`status: draft`, `generated.by/at`, no `verified`). An `Edge Type` draft declares `from: []`, `to: []` under an "Allowed from / to / inverse" section and a `Class` draft gets a "Synonyms (tags)" section, both behind a `description: ""` slot. After the header it prints suggested typed links — the declared predicates the type may emit, then `predicate → kind/name (score N.N · k siblings)`, one per concept the title's search finds or a same-type sibling reaches through a typed link — printed, never written. A `links` entry may carry a predicate, rendered as a PGM title (`[Runbook](../runbook.md "{type: depends_on}")`, an HTML `rel` in OKF-HTML); a known predicate whose declared `from` excludes the concept's type refuses the call, one nothing declares is kept with a warning. Writes only on request, never overwrites; the body stays yours. |
 | `okf_check` (deferred) | `path` | The gate before a draft enters the bundle: required type, provenance, lifecycle values, links, predicates, name shadowing. Advisory; nothing is modified. |
 
 **Deferred tools.** `okf_links`, `okf_schema` and `okf_query` navigate the typed link graph,
@@ -236,12 +236,19 @@ new concept goes and what its frontmatter must say, taken from the live bundle (
 the neighbours' type), renders Markdown by default (OKF-HTML on request as a per-document exception),
 and records provenance honestly: `status: draft`,
 `generated: { by: pi/<model>, at }`, and never a `verified` entry. The body is a placeholder for the
-author, with links to concepts that exist. `okf_check` (`/okf-check <file>`) reads a draft the way
-okf-god will read it once cataloged and reports what a consumer would trip over: a missing `type`,
-`generated.at` without `generated.by`, a generator that verifies its own content, an unknown status, a
-malformed `stale_after`, a `superseded_by` that does not resolve, links that break, predicates nothing
-declares, a name another concept would shadow. Nothing is modified and nothing is rejected. Why
-okf-god stops at the gate instead of generating documentation:
+author, with links to concepts that exist. Three things the bundle knows shape a draft: an `Edge Type`
+or `Class` request gets a skeleton of its own (`from: []`, `to: []` and an "Allowed from / to /
+inverse" section; a "Synonyms (tags)" section), the result prints suggested typed links — the declared
+predicates the type may emit and the concepts the title's search and the same-type siblings' typed
+links point at, `predicate → kind/name (score)`, never written into the file — and a `links` entry may
+carry a predicate (`{ target: "runbook", predicate: "depends_on" }`), rendered as a PGM link title: a
+known predicate whose declared `from` excludes the concept's type refuses the call with the allowed
+types named, one nothing declares is kept with a warning. `okf_check` (`/okf-check <file>`) reads a
+draft the way okf-god will read it once cataloged and reports what a consumer would trip over: a
+missing `type`, `generated.at` without `generated.by`, a generator that verifies its own content, an
+unknown status, a malformed `stale_after`, a `superseded_by` that does not resolve, links that break,
+predicates nothing declares, a name another concept would shadow. Nothing is modified and nothing is
+rejected. Why okf-god stops at the gate instead of generating documentation:
 [doc-generation assessment](https://github.com/nsanta/okf-god/blob/main/docs/research/doc-generation-and-artifact-forger.md).
 
 ## Usage display & persistence
