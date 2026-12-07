@@ -44,6 +44,9 @@ ships (`npx tsx`), never `node --experimental-strip-types` on an installed packa
   modules under `src/`, wired in `src/index.ts`. One test file per module in `tests/`.
 - Permissive conformance (OKF §11): never reject a document for unknown fields, unknown types,
   missing frontmatter or broken links.
+- The clause-by-clause record of OKF v0.3 conformance is `docs/okf-v0.3-conformance.md`; the
+  spec is vendored at `tests/fixtures/okf-v0.3-SPEC.md`, and `tests/conformance.test.ts` keeps the
+  two together.
 - Tool names, parameters and `exposure` are the public API; `tests/wiring.test.ts` pins the
   declared tool set and its prompt budget.
 - User-visible changes get a `CHANGELOG.md` entry and, when behaviour or structure changes, a
