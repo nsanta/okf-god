@@ -287,16 +287,16 @@ kept honest by `tests/conformance.test.ts`.
 | §8.1 bundle metadata              | `src/bundle.ts`: `okf_version`, `title`, `description`, `license` and extension keys of each scan root's `index.md` (or OKF-HTML `index.html`)             |
 | OKF-HTML v0.1 profile             | `src/htmlmeta.ts` (never-throw parser); `.html` scanning in `src/catalog.ts` (incl. `headings`); anchor-link graph + format-agnostic `/name` resolution in `src/graph.ts`; readable text for the `okf` read operation in `src/reader.ts`; heading search terms in `src/search.ts` ([docs/okf-html.html](docs/okf-html.html)) |
 | §11 permissive conformance        | no document is ever rejected; unknown keys/types ignored; a scalar list value is one item                                                                   |
-| §3.2 type-less files and assets   | [conformance matrix, §3.2](docs/okf-v0.3-conformance.md#§3--bundle-structure)                                                                               |
-| §4 frontmatter syntax             | [conformance matrix, §4](docs/okf-v0.3-conformance.md#§4--concept-documents)                                                                                |
-| §5 timestamps                     | [conformance matrix, §5](docs/okf-v0.3-conformance.md#§5--provenance-trust-and-lifecycle)                                                                   |
-| §5.1 sources                      | [conformance matrix, §5.1](docs/okf-v0.3-conformance.md#§5--provenance-trust-and-lifecycle)                                                                 |
-| §6.3 references/                  | [conformance matrix, §6.3](docs/okf-v0.3-conformance.md#§6--links-and-paths) — a naming convention, with no rule to meet                                    |
-| §7 actor convention               | [conformance matrix, §7](docs/okf-v0.3-conformance.md#§7--actor-convention)                                                                                 |
-| §9 log.md                         | [conformance matrix, §9](docs/okf-v0.3-conformance.md#§9--log-files)                                                                                        |
-| §10 attested computations         | [conformance matrix, §10](docs/okf-v0.3-conformance.md#§10--attested-computations)                                                                          |
-| §11.2 consumer rules              | [conformance matrix, §11.2](docs/okf-v0.3-conformance.md#§11--conformance)                                                                                  |
-| §12.1 earlier-version bundles      | [conformance matrix, §12.1](docs/okf-v0.3-conformance.md#§12--versioning)                                                                                   |
+| §3.2 type-less files and assets   | [conformance matrix, §3](docs/okf-v0.3-conformance.md#3--bundle-structure)                                                                               |
+| §4 frontmatter syntax             | [conformance matrix, §4](docs/okf-v0.3-conformance.md#4--concept-documents)                                                                                |
+| §5 timestamps                     | [conformance matrix, §5](docs/okf-v0.3-conformance.md#5--provenance-trust-and-lifecycle)                                                                   |
+| §5.1 sources                      | [conformance matrix, §5](docs/okf-v0.3-conformance.md#5--provenance-trust-and-lifecycle)                                                                 |
+| §6.3 references/                  | [conformance matrix, §6](docs/okf-v0.3-conformance.md#6--links-and-paths) — a naming convention, with no rule to meet                                    |
+| §7 actor convention               | [conformance matrix, §7](docs/okf-v0.3-conformance.md#7--actor-convention)                                                                                 |
+| §9 log.md                         | [conformance matrix, §9](docs/okf-v0.3-conformance.md#9--log-files)                                                                                        |
+| §10 attested computations         | [conformance matrix, §10](docs/okf-v0.3-conformance.md#10--attested-computations)                                                                          |
+| §11.2 consumer rules              | [conformance matrix, §11](docs/okf-v0.3-conformance.md#11--conformance)                                                                                  |
+| §12.1 earlier-version bundles      | [conformance matrix, §12](docs/okf-v0.3-conformance.md#12--versioning)                                                                                   |
 | Appendix B v0.1 fallbacks         | [conformance matrix, Appendix B](docs/okf-v0.3-conformance.md#appendix-b--changes-from-v01-to-v02)                                                          |
 
 One deliberate deviation: a `.md` file without `type` is still indexed as a generic concept. OKF §3.2
