@@ -33,6 +33,17 @@ export interface ResolveQuery {
   name?: string;
 }
 
+/** The search call the not-found messages name by default: the one declared lookup's form. */
+export const OKF_SEARCH_CALL = 'okf { operation: "search" }';
+
+export interface ResolveOptions {
+  /**
+   * The search call the not-found messages name; `OKF_SEARCH_CALL` unless given.
+   * The hidden `okf_read` passes its own `okf_search`, so its results stay as they were.
+   */
+  searchCall?: string;
+}
+
 /** One rung of the path ladder: all entries matching the raw input at that level. */
 type PathMatcher = (entries: CatalogEntry[], raw: string) => CatalogEntry[];
 
@@ -105,9 +116,14 @@ function preferHtml(matches: CatalogEntry[]): CatalogEntry | undefined {
  * Resolve a path/name query against catalog entries. See the module header for
  * the path ladder and the name-only semantics.
  */
-export function resolveCatalogEntry(entries: CatalogEntry[], query: ResolveQuery): ResolvedEntry {
+export function resolveCatalogEntry(
+  entries: CatalogEntry[],
+  query: ResolveQuery,
+  options: ResolveOptions = {},
+): ResolvedEntry {
   const trimmedPath = query.path?.trim();
   const trimmedName = query.name?.trim();
+  const searchCall = options.searchCall ?? OKF_SEARCH_CALL;
 
   if (trimmedPath) {
     // The first ladder level with at least one match decides the outcome.
@@ -125,7 +141,7 @@ export function resolveCatalogEntry(entries: CatalogEntry[], query: ResolveQuery
         error:
           `No catalog entry matches path "${trimmedPath}". Accepted forms: an absolute file path, ` +
           `a display form like "doc/mock", or a root-relative path with or without ".md" like ` +
-          `"docs/mock.md", "docs/mock", or "guides/deploy". Use okf_search to find resources, ` +
+          `"docs/mock.md", "docs/mock", or "guides/deploy". Use ${searchCall} to find resources, ` +
           `or pass a resource name.`,
       };
     }
@@ -144,7 +160,7 @@ export function resolveCatalogEntry(entries: CatalogEntry[], query: ResolveQuery
       };
     }
     return {
-      error: `No catalog entry named "${trimmedName}". Try okf_search to find resource names.`,
+      error: `No catalog entry named "${trimmedName}". Try ${searchCall} to find resource names.`,
     };
   }
 

@@ -49,6 +49,14 @@ function toolResult(
   };
 }
 
+/** An assistant message that made the given `okf` calls, then stopped for their results. */
+function okfCalls(calls: Array<[string, Record<string, unknown>]>): Record<string, unknown> {
+  return assistantMessage({
+    content: calls.map(([id, args]) => ({ type: "toolCall", id, name: "okf", arguments: args })),
+    stopReason: "toolUse",
+  });
+}
+
 function multiRoundStream(): string {
   const assistant1 = assistantMessage({
     content: [
@@ -319,6 +327,54 @@ describe("parseEventStream: tool results", () => {
       contentTokens: 0,
     });
   });
+
+  it("an okf result is a document read when the call it answers has operation read; the search and list results beside it are not", () => {
+    const stream = [
+      line({
+        type: "message_end",
+        message: okfCalls([
+          ["c1", { operation: "read", name: "mock" }],
+          ["c2", { operation: "search", query: "mock" }],
+          ["c3", { operation: "list" }],
+        ]),
+      }),
+      line(toolResult("okf", "a".repeat(400), { toolCallId: "c1" })),
+      line(toolResult("okf", "b".repeat(80), { toolCallId: "c2" })),
+      line(toolResult("okf", "c".repeat(40), { toolCallId: "c3" })),
+    ].join("");
+    const stats = parseEventStream(stream);
+    // The breakdown stays keyed by tool name: every okf result is one of its calls.
+    expect(stats.tools).toEqual({ okf: { calls: 3, chars: 520, tokens: 130 } });
+    expect(stats.toolCalls).toBe(3);
+    expect(stats.readCalls).toBe(1);
+    expect(stats.contentTokens).toBe(100); // the read result's 400 chars ÷ 4
+  });
+
+  it("an okf result whose call is unknown, or made with another or no operation, is not a read; okf reads floor their summed chars", () => {
+    const stream = [
+      // Two read results of 3 chars each: 1 token together, 0 each on their own.
+      line({
+        type: "message_end",
+        message: okfCalls([
+          ["r1", { operation: "read" }],
+          ["r2", { operation: "read" }],
+          ["s1", { operation: "search" }],
+          ["n1", {}],
+        ]),
+      }),
+      line(toolResult("okf", "x".repeat(3), { toolCallId: "r1" })),
+      line(toolResult("okf", "y".repeat(3), { toolCallId: "r2" })),
+      line(toolResult("okf", "z".repeat(400), { toolCallId: "s1" })),
+      line(toolResult("okf", "v".repeat(400), { toolCallId: "n1" })),
+      // A result whose call no assistant message of the segment made.
+      line(toolResult("okf", "w".repeat(400), { toolCallId: "orphan" })),
+    ].join("");
+    const stats = parseEventStream(stream);
+    expect(stats.tools).toEqual({ okf: { calls: 5, chars: 1206, tokens: 301 } });
+    expect(stats.toolCalls).toBe(5);
+    expect(stats.readCalls).toBe(2);
+    expect(stats.contentTokens).toBe(1); // floor((3 + 3) / 4)
+  });
 });
 
 describe("parseEventStream: segments", () => {
@@ -414,5 +470,37 @@ describe("parseEventStream: segments", () => {
     expect(stats.toolCalls).toBe(1);
     expect(stats.contentTokens).toBe(100);
     expect(parseEventStream(cold + settled)).toEqual(stats);
+  });
+
+  it("a warm-up segment's okf read does not count for the measured segment, whose own okf results count by their operation", () => {
+    const warmUp = [
+      line({ type: "message_end", message: okfCalls([["w1", { operation: "read", name: "mock" }]]) }),
+      line(toolResult("okf", "a".repeat(400), { toolCallId: "w1" })),
+      line({ type: "message_end", message: assistantMessage({ stopReason: "stop" }) }),
+      settled,
+    ].join("");
+    const measured = [
+      line({
+        type: "message_end",
+        message: okfCalls([
+          ["m1", { operation: "list" }],
+          ["m2", { operation: "read", name: "runbook" }],
+        ]),
+      }),
+      line(toolResult("okf", "b".repeat(80), { toolCallId: "m1" })),
+      line(toolResult("okf", "c".repeat(200), { toolCallId: "m2" })),
+      // The warm-up's call id: no call of this segment made it, so its result is not a read here.
+      line(toolResult("okf", "d".repeat(400), { toolCallId: "w1" })),
+      line({ type: "message_end", message: assistantMessage({}) }),
+      settled,
+    ].join("");
+    const stats = parseEventStream(warmUp + measured);
+    expect(stats.tools).toEqual({ okf: { calls: 3, chars: 680, tokens: 170 } });
+    expect(stats.readCalls).toBe(1);
+    expect(stats.contentTokens).toBe(50); // the measured read's 200 chars ÷ 4; the warm-up's read and the orphan are out
+    // The warm-up segment alone counts its own read.
+    const warmOnly = parseEventStream(warmUp);
+    expect(warmOnly.readCalls).toBe(1);
+    expect(warmOnly.contentTokens).toBe(100);
   });
 });

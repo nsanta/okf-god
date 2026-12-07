@@ -163,16 +163,19 @@ under `bench/` so the root project files stay unmodified.
 `readingEfficiency`, `toolCalls`, `readCalls`, `tools`, `warm`, appended after
 `model`; nothing earlier is renamed or moved).
 
-- **Content tok**: chars/4 of the text of every `okf_read` and `read` result the
-  model received during the invocation (the measured prompt under `--warm`).
-  Each arm normally reads documents with its own tool, so both count. An
-  `okf_read` result is its summary header lines, its links line and the file's
-  body without its frontmatter block, cut at 20,000 characters; a `read` result
-  is the requested lines joined with newlines, frontmatter included, plus a
-  truncation notice when the tool cut the file. Neither carries line numbers.
-  Document content fetched through `bash` or another tool (`cat`, `sed`, …) is
-  not counted: it is visible only in that tool's entry of the raw `tools`
-  breakdown.
+- **Content tok**: chars/4 of the text of every document read the model
+  received during the invocation (the measured prompt under `--warm`): a `read`
+  result, or an `okf` result whose call had `operation: "read"`. Each arm
+  normally reads documents with its own tool, so both count. Captures recorded
+  before `okf` replaced the three lookup tools named their reads `okf_read`;
+  those results still count. An `okf` read result is its summary header lines,
+  its links line and the file's body without its frontmatter block, cut at
+  20,000 characters; a `read` result is the requested lines joined with
+  newlines, frontmatter included, plus a truncation notice when the tool cut
+  the file. Neither carries line numbers. Document content fetched through
+  `bash` or another tool (`cat`, `sed`, …) is not counted: it is visible only
+  in that tool's entry of the raw `tools` breakdown. `okf`'s search and list
+  results count as tool calls only.
 - **Needed tok**: the `manifest.json` entry's `gold.chars / 4` for the task,
   the gold section a correct answer must read. `—` for `negative-control`,
   whose gold is `null`, and for every task when the file is absent or
@@ -180,13 +183,15 @@ under `bench/` so the root project files stay unmodified.
   The runner writes the file and reads it back once per dry or live run.
 - **Efficiency**: needed / content. Below 1 can mean the arm read more than the
   gold section, or only that the result carried its header and links line
-  (`okf_read`) or the file's frontmatter (`read`); above 1, that it read less.
-  `—` when an invocation returned no `okf_read` or `read` result (a document
-  read through `bash` does not count) or when needed tokens are unavailable;
-  the column averages only the invocations that have a value.
+  (`okf { operation: "read" }`) or the file's frontmatter (`read`); above 1,
+  that it read less. `—` when an invocation returned no document read (a
+  document read through `bash` does not count) or when needed tokens are
+  unavailable; the column averages only the invocations that have a value.
 - **Calls/run**: every tool result the invocation produced, all tools. The
   per-tool breakdown (`calls`, `chars`, `tokens`) is in the raw records'
-  `tools` field, sorted by tool name; `readCalls` counts the two read tools.
+  `tools` field, sorted by tool name and keyed by tool name alone (every `okf`
+  result in one entry); `readCalls` counts the document reads, so an `okf` read
+  is in both and an `okf` search only in `tools`.
 
 Chars/4 is an estimate, not the provider's tokenizer; the honesty notes say so
 on every summary.

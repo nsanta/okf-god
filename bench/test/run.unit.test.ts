@@ -640,15 +640,18 @@ describe("renderSummary", () => {
         "- `Content tok`, `Needed tok` and `Efficiency` are chars/4 estimates, not the provider's tokenizer.",
       );
       expect(md).toContain(
-        "- `Efficiency` is `—` when an invocation returned no `okf_read` or `read` result, or when needed tokens are unavailable. Document content fetched through `bash` or another tool is not counted in `Content tok`: it shows only in that tool's entry of the raw `tools` breakdown.",
+        "- `Efficiency` is `—` when an invocation returned no document read (a `read` result, an `okf` result whose call had `operation: \"read\"`, ",
       );
       // Neither regime claims that `—` means the arm read no document content.
       expect(md).not.toContain("returned no document content");
       expect(md).toContain(
+        "or `okf_read` as in captures recorded before `okf` replaced it), or when needed tokens are unavailable. Document content fetched through `bash` or another tool is not counted in `Content tok`: it shows only in that tool's entry of the raw `tools` breakdown.",
+      );
+      expect(md).toContain(
         "- `Needed tok` come from `manifest.json` (issue #3) and are unavailable (`—`) without it.",
       );
       expect(md).toContain(
-        "- `Content tok` counts whole tool results: an `okf_read` result carries its summary header and links line, a `read` result the file's lines, frontmatter included, and any truncation notice, ",
+        "- `Content tok` counts whole tool results: an `okf` read result (`okf_read` in older captures) carries its summary header and links line, a `read` result the file's lines, frontmatter included, and any truncation notice, ",
       );
       expect(md).toContain(
         "so an efficiency below 1 does not by itself mean the arm read more than the gold section.",
