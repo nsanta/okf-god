@@ -1147,6 +1147,230 @@ describe("okf-god wiring", () => {
     expect(proposed.content[0].text).toMatch(/type: \w+ \((section-majority|root-majority|default)\)/);
   });
 
+  /** An `Edge Type` schema concept declaring `predicate`, leaving the given OKF types. */
+  const edgeType = (predicate: string, from: string[]): string =>
+    [
+      "---",
+      "type: Edge Type",
+      `title: ${predicate}`,
+      `description: What ${predicate} means.`,
+      `predicate: ${predicate}`,
+      `from: [${from.join(", ")}]`,
+      "to: []",
+      "---",
+    ].join("\n") + "\n";
+
+  /** A fresh workspace as a session sees it: the extension bound to it, its caches empty. */
+  function sessionIn(dir: string) {
+    const mock = mockPi();
+    okfGodExtension(mock.pi as any);
+    mock.handlers.get("session_start")![0]({ type: "session_start", reason: "startup" }, mockCtx({ cwd: dir }));
+    return { ...mock, ctx: mockCtx({ cwd: dir }) };
+  }
+
+  it("okf_scaffold refuses a link whose predicate the declared vocabulary forbids for the type: an error result, nothing written, no graph", async () => {
+    const dir = freshWorkspace({ "docs/scheduled-by.md": edgeType("scheduled_by", ["Job"]) });
+    const { tools, ctx } = sessionIn(dir);
+    const rebuild = vi.spyOn(LinkGraph.prototype, "rebuild").mockRejectedValue(new Error("no graph before a refusal"));
+    try {
+      const refused = await tools
+        .get("okf_scaffold")
+        .execute("id", { title: "Nightly load", type: "Service", section: "guides", links: [{ target: "runbook", predicate: "scheduled_by" }], write: true }, undefined, undefined, ctx);
+      expect(refused.details).toEqual({
+        error: 'Refusing to scaffold: links entry "runbook" names predicate "scheduled_by", which leaves only concepts of type Job; this concept is a Service.',
+        written: false,
+      });
+      expect(refused.content[0].text).toBe(refused.details.error);
+      expect(refused.content[0].text).not.toContain("---");
+      expect(refused.content[0].text).not.toContain("Suggested links");
+      expect(existsSync(join(dir, "docs/guides/nightly-load.md"))).toBe(false);
+      expect(rebuild).not.toHaveBeenCalled();
+    } finally {
+      rebuild.mockRestore();
+    }
+    // An entry that resolves to nothing is listed, never refused: its predicate is not evaluated,
+    // and anything but a string target is spelled as JSON.
+    const ghost = await tools
+      .get("okf_scaffold")
+      .execute("id", { title: "Nightly load", type: "Service", section: "guides", links: [{ target: "ghost", predicate: "scheduled_by" }, { target: 42 }, { predicate: "depends_on" }] }, undefined, undefined, ctx);
+    expect(ghost.details.unresolvedLinks).toEqual(["ghost", "42", "undefined"]);
+    expect(ghost.details.written).toBe(false);
+    expect(ghost.content[0].text).toContain("not linked (not in the catalog): ghost, 42, undefined");
+    expect(ghost.content[0].text).not.toContain("Refusing");
+    expect(ghost.content[0].text).toContain("status: draft");
+  });
+
+  it("okf_scaffold renders a predicated link as a PGM title, warns once for a predicate nothing declares, and passes a known or declared one without a note", async () => {
+    const dir = freshWorkspace({ "docs/scheduled-by.md": edgeType("scheduled_by", ["Job"]) });
+    const { tools, ctx } = sessionIn(dir);
+    const unknown = await tools
+      .get("okf_scaffold")
+      .execute("id", { title: "Nightly load", type: "Service", section: "guides", links: [{ target: "runbook", predicate: "feeds_into" }], suggest: 0 }, undefined, undefined, ctx);
+    const text = unknown.content[0].text as string;
+    expect(text).toContain('[Runbook](../runbook.md "{type: feeds_into}") — Operational runbook.');
+    expect(unknown.details.warnings).toEqual(['links entry "runbook" names predicate "feeds_into", which nothing declares; linked as feeds_into.']);
+    expect(text).toContain(`note: ${unknown.details.warnings[0]}`);
+    const written = await tools
+      .get("okf_scaffold")
+      .execute("id", { title: "Nightly load", type: "Service", section: "guides", links: [{ target: "runbook", predicate: "feeds_into" }], write: true, suggest: 0 }, undefined, undefined, ctx);
+    expect(written.details.written).toBe(true);
+    expect(written.content[0].text).toContain("note: links entry \"runbook\" names predicate \"feeds_into\", which nothing declares; linked as feeds_into.");
+    const file = readFileSync(join(dir, "docs/guides/nightly-load.md"), "utf8");
+    expect(file).toContain('[Runbook](../runbook.md "{type: feeds_into}") — Operational runbook.');
+    expect(file).not.toContain("note:");
+
+    // A known predicate, an alias included, passes without a note.
+    const known = await tools
+      .get("okf_scaffold")
+      .execute("id", { title: "Morning load", type: "Service", section: "guides", links: [{ target: "runbook", predicate: "dependsOn" }], suggest: 0 }, undefined, undefined, ctx);
+    expect(known.details.warnings).toEqual([]);
+    expect(known.content[0].text).toContain('[Runbook](../runbook.md "{type: depends_on}") — Operational runbook.');
+
+    // A declared predicate whose from includes the type is accepted the same way.
+    const declared = freshWorkspace({ "docs/feeds-into.md": edgeType("feeds_into", ["Service", "Job"]) });
+    const feeds = sessionIn(declared);
+    const allowed = await feeds.tools
+      .get("okf_scaffold")
+      .execute("id", { title: "Nightly load", type: "Service", section: "guides", links: [{ target: "runbook", predicate: "feeds_into" }], suggest: 0 }, undefined, undefined, feeds.ctx);
+    expect(allowed.details.warnings).toEqual([]);
+    expect(allowed.content[0].text).toContain('[Runbook](../runbook.md "{type: feeds_into}") — Operational runbook.');
+    rmSync(declared, { recursive: true, force: true });
+  });
+
+  it("okf_scaffold prints suggested typed links after the header, before the skeleton or the Wrote line, and writes none of them", async () => {
+    const dir = freshWorkspace();
+    const { tools, ctx } = sessionIn(dir);
+    const dry = await tools.get("okf_scaffold").execute("id", { title: "Rollback runbook", type: "Playbook", section: "guides" }, undefined, undefined, ctx);
+    const lines = (dry.content[0].text as string).split("\n");
+    expect(lines.slice(0, 6)).toEqual([
+      `Proposed Markdown concept at ${join(dir, "docs/guides/rollback-runbook.md")}`,
+      "type: Playbook (explicit) · section: guides · format: md",
+      "(not written; pass write: true to create it, then fill the body)",
+      "",
+      "Suggested links (1; printed, not written):",
+      "1. related_to → doc/runbook (score 2.5) — Operational runbook.",
+    ]);
+    expect(lines.slice(6, 8)).toEqual(["", "---"]);
+    expect(lines).toContain("status: draft");
+    expect(dry.details.suggestedLinks).toEqual([{ predicate: "related_to", target: "doc/runbook", path: join(dir, "docs/runbook.md"), score: 2.5 }]);
+    const written = await tools
+      .get("okf_scaffold")
+      .execute("id", { title: "Rollback runbook", type: "Playbook", section: "guides", write: true }, undefined, undefined, ctx);
+    const wrote = (written.content[0].text as string).split("\n");
+    expect(wrote).toEqual([
+      `Proposed Markdown concept at ${join(dir, "docs/guides/rollback-runbook.md")}`,
+      "type: Playbook (explicit) · section: guides · format: md",
+      "",
+      "Suggested links (1; printed, not written):",
+      "1. related_to → doc/runbook (score 2.5) — Operational runbook.",
+      "",
+      `Wrote ${join(dir, "docs/guides/rollback-runbook.md")} as a draft (unverified). Fill the body from sources, then run okf_check on it.`,
+    ]);
+    expect(written.details.suggestedLinks).toEqual(dry.details.suggestedLinks);
+    const file = readFileSync(join(dir, "docs/guides/rollback-runbook.md"), "utf8");
+    expect(file).toContain("status: draft");
+    expect(file).not.toContain("Suggested links");
+    expect(file).not.toContain("related_to →");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("okf_scaffold with suggest: 0 prints today's text and builds no graph, and every refusal returns before any graph is built", async () => {
+    const dir = freshWorkspace();
+    const { tools, ctx } = sessionIn(dir);
+    const rebuild = vi.spyOn(LinkGraph.prototype, "rebuild");
+    try {
+      const off = await tools.get("okf_scaffold").execute("id", { title: "Rollback runbook", type: "Playbook", section: "guides", suggest: 0 }, undefined, undefined, ctx);
+      const lines = (off.content[0].text as string).split("\n");
+      expect(lines.slice(0, 5)).toEqual([
+        `Proposed Markdown concept at ${join(dir, "docs/guides/rollback-runbook.md")}`,
+        "type: Playbook (explicit) · section: guides · format: md",
+        "(not written; pass write: true to create it, then fill the body)",
+        "",
+        "---",
+      ]);
+      expect(off.content[0].text).not.toContain("Suggested links");
+      expect(off.details).not.toHaveProperty("suggestedLinks");
+      // A write with suggest: 0 is today's text too: the header's blank line, then the Wrote line.
+      const written = await tools
+        .get("okf_scaffold")
+        .execute("id", { title: "Rollback runbook", type: "Playbook", section: "guides", write: true, suggest: 0 }, undefined, undefined, ctx);
+      expect(written.content[0].text.split("\n")).toEqual([
+        `Proposed Markdown concept at ${join(dir, "docs/guides/rollback-runbook.md")}`,
+        "type: Playbook (explicit) · section: guides · format: md",
+        "",
+        `Wrote ${join(dir, "docs/guides/rollback-runbook.md")} as a draft (unverified). Fill the body from sources, then run okf_check on it.`,
+      ]);
+      expect(written.details).not.toHaveProperty("suggestedLinks");
+      // A collision keeps its error, its free names and its text.
+      const clash = await tools.get("okf_scaffold").execute("id", { title: "Runbook" }, undefined, undefined, ctx);
+      expect(clash.details.error).toMatch(/^A concept named "runbook" already exists/);
+      expect(clash.details.suggestions.length).toBeGreaterThan(0);
+      expect(clash.content[0].text).toBe(`${clash.details.error}\nSuggestions: ${clash.details.suggestions.join(", ")}`);
+      expect(clash.details).not.toHaveProperty("suggestedLinks");
+      // A file created after the scan: the write refuses with that line alone, as before.
+      const kept = "---\ntype: Playbook\n---\nKept as written.\n";
+      writeFileSync(join(dir, "docs/guides/other-runbook.md"), kept);
+      const exists = await tools
+        .get("okf_scaffold")
+        .execute("id", { title: "Other runbook", type: "Playbook", section: "guides", write: true }, undefined, undefined, ctx);
+      expect(exists.content[0].text).toBe(`Refusing to write ${join(dir, "docs/guides/other-runbook.md")}: it already exists. okf-god never overwrites a concept.`);
+      expect(exists.details).toMatchObject({ written: false, error: expect.stringContaining("Refusing to write") });
+      expect(exists.details).not.toHaveProperty("suggestedLinks");
+      expect(readFileSync(join(dir, "docs/guides/other-runbook.md"), "utf8")).toBe(kept);
+      expect(rebuild).not.toHaveBeenCalled();
+    } finally {
+      rebuild.mockRestore();
+    }
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("okf_scaffold skips the suggestions with one note when the link graph cannot be built, and still writes", async () => {
+    const dir = freshWorkspace();
+    const { tools, ctx } = sessionIn(dir);
+    const broken = vi.spyOn(LinkGraph.prototype, "rebuild").mockRejectedValue(new Error("graph unavailable"));
+    const note = "suggestions skipped: the link graph could not be built (graph unavailable).";
+    try {
+      const dry = await tools.get("okf_scaffold").execute("id", { title: "Rollback runbook", type: "Playbook", section: "guides" }, undefined, undefined, ctx);
+      const lines = (dry.content[0].text as string).split("\n");
+      expect(lines.slice(0, 6)).toEqual([
+        `Proposed Markdown concept at ${join(dir, "docs/guides/rollback-runbook.md")}`,
+        "type: Playbook (explicit) · section: guides · format: md",
+        `note: ${note}`,
+        "(not written; pass write: true to create it, then fill the body)",
+        "",
+        "---",
+      ]);
+      expect(dry.content[0].text).toContain("status: draft");
+      expect(dry.content[0].text).not.toContain("Suggested links");
+      expect(dry.details).toMatchObject({ written: false, warnings: [note], suggestedLinks: [] });
+      const written = await tools
+        .get("okf_scaffold")
+        .execute("id", { title: "Rollback runbook", type: "Playbook", section: "guides", write: true }, undefined, undefined, ctx);
+      expect(written.details.written).toBe(true);
+      expect(written.content[0].text).toContain(`note: ${note}`);
+      expect(written.content[0].text).not.toContain("Suggested links");
+      expect(existsSync(join(dir, "docs/guides/rollback-runbook.md"))).toBe(true);
+    } finally {
+      broken.mockRestore();
+    }
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("okf_scaffold declares suggest as an optional integer and links as a string or { target, predicate? }", async () => {
+    const { tools } = await setup();
+    const parameters = tools.get("okf_scaffold").parameters;
+    expect(parameters.properties.suggest).toEqual({ type: "integer", description: "Typed links to suggest (default 5; 0 for none)" });
+    expect(parameters.required).not.toContain("suggest");
+    expect(parameters.required).toEqual(["title"]);
+    const [string, object] = parameters.properties.links.items.anyOf;
+    expect(string).toEqual({ type: "string" });
+    expect(object.type).toBe("object");
+    expect(object.required).toEqual(["target"]);
+    expect(Object.keys(object.properties)).toEqual(["target", "predicate"]);
+    expect(object.properties).toEqual({ target: { type: "string" }, predicate: { type: "string" } });
+    expect(parameters.properties.links).toMatchObject({ type: "array", description: "Links under Related: a name or path, or { target, predicate }" });
+  });
+
   it("okf_check reports a draft's findings and /okf-check prints them", async () => {
     write("docs/draft.md", "---\ntype: Guide\ngenerated: { at: 2026-11-01T00:00:00Z }\n---\nSee [ghost](./ghost.md).\n");
     write("docs/fine.md", "---\ntype: Guide\ndescription: Fine.\ngenerated: { by: pi/test, at: 2026-11-01T00:00:00Z }\n---\nSee [runbook](./runbook.md).\n");
@@ -1948,7 +2172,7 @@ describe("okf-god wiring", () => {
     expect(tools.get("okf_search")).toMatchObject({ exposure: "hidden" });
     expect(tools.get("okf_read")).toMatchObject({ exposure: "hidden" });
     expect(tools.get("okf_list")).toMatchObject({ exposure: "hidden" });
-    // Pins, not targets: okf_query (9 parameters) and the deferred okf_scaffold (11) are the
+    // Pins, not targets: okf_query (9 parameters) and the deferred okf_scaffold (13) are the
     // heaviest because of their JSON schemas; none may grow past these without a deliberate decision.
     // `okf` is pinned at its measured size below instead: the union of the three parameter sets
     // alone is about 1,300 characters, past this cap before a word is described.
