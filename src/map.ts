@@ -158,9 +158,12 @@ export function mapCap(maxTokens: unknown): number {
   return isBound(maxTokens) ? Math.floor(maxTokens * 4) : DEFAULT_MAP_MAX_TOKENS * 4;
 }
 
-/** ` · used N time[s] this session`: the concept line's usage tail. */
+/**
+ * ` · used N time[s] this session`: the concept line's usage tail, for a concept with a
+ * usage event this session. At 0 it is `"`, and the line ends at the trust tier.
+ */
 function usedTail(uses: number): string {
-  return ` · used ${uses} ${uses === 1 ? "time" : "times"} this session`;
+  return uses === 0 ? "" : ` · used ${uses} ${uses === 1 ? "time" : "times"} this session`;
 }
 
 /** `OKF map — <total> concepts, <shown> shown (budget <tokens> tokens):` */
@@ -254,7 +257,7 @@ export async function mapBundle(input: MapInput): Promise<MapResult> {
     const report =
       shown < total
         ? `truncated: ${total - shown} of ${total} concept${total === 1 ? "" : "s"} omitted. ${MORE}`
-        : `truncated: all ${total} concepts shown; outlines omitted for the last ${left} ${left === 1 ? "entry" : "entries"}. ${MORE}`;
+        : `truncated: all ${total} concept${total === 1 ? "" : "s"} shown; outlines omitted for the last ${left} ${left === 1 ? "entry" : "entries"}. ${MORE}`;
     const text = assemble(shown, printed, report);
     if (text.length <= cap || (printed === 0 && shown === 0)) {
       return { text, details: { concepts: total, shown, omitted: total - shown, truncated: true } };
