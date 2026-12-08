@@ -251,8 +251,17 @@ author, with links to concepts that exist. `okf_check` (`/okf-check <file>`) rea
 okf-god will read it once cataloged and reports what a consumer would trip over: a missing `type`,
 `generated.at` without `generated.by`, a generator that verifies its own content, an unknown status, a
 malformed `stale_after`, a `superseded_by` that does not resolve, links that break, predicates nothing
-declares, a name another concept would shadow. Nothing is modified and nothing is rejected. Why
-okf-god stops at the gate instead of generating documentation:
+declares, a name another concept would shadow. Nothing is modified and nothing is rejected.
+
+The same check runs by itself after a `write` or `edit`: when the file pi wrote is a cataloged doc, or
+a `.md` file under a documentation root that is not a reserved name (`index.md`, `log.md`), okf-god
+checks it against the live catalog and shows the findings as one notification — errors and warnings
+with their line, infos only counted — `warning` when there is one, else `info`. It changes nothing:
+the file, the tool result and the catalog are as they were, and a concept written in the session is
+cataloged at the next `/okf-reload`. Skill and agent files (they never carry `type`), a non-cataloged
+`.html`, files outside the documentation roots and a failed call are not checked.
+
+Why okf-god stops at the gate instead of generating documentation:
 [doc-generation assessment](https://github.com/nsanta/okf-god/blob/main/docs/research/doc-generation-and-artifact-forger.md).
 
 ## Usage display & persistence

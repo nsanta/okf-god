@@ -46,7 +46,7 @@ flowchart TB
     subgraph pi["pi runtime (ExtensionAPI v1.2.0)"]
         tools["Tools: okf (search · read · list)<br/>deferred: okf_links · okf_schema · okf_query · okf_map · okf_scaffold · okf_check<br/>hidden: okf_search · okf_read · okf_list (registered, never declared)"]
         commands["Commands: /okf-list · /okf-links · /okf-graph · /okf-usage · /okf-reload · /okf-types · /okf-doctor · /okf-check · /okf-export · /okf-sync"]
-        events["Events: session_start · tool_call · tool_result"]
+        events["Events: session_start · tool_call · tool_result<br/>(tool_result: the usage ledger, then the write-time check)"]
         widget["TUI widget (placement: belowEditor)"]
         sm["sessionManager.getBranch()"]
         ae["pi.appendEntry('okf-god:usage', event)"]
@@ -57,6 +57,7 @@ flowchart TB
         ec["ensureCatalog() — memoized promise"]
         eg["ensureGraph() — memoized promise"]
         nad["native activity detection<br/>(toolCallId → pendingReads)"]
+        wc["write-time check<br/>(tool_result, second step: a written or edited doc → checkText → one notification)"]
         ru["recordUsage() → registry + appendEntry + widget"]
     end
 
@@ -91,7 +92,10 @@ flowchart TB
     factory --> ec
     factory --> eg
     factory --> nad
+    factory --> wc
     factory --> ru
+    wc --> ck
+    wc --> ec
     ec --> ro
     ec --> cat
     ec --> bu
@@ -164,7 +168,7 @@ clause coverage of these modules.
 | `usage.ts` | `UsageRegistry`, `isUsageEvent`, `estimateTokens`, `ledgerLine`, `LEDGER_MAX_FILES_PER_CALL`, `UsageEvent`, `UsageSource`, `UsageCounts`, `UsageLedger` | Session usage tracking and the token ledger. Events are kept newest-first; `counts()` is **distinct resources per kind** (set of `kind:name`). Sources: `okf_read` (the source of a read through `okf`; it keeps the name of the hidden tool that wrote every entry before the collapse), `skill_read`, `agent_read`, `agent_spawn`, `doc_read`, `bash_read`. A booked read carries `tokensReturned` and `counterfactual` (`estimateTokens`: characters ÷ 4); `recordCall` applies the credit rules (once per session per path, at most 8 reads per call, unknown length books nothing), `ledger()` derives the sums, `ledgerLine` formats `saved X / Y tokens (Z%)`. `isUsageEvent` is the defensive guard shared by deserialization and session replay; invalid payloads, a malformed ledger pair included, degrade to an empty registry. |
 | `map.ts` | `mapBundle`, `rankForMap`, `mapCap`, `describeEntry`, `sectionLine`, `sectionRange`, `sectionSize`, `capped`, `DEFAULT_MAP_MAX_TOKENS`, `MAP_OUTLINE_CAP`, types `MapInput`, `MapResult`, `MapDetails` | The budgeted bundle map of `okf_map`, pure. `rankForMap` orders every catalog entry (all kinds and statuses) by the session's usage events on its path — every source, a resumed session's restored events included — then by link degree (`LinkGraph.neighbors(path).length`, 0 for a path the lookup does not hold), then by trust tier (`human-reviewed` before `machine-confirmed` before `unverified`), then by kind, name and path in code-unit order; status is printed, never ranked. `mapBundle` spends one cap, `mapCap` = `floor(maxTokens × 4)` characters (6,000 by default; a value that is not a finite number > 0 gives the default — the rule `isBound` shares with `resolveCap`), on whole lines only, every fit through `cutLines`: the header, then the longest prefix of the concept lines `kind/name · status · trust` — with ` · used N time[s] this session` after the trust tier only for a concept with at least one usage event this session; an unused concept's line ends at the tier — that fits after it (so a map in which everything fits is never cut to make room for a report); when every line fit, the outline blocks of the shown entries in rank order, each whole — `  kind/name:` then at most `MAP_OUTLINE_CAP` section lines indented by four, then `… and N more sections` — with an index requested only while the remainder could hold the heading and one shortest section line, and the walk stopping at the first block the remainder refuses; when anything was left out, a blank line and a `truncated` line naming the cut and the call that lifts it follow the kept text, made room for by dropping printed blocks before any concept line (a cut among the concept lines means no outline at all). `details` is `{ concepts, shown, omitted, truncated }`. The module also owns the line formatters the tools share — `describeEntry` (`kind/name · status · trust`: the concept line of the search operation and of the map), `sectionLine` with `sectionRange` and `sectionSize` (the read operation's outline line and the reports' section addresses) and `capped` (every `… and N more sections` line, at its caller's cap) — so there is one spelling of each. It does no I/O (the only way it reaches a file is the `sectionsOf` lookup it is given) and never throws on a hand-built entry without status, tier or degree. |
 | `doctor.ts` | `doctorBundle`, `describeDoctor`, `DOCTOR_SECTIONS`, `DOCTOR_ITEM_CAP`, types `DoctorReport`, `DoctorSection`, `UntypedPair`, `BrokenLink`, `StaleConcept`, `DoctorOptions` | The report behind `/okf-doctor`: what the bundle asserts but does not declare, read off a built graph and its ontology (never rebuilt here, no file read). `doctorBundle(graph, ontology, { now })` returns `stats` and ten sections in `DOCTOR_SECTIONS` order: `untyped-pairs` (every edge without a predicate grouped by the source's OKF type → the target's, `(unknown)` for a type-less or unresolved side, with the count and up to three example edges in edge order; the counts sum to the ontology's `untyped`), `missing-types` and `orphans` (documentation concepts only — pi skills and agents never carry `type` — so their count lines say "docs only"), `undescribed` (`Edge Type` and `Class` concepts without a `description` of their own, never the vocabulary's fallback), `unused-predicates` (every vocabulary predicate no edge carries, starter or bundle-declared), `undeclared-observed`, `direction-violations` and `declaration-problems` (`diagnose`'s list split by code, a stable partition, so the doctor never shows less than `/okf-types --check`), `broken-links` (`missing` against `non-concept`) and `stale` (`stalenessState` at `now`, the current time by default). `describeDoctor(report, section?)` prints one count line per section and its items: the whole view is a header from the stats, then every section — at most `DOCTOR_ITEM_CAP` (5) items, then `… and N more (/okf-doctor <section>)` only when items were left out — or the single line `OKF doctor: nothing to report (N concepts, M edges).` when all ten are empty; a section view is complete. It reports and never fixes: a command, not a tool; nothing is written and no usage is booked. Pure, and it never throws on an empty graph or a hand-built entry. |
-| `index.ts` | default `okfGodExtension` | The factory: registers the ten tools (`okf`, `okf_search`, `okf_read`, `okf_links`, `okf_list`, `okf_map`, `okf_schema`, `okf_query`, `okf_scaffold`, `okf_check`): `okf` is the declared tool (`direct`), one `operation` dispatching to the search, read and list handlers; `okf_links`, `okf_map`, `okf_schema`, `okf_query`, `okf_scaffold` and `okf_check` are `exposure: "deferred"`, declared only when activated; `okf_search`, `okf_read` and `okf_list` are `exposure: "hidden"`, registered but unreachable and unchanged — the reference the parity test compares `okf` against. Then ten commands, and three event handlers; owns memoized state (catalog, vocabulary, graph, ontology, the lazy section index memo), entry resolution (`resolveCatalogEntry` with the calling tool's search call in its not-found messages), one handler per operation shared by `okf` and its hidden tool (`searchView`, `readView`, `listView`, each taking the call form its hints name: `HIDDEN_HINTS` or `OKF_HINTS`, so every hint is built in the caller's form and no result is rewritten), the read views (`readSummary` for every header, `outlineLines`, `lineView` assembling the `outline`, `skeleton` and `auto` texts and the reports of what each left out; `resolveCap`, `cutLines` and `cutSection` do the cutting), the search body pass (each pool entry's index requested through the memo, in pool order, then handed to the pure ranker), the `okf` dispatch (a missing, unknown or query-less operation is an error result answered before any scan; the parameters of another operation are ignored), the `okf_map` handler (which gathers the catalog, the session's events, the degrees from the graph memo or 0 for all after a warning, and a `sectionsOf` lookup over the section index memo, and hands them to `mapBundle`; no ranking, budgeting or rendering of its own, and no usage recorded), native activity detection, the usage widget, `/okf-export`, `/okf-sync`, `/okf-check` and `/okf-doctor` (the doctor report of `src/doctor.ts`, whole or as one section, as a warning when it lists something and as info otherwise; never through `boundText`, whose note names the `okf_*` tools). |
+| `index.ts` | default `okfGodExtension` | The factory: registers the ten tools (`okf`, `okf_search`, `okf_read`, `okf_links`, `okf_list`, `okf_map`, `okf_schema`, `okf_query`, `okf_scaffold`, `okf_check`): `okf` is the declared tool (`direct`), one `operation` dispatching to the search, read and list handlers; `okf_links`, `okf_map`, `okf_schema`, `okf_query`, `okf_scaffold` and `okf_check` are `exposure: "deferred"`, declared only when activated; `okf_search`, `okf_read` and `okf_list` are `exposure: "hidden"`, registered but unreachable and unchanged — the reference the parity test compares `okf` against. Then ten commands, and three event handlers; owns memoized state (catalog, vocabulary, graph, ontology, the lazy section index memo), entry resolution (`resolveCatalogEntry` with the calling tool's search call in its not-found messages), one handler per operation shared by `okf` and its hidden tool (`searchView`, `readView`, `listView`, each taking the call form its hints name: `HIDDEN_HINTS` or `OKF_HINTS`, so every hint is built in the caller's form and no result is rewritten), the read views (`readSummary` for every header, `outlineLines`, `lineView` assembling the `outline`, `skeleton` and `auto` texts and the reports of what each left out; `resolveCap`, `cutLines` and `cutSection` do the cutting), the search body pass (each pool entry's index requested through the memo, in pool order, then handed to the pure ranker), the `okf` dispatch (a missing, unknown or query-less operation is an error result answered before any scan; the parameters of another operation are ignored), the `okf_map` handler (which gathers the catalog, the session's events, the degrees from the graph memo or 0 for all after a warning, and a `sectionsOf` lookup over the section index memo, and hands them to `mapBundle`; no ranking, budgeting or rendering of its own, and no usage recorded), native activity detection (the `tool_result` handler's first step; its second is the write-time check after a `write` or `edit`), the usage widget, `/okf-export`, `/okf-sync`, `/okf-check` and `/okf-doctor` (the doctor report of `src/doctor.ts`, whole or as one section, as a warning when it lists something and as info otherwise; never through `boundText`, whose note names the `okf_*` tools). |
 
 ## Data flow: discovery → lazy load → navigation
 
@@ -415,6 +419,19 @@ flowchart TD
   one file against the live catalog, vocabulary and roots; targets resolve as §6 does (catalog first,
   then the file system, so a README outside the roots is a non-concept, not a broken link). Findings
   carry a line number where the key or the link sits.
+- **Write-time check** (the second step of the `tool_result` handler, `src/index.ts`): the same check runs
+  by itself after pi's `write` or `edit` tool returns, through the one core `okf_check` and
+  `/okf-check` share (`checkText`), so no rule, code or severity is added. It applies when the call did
+  not fail and its path is a cataloged doc, or a `.md` file under a documentation root that is not a
+  reserved name (`index.md`, `log.md`); skill and agent files (they never carry `type`), a `.html`
+  file that is not cataloged, a file outside the documentation roots and every other tool are left
+  alone. The user sees one notification: what `/okf-check` prints without its `info` lines — errors
+  and warnings with their line, infos counted in the header — `warning` when a finding is an error or
+  a warning, else `info`. It advises and rescans nothing: the file, the tool result and the catalog
+  are untouched, the handler returns nothing pi could apply, and a concept written in the session is
+  cataloged only at the next `/okf-reload` (until then a link to it is an info, `link-non-concept`, not
+  a warning). A failure anywhere in the step is one `warning` naming the file and the error, never a
+  throw.
 - The two compose with upstream `okf-generate`, which owns authoring; see
   [doc-generation-and-artifact-forger.md](https://github.com/nsanta/okf-god/blob/main/docs/research/doc-generation-and-artifact-forger.md).
 
@@ -489,7 +506,10 @@ flowchart TB
   recent events that the 1,200-character cap can cut. The below-editor widget is unchanged.
 - The `tool_call` handler is `async` and awaits catalog lookup so `pendingReads` is settled before
   the matching `tool_result` can fire; `tool_result` deletes the map entry and records the call's
-  files, in the order listed, only on success.
+  files, in the order listed, only on success. That is the handler's first step and the only one that
+  touches `pendingReads`; it completes synchronously, before the handler's first `await`. The second
+  step is the write-time check ([Contract and gate](#contract-and-gate)), with its own guard and its
+  own single notification, so a failure in one step neither skips nor changes the other.
 - Agent spawns resolve the input name against cataloged agents; an unmatched name is still
   recorded (with an empty path) so usage never silently disappears.
 - `session_start` refreshes `cwd` from `ctx.cwd`, replays **only the active branch** (`getBranch()`,
@@ -556,6 +576,13 @@ flowchart TB
   `defaultTools` and `setActiveTools` ignore a hidden name), `tool_search` cannot find it and
   codemode cannot call it. The system prompt lists `promptSnippet`s and `promptGuidelines` only for
   active tools.
+- `tool_result` (verified in pi 1.7.0) carries the call's arguments back in `event.input` (`write`:
+  `{ path, content }`; `edit`: `{ path, edits: [{ oldText, newText }] }`), beside `toolName`,
+  `toolCallId`, `content`, `details`, `structuredContent` and `isError`. pi awaits every handler and
+  applies what it returns to the tool result (`content`, `details`, `structuredContent`, `isError`,
+  `usage`); a handler that returns nothing leaves the result alone, and a handler that throws is
+  reported, not propagated. `ctx.ui.notify(message, "info" | "warning" | "error")` shows a
+  message to the user in the terminal, never to the model.
 
 ## Test strategy
 
@@ -565,6 +592,12 @@ flowchart TB
 - **Wiring** (`tests/wiring.test.ts`) installs the factory against a mock `ExtensionAPI`
   (captured tools, commands, event handlers, `appendEntry` calls, and UI calls) and drives tools,
   commands, and events end-to-end.
+- **Write-time check** (`tests/write-check.test.ts`) loads the factory the same way, per test, with
+  a fresh temporary workspace as the session's working directory, and drives the one `tool_result`
+  handler to completion: the trigger (a successful `write` or `edit` with a path, nothing else), what
+  qualifies (a cataloged doc or a `.md` under a doc root; not a skill, a non-cataloged `.html`, a
+  reserved name), the text (errors and warnings with their line, infos counted, never listed), the
+  level, the one-warning failure mode, and that nothing is rescanned or booked.
 - **Conformance** (`tests/conformance.test.ts`) reads the vendored spec
   (`tests/fixtures/okf-v0.3-SPEC.md`, pinned by SHA-256 to one upstream commit, beside its license)
   and `docs/okf-v0.3-conformance.md`: it extracts every normative sentence of §3–§12 and Appendix B
