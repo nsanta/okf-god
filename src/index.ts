@@ -61,7 +61,19 @@ import {
   type SectionLookup,
 } from "./sections.ts";
 import { EXPORT_FILE_NAMES, EXPORT_FORMATS, exportGraph, type ExportFormat, type ExportInput } from "./export.ts";
-import { proposeScaffold, renderScaffold, type ScaffoldLink, type ScaffoldRequest } from "./scaffold.ts";
+import {
+  proposeScaffold,
+  renderScaffold,
+  settleLinks,
+  siblingEdgesOf,
+  suggestLinks,
+  suggestedLinkDetails,
+  suggestionBlock,
+  suggestionCount,
+  type NamedLink,
+  type ScaffoldRequest,
+  type SuggestedLinkDetails,
+} from "./scaffold.ts";
 import { isCurrent, replacementFor } from "./policy.ts";
 import { configExclude, loadConfig, resolveRoots, type OkfConfig } from "./roots.ts";
 import { resolveCatalogEntry, OKF_SEARCH_CALL } from "./resolve.ts";
@@ -1041,16 +1053,26 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     return "error" in byName ? undefined : byName;
   }
 
+  /** A `links` entry as the request gave it: a plain string is its own target, an object names `target` and `predicate`. */
+  function linkEntry(item: unknown): { target: unknown; predicate: unknown } {
+    if (typeof item !== "object" || item === null) return { target: item, predicate: undefined };
+    const { target, predicate } = item as { target?: unknown; predicate?: unknown };
+    return { target, predicate };
+  }
+
+  /** An unresolved target as the not-linked line spells it: as written for a string, JSON for anything else. */
+  function spellTarget(target: unknown): string {
+    return typeof target === "string" ? target : (JSON.stringify(target) ?? String(target));
+  }
+
   pi.registerTool({
     name: "okf_scaffold",
     label: "OKF Scaffold",
     // Deferred: not declared until activated (--tools +okf_scaffold, defaultTools, tool_search).
     exposure: "deferred",
     description:
-      "Propose a new OKF concept from the live bundle and render its skeleton: where it goes (section, slug from the " +
-      "title), its type (explicit, else like its neighbours), and frontmatter with honest provenance (status draft, " +
-      "generated.by/at, no verified) plus links to existing concepts. With `write`, creates the file and never " +
-      "overwrites. The body stays yours.",
+      "Propose an OKF concept and its skeleton from the live bundle; suggested typed links are printed, never written. " +
+      "`write` creates the file, never overwrites.",
     promptSnippet: "Scaffold a new OKF concept before writing its body",
     promptGuidelines: [
       "Write the body from sources and cite them; never add verified to content you generated; run okf_check afterwards.",
@@ -1058,7 +1080,7 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     parameters: Type.Object({
       title: Type.String({ description: "Display title (file name when name is omitted)" }),
       type: Type.Optional(Type.String({ description: "OKF type; omit to follow neighbours" })),
-      section: Type.Optional(Type.String({ description: "Directory inside the doc root" })),
+      section: Type.Optional(Type.String({ description: "Directory in the doc root" })),
       root: Type.Optional(Type.String({ description: "Doc root; omit = the one with most concepts" })),
       name: Type.Optional(Type.String({ description: "File name without extension" })),
       format: Type.Optional(
@@ -1069,15 +1091,21 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
       description: Type.Optional(Type.String({ description: "One sentence" })),
       tags: Type.Optional(Type.Array(Type.String(), { description: "Tags" })),
       links: Type.Optional(
-        Type.Array(Type.String(), { description: "Concepts (name or path) to link under Related" }),
+        Type.Array(
+          Type.Union([
+            Type.String(),
+            Type.Object({ target: Type.String(), predicate: Type.Optional(Type.String()) }),
+          ]),
+          { description: "Links under Related: a name or path, or { target, predicate }" },
+        ),
       ),
+      suggest: Type.Optional(Type.Integer({ description: "Typed links to suggest (default 5; 0 for none)" })),
       actor: Type.Optional(Type.String({ description: "generated.by actor (default pi/<model>)" })),
       write: Type.Optional(Type.Boolean({ description: "Create the file; never overwrites" })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       try {
         const [state, vocabulary] = await Promise.all([ensureCatalog(), ensureVocabulary()]);
-        void vocabulary;
         const request: ScaffoldRequest = {
           title: params.title,
           type: params.type,
@@ -1088,6 +1116,7 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
           description: params.description,
           tags: params.tags,
           actor: params.actor ?? (ctx.model?.id ? `pi/${ctx.model.id}` : "pi/unknown"),
+          suggest: params.suggest,
         };
         const proposal = proposeScaffold(state.entries, state.roots, state.bundles, request);
         if ("error" in proposal) {
@@ -1095,52 +1124,84 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
           return textResult(`${proposal.error}${suggestions}`, { error: proposal.error, suggestions: proposal.suggestions ?? [], written: false });
         }
 
-        const links: ScaffoldLink[] = [];
+        // Each entry's target resolves as before; an entry that resolves to nothing is listed and its predicate never read.
+        const named: NamedLink[] = [];
         const unresolvedLinks: string[] = [];
-        for (const query of params.links ?? []) {
-          const entry = await resolveLinkTarget(query.trim());
-          if (!entry) {
-            unresolvedLinks.push(query);
-            continue;
+        for (const item of (params.links ?? []) as unknown[]) {
+          const { target, predicate } = linkEntry(item);
+          if (typeof target === "string" && target.trim()) {
+            const entry = await resolveLinkTarget(target.trim());
+            if (entry) {
+              const href = relative(dirname(proposal.path), entry.path).split(sep).join("/");
+              named.push({ entry, href, target, predicate });
+              continue;
+            }
           }
-          const href = relative(dirname(proposal.path), entry.path).split(sep).join("/");
-          links.push({ entry, href });
+          unresolvedLinks.push(spellTarget(target));
         }
+        const settled = settleLinks(named, proposal, vocabulary);
+        if (!settled.ok) return textResult(settled.error, { error: settled.error, written: false });
 
-        const text = renderScaffold(proposal, request, links);
+        const warnings = [...proposal.warnings, ...settled.warnings];
         const details = {
           written: false,
           path: proposal.path,
           format: proposal.format,
           type: proposal.type,
           typeSource: proposal.typeSource,
-          warnings: proposal.warnings,
+          warnings,
           unresolvedLinks,
         };
-        const header = [
+
+        // An existing file refuses before a suggestion is made; every refusal above built no graph.
+        if (params.write) {
+          try {
+            await stat(proposal.path);
+            const error = `Refusing to write ${proposal.path}: it already exists. okf-god never overwrites a concept.`;
+            return textResult(error, { ...details, error });
+          } catch {
+            // absent: safe to create
+          }
+        }
+
+        // Suggestions are printed, never written: the graph is built only here, and only its build degrades.
+        // `details.warnings` is the same array, so the note lands in the header and in the details alike.
+        let block: string[] = [];
+        let suggested: SuggestedLinkDetails[] | undefined;
+        const suggest = suggestionCount(request.suggest);
+        if (suggest > 0) {
+          suggested = [];
+          const graph = await ensureGraph().catch((error) => {
+            warnings.push(
+              `suggestions skipped: the link graph could not be built (${error instanceof Error ? error.message : String(error)}).`,
+            );
+            return undefined;
+          });
+          if (graph) {
+            const edges = siblingEdgesOf(state.entries, proposal, graph);
+            const set = suggestLinks(vocabulary, state.entries, proposal, request.description, edges, suggest);
+            block = suggestionBlock(set, proposal.type);
+            suggested = set.links.map(suggestedLinkDetails);
+          }
+        }
+        const resultDetails = suggested === undefined ? details : { ...details, suggestedLinks: suggested };
+        const head = [
           `Proposed ${proposal.format === "html" ? "OKF-HTML" : "Markdown"} concept at ${proposal.path}`,
           `type: ${proposal.type} (${proposal.typeSource}) · section: ${proposal.section || "(root)"} · format: ${proposal.format}`,
-          ...proposal.warnings.map((warning) => `note: ${warning}`),
+          ...warnings.map((warning) => `note: ${warning}`),
           ...(unresolvedLinks.length ? [`not linked (not in the catalog): ${unresolvedLinks.join(", ")}`] : []),
-          params.write ? "" : "(not written; pass write: true to create it, then fill the body)",
-          "",
-        ].filter((line, index, all) => !(line === "" && index === all.length - 1));
-        if (!params.write) return textResult([...header, text].join("\n"), details);
-
-        try {
-          await stat(proposal.path);
-          const error = `Refusing to write ${proposal.path}: it already exists. okf-god never overwrites a concept.`;
-          return textResult(error, { ...details, error });
-        } catch {
-          // absent: safe to create
-        }
+          ...(params.write ? [] : ["(not written; pass write: true to create it, then fill the body)"]),
+        ];
+        // The block sits between two blank lines; a write keeps its blank line before `Wrote …` either way,
+        // and a dry run without a block joins the skeleton to the header, as it always did.
+        const blockLines = block.length > 0 ? ["", ...block, ""] : params.write ? [""] : [];
+        const skeleton = renderScaffold(proposal, request, settled.links);
+        if (!params.write) return textResult([...head, ...blockLines, skeleton].join("\n"), resultDetails);
         await mkdir(dirname(proposal.path), { recursive: true });
-        await writeFile(proposal.path, text, "utf8");
+        await writeFile(proposal.path, skeleton, "utf8");
         invalidateCaches();
-        return textResult(
-          [...header, `Wrote ${proposal.path} as a draft (unverified). Fill the body from sources, then run okf_check on it.`].join("\n"),
-          { ...details, written: true },
-        );
+        const wrote = `Wrote ${proposal.path} as a draft (unverified). Fill the body from sources, then run okf_check on it.`;
+        return textResult([...head, ...blockLines, wrote].join("\n"), { ...resultDetails, written: true });
       } catch (error) {
         warn(ctx, error);
         return textResult(`okf_scaffold failed: ${error instanceof Error ? error.message : String(error)}`, { error: String(error) });
