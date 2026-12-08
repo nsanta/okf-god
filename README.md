@@ -106,7 +106,7 @@ deferred tool:
   deferred tools are not listed in its description, so the model must already know the name
   ([pi's codemode documentation](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/codemode.md)).
 - The slash commands always work without activation: `/okf-links`, `/okf-types`, `/okf-graph`,
-  `/okf-check`.
+  `/okf-check`, `/okf-doctor`.
 
 **Hidden tools.** `okf_search`, `okf_read` and `okf_list` are registered but `hidden`: pi never declares
 them, and no activation reaches them (`--tools +name`, the `defaultTools` setting and an extension's
@@ -139,6 +139,7 @@ statuses out.
 | `/okf-list [kind]`| Catalog table in the UI (kind completion provided).                    |
 | `/okf-links <name>`| Graph neighbors for one entry, same resolution as the tool.           |
 | `/okf-types [name]`| The schema: types, predicates, hubs, orphans, sections; one type or predicate in detail; `--check` adds diagnostics. |
+| `/okf-doctor [section]` | Read-only report of what the bundle asserts but does not declare: untyped links by source type → target type, docs without a `type`, undescribed schema concepts, unused predicates, the diagnostics, orphaned docs, broken links, stale concepts. One section in full. |
 | `/okf-export [format] [file]` | Write the graph as json, mermaid, jsonld, ntriples or an ArcadeDB SQL script (default `./okf-graph.json`). |
 | `/okf-sync`      | Project the graph into the ArcadeDB server configured in `.pi/okf.json` (`graph.backend`). |
 | `/okf-check <file>` | Check a draft and print its findings (same as the tool). |
@@ -204,6 +205,16 @@ uri: ex:feedsInto
   with what it declares: predicates in use that nothing declares, edges that leave or arrive at a
   type a declared `from`/`to` excludes, duplicate declarations, inverses that do not exist. All of
   it is advice; nothing is ever removed.
+- `/okf-doctor [section]` is the maintenance view of the vocabulary: what the bundle asserts
+  but does not declare, turned into to-dos. Ten sections, each a count line and its items —
+  untyped links grouped by source OKF type → target type with example edges (the candidate
+  predicates; every line ends "declare an Edge Type for this pair, or type the links"),
+  documentation without a `type` and orphaned documentation (both documentation concepts
+  only, since pi skills and agents never carry `type`), `Edge Type` / `Class` concepts without
+  a `description`, the predicates no edge carries (starter or declared), the diagnostics
+  above, broken links (`missing` or not a concept) and stale concepts. The whole report shows
+  at most five items per section; `/okf-doctor <section>` (completion provided) prints one in
+  full. It changes nothing: no file is written, and it is a command, not a tool.
 
 ### Export and the ArcadeDB projection
 
