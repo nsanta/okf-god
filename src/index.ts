@@ -8,7 +8,7 @@
  * after session_start, never in the factory body.
  */
 import { mkdir, stat, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type {
   ExtensionAPI,
   ExtensionContext,
@@ -23,12 +23,14 @@ import { checkDocument, describeFindings, type Finding } from "./check.ts";
 import { readBundleMetaAll, type BundleMeta } from "./bundle.ts";
 import {
   CatalogCache,
+  RESERVED_FILENAMES,
   scanCatalog,
   type CatalogEntry,
   type CatalogKind,
   type CatalogRoots,
   CATALOG_KINDS,
 } from "./catalog.ts";
+import { describeDoctor, doctorBundle, DOCTOR_SECTIONS, type DoctorSection } from "./doctor.ts";
 import { toAsciiGraph } from "./graph-ascii.ts";
 import { buildLinkGraph, type LinkEdge, type LinkGraph } from "./graph.ts";
 import {
@@ -1231,8 +1233,7 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
           bundles: state.bundles,
           vocabulary,
         });
-        const display = relative(cwd, file);
-        const text = describeFindings(display.length > 0 && !display.startsWith("..") ? display : file, findings);
+        const text = describeFindings(displayPath(file, cwd), findings);
         return textResult(text, {
           findings,
           ok: !findings.some((finding: Finding) => finding.severity !== "info"),
@@ -1248,9 +1249,8 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     const [state, vocabulary] = await Promise.all([ensureCatalog(), ensureVocabulary()]);
     const file = isAbsolute(fileArg) ? fileArg : resolve(cwd, fileArg);
     const findings = await checkDocument(file, { entries: state.entries, roots: state.roots, bundles: state.bundles, vocabulary });
-    const display = relative(cwd, file);
     return {
-      text: describeFindings(display.length > 0 && !display.startsWith("..") ? display : file, findings),
+      text: describeFindings(displayPath(file, cwd), findings),
       needsAttention: findings.some((finding) => finding.severity !== "info"),
     };
   }
@@ -1441,6 +1441,39 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     },
   });
 
+  const doctorCompletions = (prefix: string) => {
+    const filtered = DOCTOR_SECTIONS.filter((section) => section.startsWith(prefix));
+    return filtered.length > 0 ? filtered.map((section) => ({ value: section, label: section })) : null;
+  };
+
+  pi.registerCommand("okf-doctor", {
+    description: "Report what the bundle asserts but does not declare: /okf-doctor [section]",
+    getArgumentCompletions: doctorCompletions,
+    handler: async (args, ctx) => {
+      const arg = args.trim() as DoctorSection | "";
+      if (arg && !DOCTOR_SECTIONS.includes(arg)) {
+        ctx.ui.notify(
+          `Unknown doctor section "${arg}". Known: ${DOCTOR_SECTIONS.join(", ")}.`,
+          "warning",
+        );
+        return;
+      }
+      const section = arg || undefined;
+      try {
+        // The text is not passed through boundText: its note names the okf_*
+        // tools, which hold no doctor data. The whole view is bounded here (five
+        // items per section) and a section view is meant to be complete.
+        const [ontology, graph] = await Promise.all([ensureOntology(), ensureGraph()]);
+        const report = doctorBundle(graph, ontology);
+        const sections = section ? [section] : [...DOCTOR_SECTIONS];
+        const reported = sections.some((name) => report[name].length > 0);
+        ctx.ui.notify(describeDoctor(report, section), reported ? "warning" : "info");
+      } catch (error) {
+        warn(ctx, error);
+      }
+    },
+  });
+
   pi.registerCommand("okf-check", {
     description: "Check a documentation draft before it enters the bundle: /okf-check <file>",
     handler: async (args, ctx) => {
@@ -1624,7 +1657,8 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     }
   });
 
-  pi.on("tool_result", (event: ToolResultEvent, ctx) => {
+  /** The ledger step of `tool_result`: books the call's pending read, its files in the order listed, only on success. */
+  function bookPendingRead(event: ToolResultEvent, ctx: ExtensionContext): void {
     try {
       const pending = pendingReads.get(event.toolCallId);
       if (!pending) return;
@@ -1645,6 +1679,38 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     } catch (error) {
       warn(ctx, error);
     }
+  }
+
+  /**
+   * The second step of `tool_result`: what `/okf-check` reports for a file pi
+   * has just written or edited, without its `info` lines, as one notification
+   * (`warning` when a finding is an error or a warning, else `info`). Advisory:
+   * nothing is blocked, changed or rescanned. A failure anywhere is one
+   * warning naming the file; the step never throws.
+   */
+  async function checkAfterWrite(event: ToolResultEvent, ctx: ExtensionContext): Promise<void> {
+    // pi's built-in writers, a call that did not fail, and a path to check.
+    if (event.toolName !== "write" && event.toolName !== "edit") return;
+    if (event.isError) return;
+    const pathValue = readPathFrom((event.input ?? {}) as Record<string, unknown>);
+    if (!pathValue) return;
+    const file = resolveMaybeRelative(pathValue);
+    try {
+      const state = await ensureCatalog();
+      if (!isCheckedWrite(file, state.entries, state.roots.doc)) return;
+      const result = await checkText(file);
+      ctx.ui.notify(boundText(withoutInfoLines(result.text)), result.needsAttention ? "warning" : "info");
+    } catch (error) {
+      warn(ctx, new Error(`could not check ${displayPath(file, cwd)}: ${error instanceof Error ? error.message : String(error)}`));
+    }
+  }
+
+  // Two steps, each with its own guard and at most one notification: the ledger
+  // runs before the handler's first await, as it always did; the write-time
+  // check follows, so pi's awaited handler settles after its notification.
+  pi.on("tool_result", (event: ToolResultEvent, ctx) => {
+    bookPendingRead(event, ctx);
+    return checkAfterWrite(event, ctx);
   });
 
   function resolveMaybeRelative(pathValue: string): string {
@@ -1664,6 +1730,36 @@ function readPathFrom(input: Record<string, unknown>): string | undefined {
     if (typeof value === "string" && value.trim().length > 0) return value.trim();
   }
   return undefined;
+}
+
+/** The path as shown to the user: relative to the working directory while that stays inside it, else absolute. */
+function displayPath(file: string, cwd: string): string {
+  const rel = relative(cwd, file);
+  return rel.length > 0 && !rel.startsWith("..") ? rel : file;
+}
+
+/**
+ * Whether the write-time check applies to an absolute `file`: a cataloged
+ * doc, or a `.md` file under a documentation root that is not a reserved
+ * name. Skill and agent files are never checked: they carry no `type`, so the
+ * check would report an error on every edit.
+ */
+function isCheckedWrite(file: string, entries: readonly CatalogEntry[], docRoots: readonly string[]): boolean {
+  if (entries.some((entry) => entry.kind === "doc" && entry.path === file)) return true;
+  const name = basename(file);
+  return (
+    name.toLowerCase().endsWith(".md") &&
+    !RESERVED_FILENAMES.has(name) &&
+    docRoots.some((root) => file.startsWith(root.endsWith(sep) ? root : `${root}${sep}`))
+  );
+}
+
+/** `describeFindings`' text without its `info` lines; the header still counts them. */
+function withoutInfoLines(text: string): string {
+  return text
+    .split("\n")
+    .filter((line) => !line.startsWith("- [info] "))
+    .join("\n");
 }
 
 function usageSourceForKind(kind: CatalogKind): UsageSource {

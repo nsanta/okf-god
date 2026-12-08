@@ -121,6 +121,7 @@ describe("okf-god wiring", () => {
       "okf-usage",
       "okf-reload",
       "okf-types",
+      "okf-doctor",
       "okf-export",
       "okf-sync",
       "okf-check",
@@ -1025,6 +1026,50 @@ describe("okf-god wiring", () => {
     const ctx = mockCtx();
     await commands.get("okf-types")!.handler("--check", ctx);
     expect(ctx.ui.notify.mock.calls[0][0]).toContain("[direction-violation]");
+  });
+
+  // --- /okf-doctor: what the bundle asserts but does not declare ---
+
+  it("okf-doctor reports the untyped links as a warning, whole or as one section, completes its argument and refuses an unknown section", async () => {
+    const fresh = freshWorkspace(); // deploy (no type) links runbook (Playbook) with a plain link
+    const mock = mockPi();
+    okfGodExtension(mock.pi as any);
+    mock.handlers.get("session_start")![0]({ type: "session_start", reason: "startup" }, mockCtx({ cwd: fresh }));
+    const doctor = mock.commands.get("okf-doctor");
+    expect(doctor.getArgumentCompletions("unty")).toEqual([{ value: "untyped-pairs", label: "untyped-pairs" }]);
+    expect(doctor.getArgumentCompletions("nope")).toBeNull();
+
+    const whole = mockCtx({ cwd: fresh });
+    await doctor.handler("", whole);
+    const text = whole.ui.notify.mock.calls[0][0] as string;
+    expect(whole.ui.notify).toHaveBeenCalledWith(expect.stringContaining("Untyped pairs (1 pair, 1 link)"), "warning");
+    expect(text).toContain("OKF doctor — 4 concepts, 1 edge");
+    expect(text).toContain("(unknown) → Playbook (1) · skill/deploy → doc/runbook — declare an Edge Type for this pair, or type the links");
+    expect(text).toContain("Missing types (0, docs only)"); // every section's count line, at 0 too
+    // Not boundText's note: no okf_* tool holds doctor data.
+    expect(text).not.toContain("okf_* tools");
+
+    const one = mockCtx({ cwd: fresh });
+    await doctor.handler(" untyped-pairs ", one);
+    const section = one.ui.notify.mock.calls[0][0] as string;
+    expect(one.ui.notify).toHaveBeenCalledWith(expect.stringContaining("Untyped pairs"), "warning");
+    expect(section).toContain("skill/deploy → doc/runbook — declare an Edge Type for this pair, or type the links");
+    for (const title of ["Missing types", "Undescribed schema concepts", "Unused predicates", "Undeclared predicates in use", "Direction violations", "Declaration problems", "Orphans", "Broken links", "Stale concepts"]) {
+      expect(section).not.toContain(title);
+    }
+
+    const none = mockCtx({ cwd: fresh });
+    await doctor.handler("stale", none);
+    expect(none.ui.notify).toHaveBeenCalledWith("Stale concepts (0)", "info"); // nothing to list: not a warning
+
+    const bad = mockCtx({ cwd: fresh });
+    await doctor.handler("nope", bad);
+    expect(bad.ui.notify).toHaveBeenCalledWith(
+      "Unknown doctor section \"nope\". Known: untyped-pairs, missing-types, undescribed, unused-predicates, undeclared-observed, direction-violations, declaration-problems, orphans, broken-links, stale.",
+      "warning",
+    );
+    expect(bad.ui.notify).toHaveBeenCalledTimes(1);
+    rmSync(fresh, { recursive: true, force: true });
   });
 
   // --- export and projection ---
