@@ -1,6 +1,6 @@
 {
   "name": "pi-okf-god",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "description": "Pi extension: an OKF v0.3 knowledge catalog with a typed knowledge graph, an emergent ontology, predicate traversal, a scaffold/check gate for documentation, exports and an ArcadeDB projection.",
   "type": "module",
   "keywords": [
