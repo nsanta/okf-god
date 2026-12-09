@@ -92,6 +92,29 @@ to pause, which table is the truth, which flag to check first), 2 `in-force`
 `--size`, `--docs` and `--seed` are unused. Speed is the `Wall ms` column both
 fixtures already report (spawn to close, per invocation).
 
+#### A measured baseline
+
+`bench/results/realistic-1` — 17 tasks × 3 reps × 2 arms, `nan/glm5.3-flash`,
+thinking off, cache-cold. Medians per suite (okf-god vs standard):
+
+| Suite | Total tok | Wall | Correct | Content tok | Tool calls |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| fact-qa | 13.1k vs 11.8k (+11%) | 12.4s vs 16.1s (−23%) | 18/18 vs 17/18 | 617 vs 2173 | 3 vs 4 |
+| multi-hop | 15.0k vs 12.4k (+21%) | 11.9s vs 12.5s (−5%) | 11/12 vs 9/12 | 2991 vs 3425 | 3 vs 3 |
+| procedural | 9.1k vs 8.7k (+5%) | 8.4s vs 9.1s (−8%) | 9/9 vs 9/9 | 1482 vs 1482 | 3 vs 3 |
+| in-force | 19.2k vs 18.0k (+7%) | 20.5s vs 18.3s (+12%) | 6/6 vs 6/6 | 839 vs 1677 | 5.5 vs 5 |
+| negative-control | 39.5k vs 37.1k (+6%) | 28.3s vs 27.4s (+3%) | 6/6 vs 6/6 | 1836 vs 1684 | 7.5 vs 7 |
+| all | 14.4k vs 12.0k median | 12.1s vs 14.5s median | 50/51 vs 47/51 | | |
+
+Read honestly: at this bundle's size a plain `read`/`grep` is already competent, so
+okf-god wins the reading budget (content tokens 29–72% lower on the questions
+whose answer is one section) and the wall clock on those same questions, but
+pays it back in its tool declarations and extra round-trips, ending ~10–20%
+higher on total tokens; the clearest gain is correctness on `multi-hop` (11/12
+vs 9/12) and the clearest regressions are the questions that need several reads
+(`in-force`, `negative-control`). Single run, 3 reps, one model: indicative, not
+conclusive. Re-run with `--reps 6` (or a larger bundle) before quoting it.
+
 ### Manifest
 
 Every dry-run and live run, both flavours, writes `manifest.json` beside
