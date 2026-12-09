@@ -6,34 +6,36 @@
   "labels": {
     "queue": "factory",
     "needs_info": "factory:needs-info",
-    "needs_human": "factory:needs-human"
+    "needs_human": "factory:needs-human",
+    "lean": "factory:lean",
+    "full": "factory:full"
   },
   "models": {
-    "intake": "inherit",
-    "spec": "inherit",
-    "builder": "inherit",
-    "approver": "inherit",
+    "intake": "nan/glm5.3-flash",
+    "spec": "nan/glm5.3-flash",
+    "builder": "nan/glm5.3-flash",
+    "approver": "nan/deepseek-v4-flash",
     "drift": "inherit",
     "forger": "inherit"
   },
   "routing": {
     "low": {
-      "code": "zai/glm-5.3-flash"
+      "code": "nan/glm5.3-flash"
     },
     "medium": {
-      "code": "inherit"
+      "code": "nan/glm5.3-flash"
     },
     "high": {
-      "code": "inherit"
+      "code": "nan/deepseek-v4-flash"
     }
   },
   "surface_reviewers": {
     "ui": {
-      "ux": "zai/glm-5.3-flash",
-      "ui": "zai/glm-5.3-flash"
+      "ux": "nan/glm5.3-flash",
+      "ui": "nan/glm5.3-flash"
     },
     "security": {
-      "security": "inherit"
+      "security": "nan/deepseek-v4-flash"
     }
   },
   "protected_paths": [
@@ -48,6 +50,7 @@
   "egm": {
     "spec": {
       "enabled": true,
+      "mode": "lean",
       "reviewers": [
         "zoom_out",
         "codebase_details",

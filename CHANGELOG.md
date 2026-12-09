@@ -1,4 +1,4 @@
-## [Unreleased]
+## [0.2.0] - 2026-12-09
 
 ### Added
 
@@ -31,6 +31,42 @@
 - Declared size: `okf_read` grows by exactly its two new parameters (374 chars); the three declared tools measure 1,448 → 1,822 chars (≈362 → ≈456 tokens) per request, `okf_search` and `okf_list` unchanged. Pinned by a test.
 - `okf_search` gains an optional `scope` parameter (`frontmatter`, the default, or `body`). With `scope: "body"` every entry the tool ranks has its best section added to its score — per query token a section's heading path ×2 and its first sentence ×1, the maximum over its sections rather than a sum — and its line names that section, `doc/usage-guide · stable · unverified › Usage > Options · L9-11 · score 3.0`, a heading path `okf_read` takes as `section`; the header notes `(scope: body)`. The sections come from the lazy section index: one read per pool entry on the first body search of a session, then one stat each, never at scan time and never with the default scope, whose output and scores are unchanged; `details` is unchanged and no usage is recorded. Declared size: the parameter costs 252 chars (110 plus its description), so the three declared tools measure 1,822 → 2,074 chars (≈456 → ≈519 tokens) per request. Pinned by a test.
 
+- `superseded_by` (§5.4): recorded on entries, surfaced as `Replaced by:` in `okf_read`, and resolvable without a graph build (`replacementFor`).
+- Path fields that resolve to concepts are graph edges (§6.4): `superseded_by`, `resource`, `computation`, `executor.resource`, `attester.resource`, `sources[].resource`, each with its predicate; `okf_links` shows predicates and structured `details.edges`.
+- Bundle metadata (§8.1): a root `index.md` frontmatter (`okf_version`, `title`, `description`, `license`) is read without indexing the file; `okf_version` gates the v0.2 bundle-root fallback for path fields (§6.2, §12.1).
+- Unresolved links are classified as `(broken)` (missing) or `(not a concept)` (exists but not indexed).
+
+- Knowledge graph: edges carry predicates from every carrier: PGM link titles (YAML flow mappings), `token: context` titles for known predicates, HTML `rel` tokens, and `relations:` / `relationships:` frontmatter lists (`LinkEdge.kind`, `kindSource`, `props`).
+- Predicate vocabulary (`src/vocabulary.ts`): a closed starter set with descriptions, aliases, declared inverses and IRIs; `dependsOn`, `depends-on` and `depends_on` are one predicate; unknown predicates are kept as written.
+- Emergent ontology (`src/ontology.ts`) and the `okf_schema` tool plus `/okf-types` command: concept types, predicates with carriers and observed from → to types, hubs, orphans, section tree.
+- Traversal (`src/traverse.ts`) and the `okf_query` tool: predicate-filtered neighborhoods (1–3 hops), shortest chains between two concepts, impact (reverse closure), and the directory tree around a concept. `okf_links` gains a `type` filter and reports the asserting line.
+- Typed rendering: `/okf-graph --mermaid` labels typed edges; the ASCII overlay names predicates.
+- Benchmark: opt-in suites `typed-multihop`, `in-force` and `negative-control` (`--tasks`), generated in a second bundle root `typed/`; the default plan is unchanged.
+- Tests: the native-activity detection tests poll for the recorded event instead of sleeping, which removes a load-dependent flake.
+
+- Declared vocabulary: `type: Edge Type` and `type: Class` schema concepts plus `x-okf-god-prefixes` / `x-okf-god-base` in the root `index.md` extend the starter vocabulary (`loadVocabulary`); declared predicates unlock `token:` titles, HTML `rel` and flat frontmatter keys as carriers.
+- Advisory diagnostics (`diagnose`): undeclared predicates, declared `from`/`to` violations, duplicate declarations, unknown inverses; `okf_schema` gains `diagnostics`, `/okf-types --check`.
+- `/okf-export`: JSON, typed Mermaid, JSON-LD (inline context, predicates grounded to IRIs), RDF N-Triples and an ArcadeDB SQL script (`src/export.ts`).
+- `/okf-sync`: opt-in ArcadeDB projection over HTTP/JSON (`graph.backend` in `.pi/okf.json`; secrets from the environment), replacing the projection on every sync; `scripts/arcadedb-smoke.ts` verifies the round trip against a live server.
+- `okf_links` details report `kindSource`.
+- `okf_query` takes `from` + `to` for the chains between two concepts instead of a tuple parameter: OpenAI-compatible providers reject JSON-Schema tuple `items` (observed as a 400 from the model API under the real pi host).
+
+- `okf_scaffold`: proposes a new concept from the live bundle (section, slug, type like its neighbours, the bundle's majority format) and renders a Markdown or OKF-HTML skeleton with honest provenance (`status: draft`, `generated.by/at`, no `verified`); writes only on request and never overwrites.
+- `okf_check` and `/okf-check`: the gate before a draft enters the bundle (required type, provenance, lifecycle values, links, predicates, name shadowing); advisory, nothing modified.
+- Markdown concepts link HTML concepts (mixed bundles are bidirectional) was released in the same change set; `FRONTMATTER_RESERVED_KEYS` is exported for the gate.
+
+- OKF-format knowledge catalog as a pi extension: index skills, docs, and agents (OKF v0.2), with `okf_search`, `okf_read`, `okf_links`, and `okf_list` tools.
+- Requirement-based lazy loading: resources load on demand with usage display instead of being preloaded into context.
+- Trust and lifecycle surfaced: `type`, `resource`, `status`, `stale_after`, `generated.at`, and derived trust tiers (`unverified` / `machine-confirmed` / `human-reviewed`).
+- OKF-HTML v0.1: index `.html` documents alongside markdown, with metadata parsing and UI-chrome-free readable text.
+- Link-graph navigation (`okf_links`, both directions) and ASCII link-graph overlay rendered in `/okf-graph`.
+- Usage tracking: docs read natively and catalog files touched via bash are surfaced in usage display.
+- Permissive conformance (OKF §11): unknown fields, unknown types, missing frontmatter, and broken links are tolerated — never rejected.
+
+### Measured
+
+- Adoption, before and after the hints (realistic fixture, `nan/glm5.3-flash`, 4 reps, 23 tasks): `okf` calls in 0 of 51 runs before, 92 of 92 after; median paired Δ total tokens +22% before (declarations only, no behaviour), −32% after; wall clock −22% (18 of 23 tasks faster, sign test p = 0.011); accuracy level (86/92 both arms). On `nan/deepseek-v4-flash` (2 reps, 15 tasks) the same fixture gives −30% total tokens, −41% billed tokens and 29/30 vs 28/30 correct. The declarations cost 620 input tokens per request, measured with a tool-free prompt (1,926 vs 1,306), which is what a non-adopting session paid for nothing.
+
 ### Changed
 
 - **Breaking:** one declared tool, `okf`, replaces `okf_search`, `okf_read` and `okf_list`. It takes a required `operation` — `search`, `read` or `list` — plus the union of the three parameter sets, each operation reading only its own parameters (the others are ignored); the migration is `okf { operation: "search" | "read" | "list", … }`, e.g. `okf { operation: "read", section: "Usage > Options" }`. Each operation returns its tool's text and `details`, records the same usage (a read is still booked under the `okf_read` source, a persisted session value) and fails the same way. One deliberate difference: every hint that names the next call takes the `okf` form — a read's report ends `ask for it with okf { operation: "read", section: "<label>" }:]` and `For the whole document, call okf { operation: "read", view: "full" }.`, the unknown-view and unknown-scope errors say `for okf { operation: "read" }` and `for okf { operation: "search" }`, a failure's prefix is `okf { operation: "…" } failed:`, and a path or name that resolves to nothing points at `okf { operation: "search" }` (the deferred `okf_links` and `okf_query` print the same two messages, and `okf_map`'s description names the `okf` read call). The hints are built where each is built, never rewritten over a result: a document that quotes an old hint comes back byte for byte. The three old tools stay registered with `exposure: "hidden"` and their results unchanged: pi never declares them, no activation reaches them (`--tools +name`, the `defaultTools` setting and `setActiveTools` ignore a hidden name), `tool_search` cannot find them and codemode cannot call them; they are the reference the parity test compares `okf` against. Declared size: 2,218 chars (≈555 tokens) per request, down from 2,415 (≈604) — two names, descriptions and snippets disappear, `operation` (its schema and the description saying which parameters each operation takes) returns. Pinned by a test. The native-activity hooks no longer exclude `okf_read`: an `okf` call matches none of their shapes, so a live read is booked once, by its handler. The bench's reading-efficiency columns count an `okf` result as a document read when the call it answers had `operation: "read"`; `okf_read` results in older captures still count.
@@ -41,9 +77,37 @@
 - `okf_read` sends a document's body without its frontmatter block: `readResource` (`src/reader.ts`) strips a leading block that parses and returns it as `frontmatter`, the summary header (type, status, trust, staleness, `Replaced by:`, the `sources:` count) is built from that single parse, and `maxChars` and the truncation marker count the stripped body. A file whose block does not parse (none, unclosed, invalid YAML, non-map root) and every OKF-HTML entry are returned as before.
 - `okf_read` gains an optional `links` parameter (default `true`): `links: false` omits the `Links:` line and skips the link-graph build; `details` is unchanged. With the parameter the three declared tools measure 1,448 chars (≈362 tokens) per request, and the pin rose by exactly its cost.
 
+- Prompt cost: `okf_scaffold` and `okf_check` are registered `deferred` (declared only when activated with `--tools +name`, the `defaultTools` setting, or `tool_search`); every tool description was shortened. The six declared tools cost about 1,060 tokens per request, down from about 1,930, and the sizes are pinned by a test.
+- The npm tarball no longer includes `docs/research/` (draft research notes with local paths); the README and architecture links to them now point at GitHub.
+- The package description and keywords mention the knowledge graph and ontology; `engines.node >= 20` is declared; the pi devDependency matches the host (1.7.0).
+
+- The npm package is named `pi-okf-god` (`pi install npm:pi-okf-god`), following the `pi-` prefix of pi packages; it was never published under the old name `okf-god`.
+- `okf_scaffold` renders Markdown by default, the canonical OKF format; OKF-HTML only on request. OKF-HTML profile rule 7 and its status (v0.1.2) follow.
+- OKF v0.3 §5.3: trust tiers count only verification events at or after `generated.at`; every `verified` entry needs `by` and `at` (§5.2). Tiers can only go down.
+- OKF v0.3 §5.4: only `stable` and `draft` are current; any other status is kept as written and marked `(not current)`; `okf_search` gains `current: true`.
+- OKF v0.3 §5.5: a `stale_after` that cannot be parsed is treated as not fresh and reported as malformed.
+- Link extraction is CommonMark-shaped (§6.1): inline, reference-style (full, collapsed, shortcut) links; `<angle>` destinations and percent-escapes decoded; fenced code, inline code and images hold no links.
+
 ### Fixed
 
 - Benchmark: a `typed-multihop` chain could ask for the base metric of its own A concept, so A's `# Facts` stated a third value for the chain's question key before a single hop and the task was ill-posed. Affected chains: `typed-chain-6` and `typed-chain-12` at `--size M`; `typed-chain-6`, `-12`, `-18`, `-24`, `-30`, `-36`, `-42` and `-48` at `--size L`; each now asks for `capacity` instead of `quota`. `--size S` has no such chain and its `typed/` tree is unchanged, while the M and L `typed/` trees change by design: `typed-multihop` results recorded at M and L before this fix were read from an ill-posed suite.
+
+## [0.1.3] - 2026-11-30
+
+- README: the ArcadeDB smoke script cannot run with `node --experimental-strip-types` from an installed package (Node refuses type stripping under `node_modules`); the documented command now uses the TypeScript loader pi ships.
+
+## [0.1.2] - 2026-11-30
+
+- Packaging: `scripts/` ships with the package, so `scripts/arcadedb-smoke.ts` (referenced by the README) is present after `pi install`; the repository's manual test fixture `docs/testing/` is no longer published.
+
+## [0.1.1] - 2026-11-30
+
+First release on npm, as `pi-okf-god` (never published under `okf-god`). It contains everything below, including the reader fix that carried this version number locally on 2026-11-24.
+
+- Reader: drop UI-chrome element content (nav, buttons, controls) from the readable text extracted for `.html` OKF-HTML sources.
+- Mixed bundles link in both directions: a Markdown concept linking an `.html` concept (`[pi](./pi.html)`) is a graph edge; previously only `.md` targets counted from Markdown sources (OKF-HTML v0.1 rule 6).
+
+## [0.1.0] - 2026-11-24
 
 ## [0.1.3] - 2026-11-30
 

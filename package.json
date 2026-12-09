@@ -28,6 +28,7 @@
     "docs",
     "!docs/testing",
     "!docs/research",
+    "!docs/designs",
     "scripts",
     "CHANGELOG.md"
   ],

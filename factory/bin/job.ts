@@ -21,7 +21,8 @@
 //   job egm <job> import spec|review <path>  move a Goldfish report into the job folder, with a header
 //   job egm <job> skip spec|review <reason>  record a Goldfish pass that could not run
 //   job sync <job>                 refresh agents, reviews, gate, cost, the EGM sub-step and the report from config.json and the job's files
-//   job summary [<job>...]         table of jobs: issue, stage, PR, models, cost, time, report
+//   job show <job>                 tokens per model and the orchestrator's own session; says when the Goldfish reviewers are not recorded
+//   job summary [<job>...]         table of jobs: issue, stage, PR, models, cost, tokens, time, report
 //   job check                      verify the install: config and its models, scripts, the dashboard's bundle,
 //                                  gitignore, project notes, the labels on GitHub and the install's leftovers
 //                                  (`adaptation pending:`); warns on the repo settings; says whether reports are on
@@ -50,7 +51,7 @@ import {
   renameSync, statSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, relative, resolve as resolvePath } from "node:path";
+import { basename, dirname, extname, join, relative, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const REPO = resolvePath(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -90,7 +91,8 @@ const BASE_ROLES = ["intake", "spec", "builder", "approver"];
 const RUN_ROLES = ["intake", "spec", "builder", "reviewers", "approver", "drift", "forger"];
 // The risk tiers intake rates a job at; each has its own code reviewer setting.
 const TIERS = ["low", "medium", "high"];
-// The thinking levels pi-subagents accepts as a `provider/id:level` suffix.
+// The thinking levels pi-subagents accepts as a `provider/id:level` suffix, and the ones
+// `egm.thinking` may name (one list for both).
 const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 // Every factory step: (step, agent, the path of its setting in config.json). `code` has one
 // setting per tier. This is the one step vocabulary: `job models`, `job check`, `sync`,
@@ -490,6 +492,45 @@ function issueProblems(issue: any): string[] {
 
 // ---- Cost from pi sessions -------------------------------------------------
 
+// The orchestrator's own session opens with the first sentence of prompts/factory.md (a test pins
+// the two together, since an installed project has no prompts/): the rule that tells it from a
+// developer's own top-level session.
+const ORCHESTRATOR_NEEDLE = "Load the `factory` skill";
+
+/** Tokens of one bucket: uncached input, cache reads, output (`reasoning` is inside it) and the calls they came from. */
+interface Tokens { in: number; cache: number; out: number; calls: number }
+
+/** The token half of the cost scan, handed back by `sync` and never a property of the job, so `save` can't write it. */
+interface TokenCount {
+  /** Per `provider/model` over the job's child sessions, sorted by model like `model_spend`. */
+  models: Record<string, Tokens>;
+  /** The orchestrator's own session inside the job's window: one total, not per model. */
+  orchestrator: Tokens;
+  /** Every orchestrator entry in the window by its `(id, timestamp)` key, so a total over jobs counts a shared entry once. */
+  entries: Map<string, Tokens>;
+}
+
+const zeroTokens = (): Tokens => ({ in: 0, cache: 0, out: 0, calls: 0 });
+
+/** What the `tokens` column shows: input, cache reads and output together. */
+const tokenTotal = (t: Tokens): number => t.in + t.cache + t.out;
+
+/** Count an assistant message in a bucket: one call, and 0 for every field its `usage` lacks (or all of them without one). */
+function addTokens(t: Tokens, usage: any): void {
+  t.in += (usage ?? {}).input ?? 0;
+  t.cache += (usage ?? {}).cacheRead ?? 0;
+  t.out += (usage ?? {}).output ?? 0;
+  t.calls += 1;
+}
+
+/** Add bucket `b` into `a`. */
+function plusTokens(a: Tokens, b: Tokens): void {
+  a.in += b.in;
+  a.cache += b.cache;
+  a.out += b.out;
+  a.calls += b.calls;
+}
+
 /** pi's session folder for this repo: <session dir>/--<cwd>--.
  *
  * pi encodes the cwd the same way (`--` + the path without its leading
@@ -538,6 +579,32 @@ function allSettings(): Array<[string, string | null, any]> {
     for (const tier of path.includes("<tier>") ? TIERS : [null]) out.push([step, tier, readSetting(step, tier)]);
   }
   return out;
+}
+
+/** True when the project turned a surface off: `surface_reviewers.<surface>` is `{}` (or null),
+ * so the project has no reviewer for it however intake rates a job. A row with one reviewer and
+ * not the other is not off: it's half configured, and `job check` says so. `factory/bin/route`
+ * reads the same row. */
+function surfaceOff(surface: string): boolean {
+  const row = (CONFIG.surface_reviewers ?? {})[surface];
+  return row === null || (typeof row === "object" && !Array.isArray(row) && Object.keys(row).length === 0);
+}
+
+/** The surface a reviewer step belongs to (`ux` and `ui` → `ui`), or null for a step that isn't one. */
+function stepSurface(step: string): string | null {
+  const path = settingPath(step);
+  return path !== null && path[0] === "surface_reviewers" ? path[1] : null;
+}
+
+/** A step with no setting because the project turned its surface off: absent by design. */
+function stepOff(step: string): boolean {
+  const surface = stepSurface(step);
+  return surface !== null && surfaceOff(surface);
+}
+
+/** A surface as intake rated it, with `(off)` when the project turned it off: no reviewer runs for it. */
+function surfaceLabel(surface: string): string {
+  return surfaceOff(surface) ? `${surface} (off)` : surface;
 }
 
 class ValueError extends Error {}
@@ -757,6 +824,8 @@ function modelProblems(): string[] {
       if (step === "code") problems.push(`config.json ${dotted.split(".").slice(0, -1).join(".")} has no code reviewer`);
       else if (step === "drift" || step === "forger") {
         // optional: without it the drift-reporter, or the forger, runs on the session's model
+      } else if (stepOff(step)) {
+        // the project turned this surface off (`surface_reviewers.<surface>` is `{}`): no reviewer exists for it
       } else if (BASE_ROLES.includes(step)) problems.push(`config.json models has no ${step}`);
       else problems.push(`config.json ${dotted.split(".").slice(0, -1).join(".")} has no ${step} reviewer`);
     } else if (!isSetting(value)) {
@@ -780,7 +849,7 @@ function liveProblems(available: string[]): string[] {
   return problems;
 }
 
-/** Cost of every pi child session whose first message names this job's folder.
+/** Dollars and tokens of every pi child session whose first message names this job's folder.
  *
  * pi-subagents stores each child under its launching session's folder as
  * `<run id>/run-<n>/session.jsonl`, and pi prices every assistant message
@@ -788,18 +857,23 @@ function liveProblems(available: string[]): string[] {
  * `Job folder: <path>/`, which ties a session to its job across orchestrator
  * sessions. A resumed child starts from a copy of the stored session, so an
  * entry can appear in two files with the same id and timestamp; count each
- * such entry once. The orchestrator's own session is not under a run folder,
- * so it is never counted. Returns the total, the spend per `provider/model`
- * (as each message records it), so the cost can be seen per model, and the
- * forger's share: the sessions whose prompt also says `Forge the HTML report`,
- * summed again into `report_cost_usd`. */
-function costUsd(job: Job): [number, Record<string, number>, number] {
+ * such entry once. The same pass sums, per `provider/model`, the tokens pi
+ * records on every counted message (`input`, `cacheRead`, `output`; a missing
+ * field is 0, as `cost.total` is), and reads the orchestrator's own session
+ * (`orchestratorTokens`), whose cost never reaches the dollars. Returns the
+ * total, the spend per `provider/model` (as each message records it), so the
+ * cost can be seen per model, the forger's share: the sessions whose prompt
+ * also says `Forge the HTML report`, summed again into `report_cost_usd`, and
+ * the tokens. */
+function costUsd(job: Job): [number, Record<string, number>, number, TokenCount] {
   const needle = `Job folder: ${jobDir(job.id)}/`;
   const root = sessionsDir();
-  if (!existsSync(root)) return [0, {}, 0];
+  const tokens: TokenCount = { models: {}, orchestrator: zeroTokens(), entries: new Map() };
+  if (!existsSync(root)) return [0, {}, 0, tokens];
   const seen = new Set<string>();
   let total = 0, reportTotal = 0;
   const spend: Record<string, number> = {};
+  const perModel: Record<string, Tokens> = {};
   // Sorted by path, so the earliest run is read first when a resumed child's copied
   // history shares entry ids with the original (Python walked the directory in its own order).
   for (const rel of globSync("*/**/run-*/session.jsonl", { cwd: root }).sort()) {
@@ -817,12 +891,52 @@ function costUsd(job: Job): [number, Record<string, number>, number] {
         const model = msg.provider && msg.model ? `${msg.provider}/${msg.model}` : "unknown";
         spend[model] = (spend[model] ?? 0) + cost;
         if (first.includes(REPORT_NEEDLE)) reportTotal += cost;
+        addTokens(perModel[model] ??= zeroTokens(), msg.usage);
       }
     }
   }
   const sorted: Record<string, number> = {};
   for (const k of Object.keys(spend).sort()) sorted[k] = round2(spend[k]);
-  return [round2(total), sorted, round2(reportTotal)];
+  for (const k of Object.keys(perModel).sort()) tokens.models[k] = perModel[k];
+  tokens.orchestrator = orchestratorTokens(job, root, tokens.entries);
+  return [round2(total), sorted, round2(reportTotal), tokens];
+}
+
+/** The orchestrator's own session inside the job's window: one total, and each entry by its `(id, timestamp)` key.
+ *
+ * The orchestrator's session is a `.jsonl` file directly in the session folder
+ * (a child's is under a `run-*` folder) whose first user message loads the
+ * `factory` skill. Its assistant entries fall to the job from `started` to
+ * `ended`, to now while `ended` is null, compared as dates: pi writes
+ * milliseconds and `now()` doesn't, and a string compare would order `.500Z`
+ * before `Z`. A job without a parsable `started` gets none. The same entry can
+ * be in two files (a session resumed from a copy), so each key counts once, here
+ * and in `job summary`'s total over jobs. `cost.total` is never read. */
+function orchestratorTokens(job: Job, root: string, entries: Map<string, Tokens>): Tokens {
+  const total = zeroTokens();
+  const start = Date.parse(job.started);
+  if (Number.isNaN(start)) return total;
+  const end = job.ended ? Date.parse(job.ended) : Date.now();
+  for (const name of readdirSync(root).sort()) {
+    const path = join(root, name);
+    if (!name.endsWith(".jsonl") || !statSync(path).isFile()) continue;
+    const parsed = readFileSync(path, "utf8").split("\n").filter((l) => l).map((l) => JSON.parse(l));
+    const firstUser = parsed.find((e) => e.type === "message" && (e.message ?? {}).role === "user");
+    if (!firstUser || !promptText(firstUser).includes(ORCHESTRATOR_NEEDLE)) continue;
+    for (const e of parsed) {
+      const msg = e.message;
+      if (e.type !== "message" || msg === null || typeof msg !== "object" || msg.role !== "assistant") continue;
+      const key = `${e.id}\u0000${e.timestamp}`;
+      if (entries.has(key)) continue;
+      const at = Date.parse(e.timestamp);
+      if (!(at >= start && at <= end)) continue;
+      const t = zeroTokens();
+      addTokens(t, msg.usage);
+      entries.set(key, t);
+      plusTokens(total, t);
+    }
+  }
+  return total;
 }
 
 // ---- Sync: fields derived from files ---------------------------------------
@@ -849,7 +963,9 @@ function refreshAgents(job: Job): void {
   job.agents = agents;
 }
 
-function sync(job: Job): Job {
+/** Refresh every field job.json derives from config.json and the job's files, and hand the job back
+ * with the token count of its scan: never a property of the job, so `save` can't write it. */
+function sync(job: Job): [Job, TokenCount] {
   const d = jobDir(job.id);
   const intake = join(d, "intake.md");
   if (existsSync(intake)) {
@@ -858,6 +974,7 @@ function sync(job: Job): Job {
       decision: h.DECISION ?? null,
       rescoped: h.RESCOPED === "yes",
       risk: h.RISK ?? null,
+      spec_review: h["SPEC REVIEW"] === "full" || h["SPEC REVIEW"] === "lean" ? h["SPEC REVIEW"] : null,
       surfaces: (h.SURFACES ?? "").split(",").map((s) => s.trim()).filter((s) => s && s !== "none"),
     };
   }
@@ -875,10 +992,11 @@ function sync(job: Job): Job {
     }
   }
   refreshAgents(job);
-  [job.cost_usd, job.model_spend, job.report_cost_usd] = costUsd(job);
+  let tokens: TokenCount;
+  [job.cost_usd, job.model_spend, job.report_cost_usd, tokens] = costUsd(job);
   job.report = reportStatus(job);
   egmSync(job);
-  return job;
+  return [job, tokens];
 }
 
 // ---- EGM: Goldfish reports (pi-elephant-goldfish) -------------------------
@@ -887,7 +1005,7 @@ function sync(job: Job): Job {
 // (every install made before the section existed) has every feature off.
 const EGM_DEFAULTS = {
   spec: { enabled: true, reviewers: ["zoom_out", "codebase_details", "comprehension"],
-    standards: { zoom_out: "zoom-out-standard" }, reaudit: true },
+    standards: { zoom_out: "zoom-out-standard" }, reaudit: true, mode: "full", lean: { reviewers: ["zoom_out"] } },
   code_review: { low: [], medium: [], high: [] },
   drift: { after_merge: false, issue_label: "factory:drift" },
   context: [] as string[],
@@ -967,6 +1085,14 @@ function serious(tally: Record<string, number> | null): boolean {
   return tally === null || Boolean(tally.Blocker || tally.Major);
 }
 
+/** Whether pass 1 has the finding that buys the one re-audit under `egm.spec.reaudit_on`, the least
+ * such finding: a Blocker only with `"blocker"`; a Blocker or a Major with `"major"`, when the key
+ * is absent and with any other value (the reading that never silently skips a re-audit; `job check`
+ * names the bad value). An unparsed pass is due under every value. */
+function reauditDue(tally: Record<string, number> | null, reauditOn: unknown): boolean {
+  return reauditOn === "blocker" ? tally === null || Boolean(tally.Blocker) : serious(tally);
+}
+
 /** Why the Goldfish spec pass is off for this job, or null when it runs: the one rule `job sync`
  * and `job egm plan spec` apply, so they can never disagree. `egm.spec.enabled` false turns it off
  * for every job; an `egm.spec.risks` array turns it off for a job whose intake risk is not one of
@@ -995,6 +1121,104 @@ function specRisksProblems(): string[] {
   return bad.length ? [`config.json egm.spec.risks has ${bad.map(repr).join(", ")}: only ${TIERS.join(", ")}`] : [];
 }
 
+/** The static check of `egm.spec.reaudit_on`, whenever the key is present whatever `enabled` says: one
+ * problem when it isn't `"blocker"` or `"major"`. Read from the config directly, so an `egm` or
+ * `egm.spec` that is null or not an object is skipped here, never thrown on. */
+function specReauditOnProblems(): string[] {
+  const egm = CONFIG.egm;
+  const spec = egm !== null && typeof egm === "object" && !Array.isArray(egm) ? egm.spec : undefined;
+  if (spec === null || typeof spec !== "object" || !("reaudit_on" in spec)) return [];
+  const on = spec.reaudit_on;
+  return on === "blocker" || on === "major" ? [] : [`config.json egm.spec.reaudit_on: ${repr(on)} isn't "blocker" or "major"`];
+}
+
+/** The static check of `egm.lens_exclude`, whenever the key is present: one problem when it isn't an
+ * array, one listing its bad items. Read from the config directly, as specRisksProblems() is. */
+function lensExcludeProblems(): string[] {
+  const egm = CONFIG.egm;
+  if (egm === null || typeof egm !== "object" || Array.isArray(egm) || !("lens_exclude" in egm)) return [];
+  const globs = egm.lens_exclude;
+  if (!Array.isArray(globs)) return ["config.json egm.lens_exclude must be an array of globs"];
+  const bad = globs.filter((g) => typeof g !== "string");
+  return bad.length ? [`config.json egm.lens_exclude has ${bad.map(repr).join(", ")}: only strings`] : [];
+}
+
+/** The thinking level the Goldfish reviewers are asked for: `egm.thinking` when it is one of
+ * LEVELS, null when the key is absent or names no level (the reviewers then inherit the
+ * orchestrator's). The one reading `job egm plan` and `job check` share. Read from the config
+ * directly, so an `egm` section that is null or not an object is skipped, never thrown on. */
+function isLevel(value: unknown): value is string {
+  return LEVELS.includes(value as string);
+}
+
+function egmThinking(): string | null {
+  const egm = CONFIG.egm;
+  const thinking = egm !== null && typeof egm === "object" && !Array.isArray(egm) ? egm.thinking : undefined;
+  return isLevel(thinking) ? thinking : null;
+}
+
+/** The static check of `egm.thinking`, whenever the key is present: one problem when it isn't a
+ * level, whatever its type (`null` included); the plan treats such a value as absent. */
+function egmThinkingProblems(): string[] {
+  const egm = CONFIG.egm;
+  if (egm === null || typeof egm !== "object" || Array.isArray(egm) || !("thinking" in egm) || egmThinking() !== null) return [];
+  return [`config.json egm.thinking: ${repr(egm.thinking)} isn't a thinking level (one of: ${LEVELS.join(", ")})`];
+}
+
+/** The static check of `egm.spec.mode` and `egm.spec.lean`, whenever each is present whatever `enabled`
+ * says: the mode is `"full"` or `"lean"`; `lean` is an object whose `reviewers`, when present, is a
+ * non-empty array of strings and whose `thinking`, when present, is a level. Read from the config
+ * directly, as specRisksProblems() is. */
+function specLeanProblems(): string[] {
+  const egm = CONFIG.egm;
+  const spec = egm !== null && typeof egm === "object" && !Array.isArray(egm) ? egm.spec : undefined;
+  if (spec === null || typeof spec !== "object" || Array.isArray(spec)) return [];
+  const problems: string[] = [];
+  if ("mode" in spec && spec.mode !== "full" && spec.mode !== "lean") problems.push(`config.json egm.spec.mode: ${repr(spec.mode)} isn't "full" or "lean"`);
+  if (!("lean" in spec)) return problems;
+  const lean = spec.lean;
+  if (lean === null || typeof lean !== "object" || Array.isArray(lean)) return [...problems, "config.json egm.spec.lean must be an object (reviewers, an optional thinking level)"];
+  if ("reviewers" in lean) {
+    const reviewers = lean.reviewers;
+    if (!Array.isArray(reviewers) || !reviewers.length) problems.push("config.json egm.spec.lean.reviewers must be a non-empty array of strings");
+    else if (reviewers.some((r) => typeof r !== "string")) problems.push(`config.json egm.spec.lean.reviewers has ${reviewers.filter((r) => typeof r !== "string").map(repr).join(", ")}: only strings`);
+  }
+  if ("thinking" in lean && !isLevel(lean.thinking)) problems.push(`config.json egm.spec.lean.thinking: ${repr(lean.thinking)} isn't a thinking level (one of: ${LEVELS.join(", ")})`);
+  return problems;
+}
+
+/** The shape of the spec Goldfish pass a job runs: the mode, where it comes from and the reviewers
+ * it runs. One rule, the one the docs restate: the label `job create` recorded (`spec_review_label`)
+ * beats intake's `SPEC REVIEW` line, which beats `egm.spec.mode` (else `full`). A value `job check`
+ * would refuse reads as its default, never a failure: a mode that isn't `"lean"` runs the full pass;
+ * `egm.spec.lean` that isn't an object, or whose `reviewers` isn't a non-empty array of strings, runs
+ * `EGM_DEFAULTS` (one `zoom_out`). Whether the pass runs at all is specPassOff, applied after this;
+ * `job sync`, `job show` and the plan builder all read this one function. */
+function specReview(job: Job): { mode: "full" | "lean"; source: "label" | "intake" | "config"; reviewers: string[] } {
+  const cfg = egmConfig().spec ?? {};
+  const label = job.spec_review_label, intake = (job.intake ?? {}).spec_review;
+  let mode: "full" | "lean", source: "label" | "intake" | "config";
+  if (label === "lean" || label === "full") [mode, source] = [label, "label"];
+  else if (intake === "lean" || intake === "full") [mode, source] = [intake, "intake"];
+  else [mode, source] = [cfg.mode === "lean" ? "lean" : "full", "config"];
+  if (mode === "full") return { mode, source, reviewers: cfg.reviewers };
+  const lean = cfg.lean;
+  const reviewers = lean !== null && typeof lean === "object" && !Array.isArray(lean) && Array.isArray(lean.reviewers) && lean.reviewers.length && lean.reviewers.every((r: unknown) => typeof r === "string") ? lean.reviewers : EGM_DEFAULTS.spec.lean.reviewers;
+  return { mode, source, reviewers };
+}
+
+/** `egm.spec.lean.thinking` when it is a level, null when absent or not one: the lean pass's own level. */
+function specLeanThinking(): string | null {
+  const lean = (egmConfig().spec ?? {}).lean;
+  return lean !== null && typeof lean === "object" && !Array.isArray(lean) && isLevel(lean.thinking) ? lean.thinking : null;
+}
+
+/** The thinking level a lean pass asks its reviewers for: its own when it is a level, else the full
+ * pass's (egmThinking). Null means the plan carries no `thinking`. */
+function leanThinking(): string | null {
+  return specLeanThinking() ?? egmThinking();
+}
+
 /** The file-derived half of job['egm']: the spec sub-step and the review
  * lens tallies. Script-written keys (review_personas, drift) are left alone. */
 function egmSync(job: Job): Record<string, any> {
@@ -1015,7 +1239,7 @@ function egmSync(job: Job): Record<string, any> {
       const last = passes.at(-1)!.tally;
       if (existsSync(ledger)) {
         spec.resolve = ledgerCounts(ledger);
-        const again = cfg.spec.reaudit && serious(passes[0].tally);
+        const again = cfg.spec.reaudit && reauditDue(passes[0].tally, cfg.spec.reaudit_on);
         spec.step = again && passes.length === 1 ? "reaudit" : "done";
       } else {
         spec.step = serious(last) || (last && last.Nit) ? "resolve" : "done";
@@ -1092,7 +1316,7 @@ function advance(job: Job, stage: string): Job {
     let title = `### Factory intake: ${decision}`;
     if (stage === "spec") {
       require_(reviewers(job).length, `route the job first: factory/bin/route ${job.id}`);
-      title += ` (risk ${job.intake.risk}, surfaces: ${job.intake.surfaces.join(", ") || "none"})`;
+      title += ` (risk ${job.intake.risk}, surfaces: ${job.intake.surfaces.map(surfaceLabel).join(", ") || "none"})`;
     }
     comment("issue", job.issue, `${title}\n\n${intakeBody()}`);
     if (stage === "needs-info") label("issue", job.issue, LABELS.needs_info);
@@ -1230,6 +1454,13 @@ function cmdCreate(number: string): void {
   if (problems.length) {
     die([`issue #${number} fails the issue contract`, ...problems.map((p) => `issue: ${p}`), "", `fix: /factory issue fix ${number}, or edit the issue on GitHub`].join("\n"));
   }
+  // The spec pass label the issue carries, if the project configures the two: one or none, and refused
+  // before any folder is written when it carries both.
+  const specLabels = (["lean", "full"] as const).filter((mode) => {
+    const name = (LABELS ?? {})[mode];
+    return typeof name === "string" && issue.labels.some((l: any) => l.name === name);
+  });
+  if (specLabels.length === 2) die(`issue #${number} carries both ${LABELS.lean} and ${LABELS.full}: the spec Goldfish pass is lean or full, never both`);
   mkdirSync(JOBS, { recursive: true });
   const numbers = readdirSync(JOBS).filter((name) => /^\d{3}/.test(name)).map((name) => Number(name.split("-")[0]));
   const jobId = `${String(Math.max(0, ...numbers) + 1).padStart(3, "0")}-${slugify(issue.title)}`;
@@ -1240,6 +1471,7 @@ function cmdCreate(number: string): void {
     branch: `factory/${jobId}`,
     worktree: join(REPO, ".worktrees", jobId),
     stage: "intake", round: 0, round_limit: CONFIG.max_rounds,
+    spec_review_label: specLabels[0] ?? null,
     intake: null, agents: baseAgents(), runs: {}, spawned: {}, gate: null, reviews: {},
     egm: {}, cost_usd: 0, model_spend: {}, report_cost_usd: 0, report: null,
     started: now(), ended: null,
@@ -1268,7 +1500,7 @@ function cmdQueue(): void {
   const jobs = new Map<number, Job>(allJobs().map((j) => [j.issue as number, j]));
   // A job is done once its PR is merged on GitHub, which also closes the issue.
   for (const j of jobs.values()) {
-    if (!TERMINAL.has(j.stage) && j.pr && prState(j) === "MERGED") save(advance(sync(j), "merged"));
+    if (!TERMINAL.has(j.stage) && j.pr && prState(j) === "MERGED") save(advance(sync(j)[0], "merged"));
   }
   const issues = ghJson("issue", "list", "--label", LABELS.queue, "--state", "open", "--limit", "200", "--json", "number,title,body,labels");
   const openNumbers = new Set<number>(issues.map((i: any) => i.number));
@@ -1322,13 +1554,13 @@ function cmdMerge(job: Job): void {
   if (job.stage === "approve") save(advance(job, "merging"));
   if (job.stage !== "merging") die(`${job.id} is in ${job.stage}, not approve or merging`);
   if (job.pr && prState(job) === "MERGED") {
-    save(advance(sync(job), "merged"));
+    save(advance(sync(job)[0], "merged"));
     console.log(`${job.id}: merged PR #${job.pr}`);
     return;
   }
   const fail = (why: string) => {
     escalate(job, why);
-    save(advance(sync(job), "needs-human"));
+    save(advance(sync(job)[0], "needs-human"));
     console.log(`${job.id}: needs-human: ${why.split("\n")[0]}`);
   };
   git(job, ["fetch", "origin", BASE]);
@@ -1365,7 +1597,7 @@ function cmdMerge(job: Job): void {
   }
   // GitHub may already have deleted the branch on merge.
   run(["git", "push", "origin", "--delete", job.branch], REPO, false);
-  save(advance(sync(job), "merged"));
+  save(advance(sync(job)[0], "merged"));
   console.log(`${job.id}: merged PR #${job.pr}`);
 }
 
@@ -1375,7 +1607,7 @@ function cmdFeedback(job: Job, text: string): void {
   const d = jobDir(job.id);
   const k = readdirSync(d).filter((n) => /^feedback-.*\.md$/.test(n)).length + 1;
   writeFileSync(join(d, `feedback-${k}.md`), `# Feedback ${k}\n\nFrom @${operator()} after the job escalated.\n\n${text.trim()}\n`);
-  save(advance(sync(job), "build"));
+  save(advance(sync(job)[0], "build"));
   console.log(`${job.id}: feedback-${k}.md, round ${job.round}`);
 }
 
@@ -1383,7 +1615,7 @@ function cmdReject(job: Job, text: string): void {
   if (!WAITING.has(job.stage)) die(`${job.id} is in ${job.stage}, not needs-info or needs-human`);
   if (!text.trim()) die("no reason on stdin");
   writeFileSync(join(jobDir(job.id), "rejection.md"), `REJECTED\n\nBy @${operator()} while the job was ${job.stage}.\n\n${text.trim()}\n`);
-  save(advance(sync(job), "rejected"));
+  save(advance(sync(job)[0], "rejected"));
   console.log(`${job.id}: rejected`);
 }
 
@@ -1420,22 +1652,110 @@ function roleSteps(job: Job, role: string): Record<string, string | null> {
 
 // ---- EGM commands ----------------------------------------------------------
 
+// What the lens never reads, whatever the config says: lockfiles by basename, binary extensions.
+const LOCKFILES = new Set(["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock"]);
+const BINARY_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "ico", "pdf", "woff", "woff2", "ttf", "otf", "eot",
+  "zip", "gz", "tgz", "tar", "mp4", "mov", "webm"]);
+const unreadable = (path: string) => LOCKFILES.has(basename(path)) || BINARY_EXTENSIONS.has(extname(path).slice(1).toLowerCase());
+
+/** Python's fnmatch.fnmatch: `*` matches anything including `/`, `?` one character, `[seq]`/`[!seq]` classes
+ * (`]` is a member right after `[` or `[!`; an unclosed `[` is a literal). No pattern can throw: a class the
+ * regex engine rejects, an out-of-order range such as `[z-a]`, matches nothing. Both scripts carry this same
+ * text until they share a module (tests/factory.test.mjs checks). */
+function fnmatch(path: string, pattern: string): boolean {
+  let re = "";
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i];
+    if (c === "*") re += ".*";
+    else if (c === "?") re += ".";
+    else if (c !== "[") re += c.replace(/([.+^${}()|[\]\\])/g, "\\$1");
+    else {
+      // The class ends at the next `]`, past a leading `!` and a `]` in first place; unclosed, `[` is a literal.
+      let j = i + 1;
+      if (pattern[j] === "!") j++;
+      if (pattern[j] === "]") j++;
+      j = pattern.indexOf("]", j);
+      if (j < 0) { re += "\\["; continue; }
+      // Inside a class only the `-` between two members, neither a `-`, is more than a member: a range.
+      const body = pattern.slice(i + 1, j);
+      const first = body.startsWith("!") ? 1 : 0;
+      let set = first ? "^" : "";
+      for (let k = first; k < body.length; k++) {
+        const m = body[k];
+        set += m === "-" && k > first && k < body.length - 1 && body[k - 1] !== "-" && body[k + 1] !== "-"
+          ? "-" : m.replace(/[\\^[\]\-]/g, "\\$&");
+      }
+      re += `[${set}]`;
+      i = j;
+    }
+  }
+  try { return new RegExp(`^${re}$`).test(path); } catch { return false; }
+}
+
+/** `egm.lens_exclude` as the globs a changed path is matched against, relative to the worktree root, as
+ * `protected_paths` are (fnmatch, so `*` also crosses `/`). An item that isn't a string is skipped, a
+ * leading `/` is stripped (every glob is already relative to the worktree root) and an empty glob is
+ * dropped (it names nothing). A `lens_exclude` that isn't an array counts as absent: `job check` refuses
+ * the value. */
+function lensExcludes(): string[] {
+  const globs = egmConfig().lens_exclude;
+  return (Array.isArray(globs) ? globs : []).filter((g) => typeof g === "string").map((g) => g.replace(/^\//, "")).filter(Boolean);
+}
+
+/** The branch diff as the lens may read it: the changed paths that are left, in git's order, and the
+ * patch that holds exactly those, the one decision behind round-<N>/diff.patch and the changed files of
+ * the reading list. Left out always: lockfiles, what git reports as binary (its `--numstat` counts are
+ * `-`) and binary extensions; left out when configured: `egm.lens_exclude`. A rename counts as its new
+ * name, and its patch is kept whole (the rename with its hunk) when the old name is readable and not
+ * excluded; when the old name is excluded, the rename is patched as an addition of the new file, so no
+ * line of the old path reaches the lens. Nothing left is an empty patch: `git diff` with no pathspec
+ * prints the whole diff. */
+function lensDiff(job: Job): { paths: string[]; patch: string } {
+  const range = `origin/${BASE}...HEAD`;
+  const paths: string[] = [];
+  const inPatch: string[] = [];
+  const excludes = lensExcludes();
+  const leftOut = (p: string) => unreadable(p) || excludes.some((g) => fnmatch(p, g));
+  const entries = git(job, ["diff", "--numstat", "-z", range]).stdout.split("\0");
+  for (let i = 0; i < entries.length; i++) {
+    const m = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(entries[i]);
+    if (!m) continue;
+    // `added\tdeleted\t<path>\0`; a rename is `added\tdeleted\t\0<old>\0<new>\0`.
+    const from = m[3] === "" ? entries[++i] : null;
+    const path = from === null ? m[3] : entries[++i];
+    if (m[1] === "-" || leftOut(path)) continue;
+    paths.push(path);
+    // With the old name in the pathspec git prints the rename, whose hunk carries the old file's lines as
+    // context: left out when it's unreadable or excluded, the new file then comes out as an addition.
+    if (from !== null && !leftOut(from)) inPatch.push(from);
+    inPatch.push(path);
+  }
+  const patch = inPatch.length ? git(job, ["diff", range, ...inPatch.map((p) => `:(literal)${p}`)]).stdout : "";
+  return { paths, patch };
+}
+
 /** The egm_goldfish arguments for one pass, exactly as the orchestrator
  * passes them to the tool. Paths are absolute; job-folder files come from the
- * main checkout, everything else from the job's worktree. */
+ * main checkout, everything else from the job's worktree. `egm.thinking`, when
+ * it is a level, is the last key (`thinking`), so the others keep their order. */
 function egmPlan(job: Job, kind: string): Record<string, any> {
   const cfg = egmConfig();
   const d = jobDir(job.id);
   const worktree = job.worktree;
   require_(existsSync(worktree), `${job.id}: the worktree ${worktree} is gone`);
-  const context: string[] = [join(d, "issue.md"), join(d, "intake.md")];
+  // A lean spec pass has no reading list: its reviewers read the spec alone, whatever `egm.context` holds.
+  const lean = kind === "spec" && specReview(job).mode === "lean";
+  const context: string[] = lean ? [] : [join(d, "issue.md"), join(d, "intake.md")];
   let reviewers_: string[], standards: Record<string, string>, target: string, out: string, semantic: string;
+  let diff: ReturnType<typeof lensDiff> | null = null;
   if (kind === "spec") {
     const off = specPassOff(job);
     if (off) die(`${job.id}: ${off}`);
     const specCfg = cfg.spec ?? {};
-    reviewers_ = specCfg.reviewers;
-    standards = specCfg.standards ?? {};
+    const review = specReview(job);
+    reviewers_ = review.reviewers;
+    // The standards of the reviewers that run, as the review kind keeps them: `{}` when none has one.
+    standards = Object.fromEntries(Object.entries(specCfg.standards ?? {}).filter(([r]) => !lean || reviewers_.includes(r))) as Record<string, string>;
     target = join(d, "spec.md");
     out = `spec-goldfish-${passFiles(job).length + 1}.md`;
     semantic = `This is the spec a builder will implement from, not an implementation plan; it must not name files. Code root for every relative path: ${worktree}.`;
@@ -1450,17 +1770,21 @@ function egmPlan(job: Job, kind: string): Record<string, any> {
     target = join(d, "build.md");
     out = "review-goldfish.md";
     const patch = join(roundDir(job), "diff.patch");
-    writeFileSync(patch, git(job, ["diff", `origin/${BASE}...HEAD`]).stdout);
+    diff = lensDiff(job);
+    writeFileSync(patch, diff.patch);
     context.push(join(d, "spec.md"), patch);
     semantic = `build.md is the builder's own account of round ${job.round}; verify every claim against the code at ${worktree} (diff in round-${job.round}/diff.patch), never against the main checkout. Code root for every path: ${worktree}.`;
   }
-  context.push(...["AGENTS.md", "factory/project.md"].map((p) => join(worktree, p)));
-  context.push(...((cfg.context ?? []) as string[]).map((c) => join(worktree, c)));
-  if (kind === "review") {
-    context.push(...git(job, ["diff", "--name-only", `origin/${BASE}...HEAD`]).stdout.split(/\s+/).filter(Boolean).map((f) => join(worktree, f)));
+  if (!lean) {
+    context.push(...["AGENTS.md", "factory/project.md"].map((p) => join(worktree, p)));
+    context.push(...((cfg.context ?? []) as string[]).map((c) => join(worktree, c)));
   }
-  return { reviewers: reviewers_, targetFile: target, semanticTarget: semantic,
+  if (diff) context.push(...diff.paths.map((f) => join(worktree, f)));
+  const plan: Record<string, any> = { reviewers: reviewers_, targetFile: target, semanticTarget: semantic,
     goldfishContext: context.filter((p) => existsSync(p)), standards, mode: "review", outputFileName: out, slug: job.id };
+  const thinking = lean ? leanThinking() : egmThinking();
+  if (thinking !== null) plan.thinking = thinking;
+  return plan;
 }
 
 /** Move a Goldfish report into the job folder behind a header the scripts
@@ -1673,20 +1997,49 @@ function jobModels(job: Job): string[] {
 
 function cmdSummary(args: string[]): void {
   const jobs = args.length ? args.map((a) => resolve(a)) : allJobs();
-  const rows: Row[][] = [["job", "issue", "stage", "round", "pr", "models", "cost", "time", "report"]];
+  const rows: Row[][] = [["job", "issue", "stage", "round", "pr", "models", "cost", "tokens", "time", "report"]];
+  let children = 0; // the child sessions' tokens over every job
+  const shared = new Map<string, Tokens>(); // every orchestrator entry attributed to a job, each key once
   for (const j of jobs) {
-    sync(j); // for display only; the orchestrator owns the saved state
+    const [, tokens] = sync(j); // for display only; the orchestrator owns the saved state
+    const child = Object.values(tokens.models).reduce((sum, t) => sum + tokenTotal(t), 0);
+    children += child;
+    for (const [key, t] of tokens.entries) shared.set(key, t);
     rows.push([j.id, `#${j.issue}`, j.stage, String(j.round), j.pr ? `#${j.pr}` : "-",
-      jobModels(j).map(shortModel).join(", ") || "-", `$${money(j.cost_usd)}`, elapsed(j), reportColumn(j.report)]);
+      jobModels(j).map(shortModel).join(", ") || "-", `$${money(j.cost_usd)}`, child + tokenTotal(tokens.orchestrator), elapsed(j), reportColumn(j.report)]);
   }
   printTable(rows);
-  console.log(`total $${money(jobs.reduce((sum, j) => sum + j.cost_usd, 0))} (as priced by pi, factory agents only)`);
+  const orchestrator = [...shared.values()].reduce((sum, t) => sum + tokenTotal(t), 0);
+  console.log(`total $${money(jobs.reduce((sum, j) => sum + j.cost_usd, 0))} (as priced by pi, factory agents only), ${children + orchestrator} tokens (children and orchestrator)`);
   const spend: Record<string, number> = {};
   for (const j of jobs) {
     for (const [model, usd] of Object.entries(j.model_spend ?? {})) spend[model] = round2((spend[model] ?? 0) + (usd as number));
   }
   const ordered = Object.entries(spend).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
   if (ordered.length) console.log("models: " + ordered.map(([m, u]) => `${m} $${money(u)}`).join(", "));
+}
+
+/** `job show <job>`: the tokens per model and the orchestrator's own, from a `sync` for display only
+ * (nothing is saved). The dollars are the children's, as `job.json` has them. The Goldfish reviewers
+ * are named as unrecorded once the job has had a Goldfish pass: EGM runs them with `pi --print
+ * --no-session`, so no session file exists to count. */
+function cmdShow(job: Job): void {
+  const [, tokens] = sync(job); // for display only; the orchestrator owns the saved state
+  console.log(`${job.id}: ${job.stage} round ${job.round}, $${money(job.cost_usd)} as priced by pi (children only)`);
+  const off = specPassOff(job);
+  if (off) console.log(`Spec review: off; ${off}`);
+  else {
+    const review = specReview(job);
+    console.log(`Spec review: ${review.mode} (${review.source}); reviewers: ${review.reviewers.join(", ")}`);
+  }
+  const rows: Row[][] = [["tokens", "model", "in", "cache", "out", "calls"]];
+  for (const [model, t] of Object.entries(tokens.models)) rows.push(["Tokens", model, t.in, t.cache, t.out, t.calls]);
+  rows.push(["Tokens (orchestrator)", "-", tokens.orchestrator.in, tokens.orchestrator.cache, tokens.orchestrator.out, tokens.orchestrator.calls]);
+  printTable(rows);
+  // After `sync`, `egm.spec.passes` and `egm.review` are what `egmSync` read from the job's files.
+  if (job.egm.spec.passes.length || Object.keys(job.egm.review).length) {
+    console.log("Goldfish reviewers: not recorded (egm_goldfish runs pi --print --no-session)");
+  }
 }
 
 // ---- Reports: HTML projections of the job's files --------------------------
@@ -1761,7 +2114,7 @@ function reportTables(job: Job): [string, string, string] {
     ["Stage", esc(job.stage)],
     ["Round", esc(`${job.round} of ${job.round_limit ?? "?"}`)],
     ["Risk", esc(intake.risk ?? "-")],
-    ["Surfaces", esc((intake.surfaces ?? []).join(", ") || "none")],
+    ["Surfaces", esc((intake.surfaces ?? []).map(surfaceLabel).join(", ") || "none")],
     ["Gate", esc(job.gate || "-")],
     ["Reviews", esc(reviews)],
     ["Cost", esc(`$${money(job.cost_usd ?? 0)}`)],
@@ -1916,7 +2269,7 @@ function cmdReportPending(auto: boolean, args: string[]): void {
   if (!todo.length) return;
   const [contract] = designContract();
   for (let job of todo) {
-    job = sync(job); // fresh facts for the scaffold; the orchestrator saves after the forger
+    job = sync(job)[0]; // fresh facts for the scaffold; the orchestrator saves after the forger
     const path = join(jobDir(job.id), "report.html");
     writeFileSync(path, reportHtml(job, contract));
     console.log(`${job.id}\t${job.stage}\t${path}\t${reportFacts(job)}`);
@@ -1926,7 +2279,7 @@ function cmdReportPending(auto: boolean, args: string[]): void {
 /** Scaffold a run summary: every job on the board as one page, in factory/jobs/_runs/. */
 function cmdReportRun(): void {
   const [contract] = designContract();
-  const jobs = allJobs().map((j) => sync(j)); // for display only
+  const jobs = allJobs().map((j) => sync(j)[0]); // for display only
   const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
   mkdirSync(join(JOBS, "_runs"), { recursive: true });
   const path = join(JOBS, "_runs", `run-${stamp}.html`);
@@ -1983,6 +2336,10 @@ function cmdCheck(): void {
   if (bad.length) problems.push(`config.json reports has ${bad.map(repr).join(", ")}: only ${REPORT_STAGES.join(", ")}`);
   if (!["merge", "squash", "rebase"].includes(CONFIG.merge_method)) problems.push("config.json merge_method must be merge, squash or rebase");
   problems.push(...specRisksProblems());
+  problems.push(...specReauditOnProblems());
+  problems.push(...lensExcludeProblems());
+  problems.push(...egmThinkingProblems());
+  problems.push(...specLeanProblems());
 
   // Optional: absent, every routed reviewer of a round is spawned at once (skills/factory/SKILL.md, review).
   const perBatch = CONFIG.reviewers_per_batch;
@@ -1999,7 +2356,10 @@ function cmdCheck(): void {
     [available, note] = liveModels();
     if (available !== null) problems.push(...liveProblems(available));
   }
-  if (!problems.length) console.log(explicit.length && available === null ? `models unchecked (${note})` : `models ok (${explicit.length} checked with pi, ${inherit} inherit)`);
+  if (!problems.length) {
+    const off = Object.keys(CONFIG.surface_reviewers ?? {}).filter(surfaceOff);
+    console.log((explicit.length && available === null ? `models unchecked (${note})` : `models ok (${explicit.length} checked with pi, ${inherit} inherit)`) + (off.length ? `; ${off.join(", ")} surface off in this project` : ""));
+  }
 
   if (!existsSync(join(FACTORY, "project.md"))) problems.push("factory/project.md is missing: the agents read their project notes from it");
   if (!problems.length) console.log("project.md ok");
@@ -2019,6 +2379,12 @@ function cmdCheck(): void {
   if (!problems.length) console.log("gitignore ok");
 
   if (!problems.length) console.log(egmAnyOn() ? "egm ok" : "egm off");
+  // Informational, never a problem, and printed when that line is not: egm_goldfish takes no
+  // `thinking` argument until nsanta/pi-elephant-goldfish#1 lands, so until then the key does nothing.
+  // Each key names itself: the full pass reads `egm.thinking`, a lean pass `egm.spec.lean.thinking` first.
+  for (const [key, thinking] of [["egm.thinking", egmThinking()], ["egm.spec.lean.thinking", specLeanThinking()]] as Array<[string, string | null]>) {
+    if (thinking !== null) console.log(`${key} is \`${thinking}\`: the installed pi-elephant-goldfish must accept a thinking argument (nsanta/pi-elephant-goldfish#1) or the key does nothing`);
+  }
 
   // The scripts match the configured labels by name: one missing on GitHub is an empty queue.
   const wanted = configuredLabels();
@@ -2096,24 +2462,28 @@ function dashboardProblems(): string[] {
 
 // ---- the install's labels, leftovers and repo settings ------------------------
 
-/** The package's four labels: the colour and description of the `gh label create` command a missing one comes with. */
+/** The package's six labels: the colour and description of the `gh label create` command a missing one comes with. */
 const PACKAGE_LABELS: Record<string, [string, string]> = {
   factory: ["5319E7", "Build this with the software factory"],
   "factory:needs-info": ["FBCA04", "The factory asked the author a question"],
   "factory:needs-human": ["D93F0B", "The factory needs a human decision on the PR"],
   "factory:drift": ["0E8A16", "Design drift found after a factory job merged"],
+  "factory:lean": ["C5DEF5", "Run the lean spec Goldfish pass, whatever intake or the project default say"],
+  "factory:full": ["1D76DB", "Run the full spec Goldfish pass, whatever intake or the project default say"],
 };
 /** The line the template's checks.sh ends with; a project's own script doesn't have it. */
 const CHECKS_PLACEHOLDER = "factory/checks.sh has no checks yet";
 
-/** The labels config.json names, which the scripts match by name: the three under `labels`, and the
- * drift label whenever the `egm` section exists (`/factory drift` works on demand). */
+/** The labels config.json names, which the scripts match by name: the three under `labels`, then the
+ * drift label whenever the `egm` section exists (`/factory drift` works on demand), then the two spec
+ * pass labels when the project configures them. */
 function configuredLabels(): string[] {
   const names = [LABELS?.queue, LABELS?.needs_info, LABELS?.needs_human].filter((name): name is string => typeof name === "string");
-  return Object.keys(egmConfig()).length ? [...names, egmConfig().drift.issue_label ?? "factory:drift"] : names;
+  const pass = [LABELS?.lean, LABELS?.full].filter((name): name is string => typeof name === "string");
+  return Object.keys(egmConfig()).length ? [...names, egmConfig().drift.issue_label ?? "factory:drift", ...pass] : [...names, ...pass];
 }
 
-/** The command that adds a missing label: the package's own for its four, the bare name for a renamed one. */
+/** The command that adds a missing label: the package's own for its six, the bare name for a renamed one. */
 function labelCreate(name: string): string {
   const known = Object.hasOwn(PACKAGE_LABELS, name) ? PACKAGE_LABELS[name] : undefined;
   return known ? `gh label create ${name} --color ${known[0]} --description "${known[1]}"` : `gh label create ${name}`;
@@ -2205,8 +2575,11 @@ function cmdModels(args: string[]): void {
     const [available, note] = liveModels();
     const rows: Row[][] = [["step", "tier", "model", "resolves to / status"]];
     for (const [step, tier, value] of allSettings()) {
+      const absent = value === null || value === undefined;
+      const off = absent && stepOff(step);
       let status: string;
-      if (value === null || value === undefined) status = "missing";
+      if (off) status = "off (no such surface in this project)";
+      else if (absent) status = "missing";
       else if (value === "inherit") status = resolveInherit(value) ? `resolves to ${resolveInherit(value)}` : "this session's model";
       else if (!validModel(value)) status = "isn't inherit or provider/id";
       else if (available === null) status = "unchecked";
@@ -2215,7 +2588,7 @@ function cmdModels(args: string[]): void {
         if (available.includes(`${provider}/${modelId}`)) status = "ok";
         else status = `not available: ${unavailable(value, available)[0]} (closest: ${unavailable(value, available)[1]})`;
       }
-      rows.push([step, tier ?? "-", typeof value === "string" ? value : JSON.stringify(value), status]);
+      rows.push([step, tier ?? "-", off ? "-" : typeof value === "string" ? value : JSON.stringify(value), status]);
     }
     printTable(rows);
     if (available === null) console.log(`models unchecked: ${note}`);
@@ -2250,6 +2623,11 @@ function cmdModelsSet(args: string[]): void {
     die("--tier applies to code only");
   }
   if (!isSetting(value)) die(`${repr(value)} isn't inherit or provider/id`);
+  const surface = stepSurface(step);
+  if (surface !== null && surfaceOff(surface)) {
+    const steps = STEPS.filter(([, , p]) => p[0] === "surface_reviewers" && p[1] === surface).map(([s]) => s);
+    die(`config.json surface_reviewers.${surface} is off ({}): this project has no ${surface} surface, so no job gets a ${steps.join(" or ")} reviewer. To turn it back on, write both settings there by hand (${steps.map((s) => `"${s}": "inherit"`).join(", ")}), then run factory/bin/job check`);
+  }
   const path = settingPath(step, tier)!;
   let node: Record<string, any> = CONFIG;
   for (const key of path.slice(0, -1)) {
@@ -2293,7 +2671,8 @@ Usage:
   job egm <job> import spec|review <path>  move a Goldfish report into the job folder, with a header
   job egm <job> skip spec|review <reason>  record a Goldfish pass that could not run
   job sync <job>                 refresh agents, reviews, gate, cost, the EGM sub-step and the report from config.json and the job's files
-  job summary [<job>...]         table of jobs: issue, stage, PR, models, cost, time, report
+  job show <job>                 tokens per model and the orchestrator's own session; says when the Goldfish reviewers are not recorded
+  job summary [<job>...]         table of jobs: issue, stage, PR, models, cost, tokens, time, report
   job check                      verify the install: config and its models, scripts, the dashboard's bundle,
                                   gitignore, project notes, the labels on GitHub and the install's leftovers
                                   (\`adaptation pending:\`); warns on the repo settings; says whether reports are on
@@ -2323,21 +2702,23 @@ function main(argv: string[]): void {
     else if (cmd === "create" && args.length === 1 && /^\d+$/.test(args[0])) cmdCreate(args[0]);
     else if (cmd === "issue" && args[0] === "check" && args.length === 2 && /^\d+$/.test(args[1])) cmdIssueCheck(args[1]);
     else if (cmd === "advance" && args.length === 2) {
-      const job = advance(sync(resolve(args[0])), args[1]);
-      save(sync(job));
+      const job = advance(sync(resolve(args[0]))[0], args[1]);
+      save(sync(job)[0]);
       console.log(`${job.id}: ${job.stage} (round ${job.round})`);
     } else if (cmd === "merge" && args.length === 1) cmdMerge(resolve(args[0]));
     else if (cmd === "feedback" && args.length === 1) cmdFeedback(resolve(args[0]), stdin());
     else if (cmd === "reject" && args.length === 1) cmdReject(resolve(args[0]), stdin());
-    else if (cmd === "agents" && args.length === 2) cmdAgents(sync(resolve(args[0])), args[1]);
-    else if (cmd === "run" && args.length === 3) cmdRun(sync(resolve(args[0])), args[1], args[2]);
-    else if (cmd === "spawn" && args.length === 2) cmdSpawn(sync(resolve(args[0])), args[1]);
+    else if (cmd === "agents" && args.length === 2) cmdAgents(sync(resolve(args[0]))[0], args[1]);
+    else if (cmd === "run" && args.length === 3) cmdRun(sync(resolve(args[0]))[0], args[1], args[2]);
+    else if (cmd === "spawn" && args.length === 2) cmdSpawn(sync(resolve(args[0]))[0], args[1]);
     else if (cmd === "sync" && args.length === 1) {
-      const job = sync(resolve(args[0]));
+      const [job] = sync(resolve(args[0]));
       save(job);
       const reviews = Object.entries(job.reviews ?? {}).map(([k, v]) => `${k}:${v}`).join(" ");
       const step = (job.egm?.spec ?? {}).step ?? "off";
-      const egm = step !== "off" ? ` egm ${step}` : "";
+      // Only the `review` step names the pass's shape: the mode and where it was chosen.
+      const review = step === "review" ? specReview(job) : null;
+      const egm = step !== "off" ? ` egm ${step}${review ? ` (${review.mode}, ${review.source})` : ""}` : "";
       let report = "";
       if (job.report !== null) {
         report = " report " + reportColumn(job.report);
@@ -2347,13 +2728,14 @@ function main(argv: string[]): void {
     } else if (cmd === "egm" && args.length >= 3) cmdEgm(args[0], args[1], args[2], ...args.slice(3));
     else if (cmd === "egm-config" && !args.length) console.log(JSON.stringify(egmConfig()));
     else if (cmd === "drift") cmdDrift(args);
+    else if (cmd === "show" && args.length === 1) cmdShow(resolve(args[0]));
     else if (cmd === "summary") cmdSummary(args);
     else if (cmd === "check" && !args.length) cmdCheck();
     else if (cmd === "models") cmdModels(args);
     else if (cmd === "report" && args[0] === "--pending") cmdReportPending(args.slice(1).includes("--auto"), args.slice(1).filter((a) => a !== "--auto"));
     else if (cmd === "report" && args.length === 1 && args[0] === "--run") cmdReportRun();
     else if (cmd === "report" && args[0] === "--check" && args.length === 2) cmdReportCheck(args[1]);
-    else if (cmd === "report" && args.length === 1 && !args[0].startsWith("-")) cmdReport(sync(resolve(args[0])));
+    else if (cmd === "report" && args.length === 1 && !args[0].startsWith("-")) cmdReport(sync(resolve(args[0]))[0]);
     else die(`bad arguments: ${argv.join(" ")}\n\n${USAGE}`);
   } catch (e) {
     if (e instanceof Refused) die(e.message);

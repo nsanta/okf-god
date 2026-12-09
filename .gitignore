@@ -5,6 +5,10 @@ dist/
 .atl/
 # Benchmark generated results
 bench/results/
+# Local factory and agent artifacts (AGENTS.md: not part of a feature commit)
+/egm/
+/artifacts/
+.playwright-mcp/
 
 # Local pi runtime state
 .pi/
