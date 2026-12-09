@@ -133,11 +133,17 @@ function resolveRecord(spec: FixtureSpec, task: TaskSpec): GoldRecord | null {
       );
       return null;
     }
+    case "procedural": {
+      // The synthetic fixture has no procedural tasks (lib/realistic.ts owns the suite).
+      throw new Error(
+        `buildManifest: task ${task.id} is a procedural task, which the synthetic fixture never builds`,
+      );
+    }
   }
 }
 
 /** Locate the gold sentence in its file as written on disk and measure its section. */
-function locateGold(task: TaskSpec, dir: string, record: GoldRecord): GoldSection {
+function locateGold(taskId: string, dir: string, record: GoldRecord): GoldSection {
   const lines = readFileSync(join(dir, record.file), "utf8").split("\n");
 
   let goldLine = -1;
@@ -149,7 +155,7 @@ function locateGold(task: TaskSpec, dir: string, record: GoldRecord): GoldSectio
   }
   if (occurrences !== 1) {
     throw new Error(
-      `buildManifest: task ${task.id}: gold sentence found ${occurrences} times in ${record.file}`,
+      `buildManifest: task ${taskId}: gold sentence found ${occurrences} times in ${record.file}`,
     );
   }
 
@@ -163,7 +169,7 @@ function locateGold(task: TaskSpec, dir: string, record: GoldRecord): GoldSectio
   }
   if (goldIndex < 0) {
     throw new Error(
-      `buildManifest: task ${task.id}: no heading above the gold sentence in ${record.file}`,
+      `buildManifest: task ${taskId}: no heading above the gold sentence in ${record.file}`,
     );
   }
   const gold = headings[goldIndex]!;
@@ -210,8 +216,17 @@ export function buildManifest(spec: FixtureSpec, tasks: readonly TaskSpec[]): Ma
       return {
         id: task.id,
         suite: task.suite,
-        gold: record === null ? null : locateGold(task, spec.dir, record),
+        gold: record === null ? null : locateGold(task.id, spec.dir, record),
       };
     }),
   };
+}
+
+/**
+ * Locate one gold sentence in `file` under `dir` and measure its section — the
+ * same locator the synthetic manifest uses, exported for the realistic fixture
+ * (lib/realistic.ts), whose gold records are a checked-in table.
+ */
+export function locateGoldSection(taskId: string, dir: string, file: string, sentence: string): GoldSection {
+  return locateGold(taskId, dir, { sentence, file });
 }

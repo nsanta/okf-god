@@ -15,6 +15,9 @@
  * - negative-control (opt-in): a question the documentation does not answer;
  *   the gold is the literal phrase "not stated", so fabricating an edge
  *   scores as wrong.
+ * - procedural (opt-in, realistic fixture only): a question whose answer is a
+ *   step of a procedure (which service to pause, which flag to check first),
+ *   written in one runbook sentence.
  *
  * Every suite shares the same base instructions via the exported constants, so
  * both benchmark arms see byte-identical prompt scaffolding.
@@ -34,7 +37,8 @@ export type Suite =
   | "multi-hop"
   | "typed-multihop"
   | "in-force"
-  | "negative-control";
+  | "negative-control"
+  | "procedural";
 
 /** The suites a plain `bench/run.ts` executes; the typed suites are opt-in via --tasks. */
 export const DEFAULT_SUITES: readonly Suite[] = ["fact-qa", "multi-hop"];
@@ -43,6 +47,7 @@ export const ALL_SUITES: readonly Suite[] = [
   "typed-multihop",
   "in-force",
   "negative-control",
+  "procedural",
 ];
 
 export interface TaskSpec {
@@ -104,6 +109,8 @@ export interface TaskSet {
   typedMultihop: TaskSpec[];
   inForce: TaskSpec[];
   negativeControl: TaskSpec[];
+  /** Always empty for the synthetic fixture; the realistic fixture (lib/realistic.ts) fills it. */
+  procedural: TaskSpec[];
 }
 
 /**
@@ -171,5 +178,5 @@ export function buildTasks(spec: FixtureSpec, opts: { kPerSuite: number }): Task
     gold: NOT_STATED,
   }));
 
-  return { factQa, multiHop, typedMultihop, inForce, negativeControl };
+  return { factQa, multiHop, typedMultihop, inForce, negativeControl, procedural: [] };
 }

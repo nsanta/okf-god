@@ -67,6 +67,31 @@ Measured definitions (`bench/test/docs-flavour.test.ts` checks each one):
   before the next heading of level ≤ the gold heading's, or EOF. Every fact H3
   on `L` is 500–1,500 chars; the manifest's `chars` is its size.
 
+### Realistic fixture (`--fixture realistic`)
+
+`bench/run.ts --fixture realistic` swaps the generated bundle for a
+hand-authored one: the Northwind Payments engineering documentation under
+`bench/fixtures/realistic/` (checked in, copied verbatim into `workspace/` with
+its `.pi/okf.json`). It reads as a real company's docs: 66 OKF concepts in
+seven folders (12 services, 10 runbooks, 6 playbooks, 8 guides, 10 decisions, 16
+reference pages — glossary `Class` and `Edge Type` declarations, error codes,
+SLO model, regions, API changelog — and 4 research drafts), 3,000–13,000
+characters each, prose with commands, JSON and tables; typed links
+(`runbook_for`, `decided_by`, `explains`, `reviewed_in`, `depends_on`), two
+superseded documents and three broken links. `bench/fixtures/REALISTIC.md` is
+the contract the writers, the task list (`bench/lib/realistic.ts`) and
+`bench/test/realistic.test.ts` share; the test pins the inventory, the
+frontmatter, every gold sentence (exactly once in the whole bundle), the
+negative controls, the broken links and the `checkDocument` gate.
+
+Its 17 tasks (`REALISTIC_TASKS`) reuse the suites: 6 `fact-qa` lookups, 4
+`multi-hop` (a named page → a link → the fact), 3 `procedural` (which service
+to pause, which table is the truth, which flag to check first), 2 `in-force`
+(a retired value beside the current one) and 2 `negative-control`. Without
+`--tasks` the realistic fixture runs all five; `--k` caps each suite as usual;
+`--size`, `--docs` and `--seed` are unused. Speed is the `Wall ms` column both
+fixtures already report (spawn to close, per invocation).
+
 ### Manifest
 
 Every dry-run and live run, both flavours, writes `manifest.json` beside

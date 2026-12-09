@@ -74,7 +74,7 @@ describe("parseArgs", () => {
     const o = parseArgs([]);
     expect(o.size).toBe("S");
     expect(o.reps).toBe(3);
-    expect(o.model).toBe("zai/glm-5.3-flash");
+    expect(o.model).toBe("nan/glm5.3-flash");
     expect(o.thinking).toBe("off");
     expect(o.k).toBe(8);
     expect(o.suites).toEqual(["fact-qa", "multi-hop"]);
@@ -201,7 +201,7 @@ describe("resolvePiBinary", () => {
 
 describe("buildPiArgs", () => {
   const argOpts = {
-    model: "zai/glm-5.3-flash",
+    model: "nan/glm5.3-flash",
     thinking: "off",
     extensionPath: "/repo/src/index.ts",
   };
@@ -216,7 +216,7 @@ describe("buildPiArgs", () => {
       "--mode",
       "json",
       "--model",
-      "zai/glm-5.3-flash",
+      "nan/glm5.3-flash",
       "--thinking",
       "off",
       "-p",
@@ -527,7 +527,7 @@ describe("summarize", () => {
 describe("renderSummary", () => {
   const info: SummaryInfo = {
     generatedAt: "2026-10-13T00:00:00.000Z",
-    model: "zai/glm-5.3-flash",
+    model: "nan/glm5.3-flash",
     thinking: "off",
     size: "S",
     seed: 42,
@@ -711,7 +711,7 @@ describe("plan helpers", () => {
       suites: ["fact-qa", "multi-hop"],
       armsMode: "both",
       arms: ["standard", "okf-god"],
-      model: "zai/glm-5.3-flash",
+      model: "nan/glm5.3-flash",
       thinking: "off",
       warm: false,
       timeoutMs: 180_000,

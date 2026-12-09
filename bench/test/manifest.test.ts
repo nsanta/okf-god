@@ -28,6 +28,7 @@ function flavour(docs: DocsFlavour): { spec: FixtureSpec; tasks: TaskSpec[] } {
     "typed-multihop": set.typedMultihop,
     "in-force": set.inForce,
     "negative-control": set.negativeControl,
+    procedural: set.procedural,
   };
   return { spec, tasks: ALL_SUITES.flatMap((suite) => bySuite[suite]) };
 }
@@ -176,8 +177,11 @@ describe("buildManifest", () => {
       entries.filter((entry) => entry.gold?.file.startsWith("typed/"));
     expect(typed(entriesOf.L)).toEqual(typed(entriesOf.S));
     expect(typed(entriesOf.L).length).toBeGreaterThan(0);
-    // Every suites' tasks are present, so the checks above covered each case.
-    expect(new Set(entriesOf.L.map((entry) => entry.suite))).toEqual(new Set(ALL_SUITES));
+    // Every suite the synthetic fixture builds is present, so the checks above covered each case.
+    // (`procedural` belongs to the realistic fixture, lib/realistic.ts.)
+    expect(new Set(entriesOf.L.map((entry) => entry.suite))).toEqual(
+      new Set(ALL_SUITES.filter((suite) => suite !== "procedural")),
+    );
   });
 
   it("fails loudly for a task that resolves to no record or to more than one", () => {

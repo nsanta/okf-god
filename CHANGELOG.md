@@ -1,4 +1,12 @@
-## [0.2.0] - 2026-12-08
+## [Unreleased]
+
+### Added
+
+- Benchmark: `--fixture realistic` runs both arms over a hand-authored bundle instead of the generated one — the Northwind Payments engineering documentation (`bench/fixtures/realistic/`, 66 OKF concepts in seven folders, 3,000–13,000 characters each, ~320k characters in all: twelve service pages, ten runbooks, six playbooks, eight guides, ten ADRs, a glossary of `Class` entries, four `Edge Type` declarations, error codes, SLO model, regions and API changelog, plus four research drafts), with typed links (`runbook_for`, `decided_by`, `explains`, `reviewed_in`, `depends_on`), two superseded documents and three deliberate broken links. Its 17 tasks (`bench/lib/realistic.ts`) cover six lookups (`fact-qa`), four multi-hop questions that must follow a named page's link, three procedural questions (which service to pause, which table is the truth, which flag to check first), two in-force questions beside a retired value and two negative controls; every gold sentence occurs exactly once in the whole bundle and the manifest locates its section, so `Content tok` / `Needed tok` / `Efficiency` and `Wall ms` stay comparable with the synthetic fixture. `bench/fixtures/REALISTIC.md` is the contract the writers, the task list and `bench/test/realistic.test.ts` share; the test pins the inventory, the frontmatter, the gold sentences, the negative controls, the broken links, ASCII and lengths, and that okf-god's own `checkDocument` finds no error. The suite list gains `procedural` (opt-in, realistic only).
+
+### Changed
+
+- Benchmark: the default model is `nan/glm5.3-flash` (`--model` to override); the previous default named a provider whose plan has expired.
 
 ### Added
 

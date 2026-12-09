@@ -51,13 +51,26 @@ import { buildManifest } from "./lib/manifest.ts";
 import { buildTasks } from "./lib/tasks.ts";
 import { scoreRun } from "./lib/score.ts";
 import { parseEventStream } from "./lib/usage.ts";
-import type { DocsFlavour, FixtureSize } from "./lib/fixtures.ts";
+import {
+  REALISTIC_FILES,
+  REALISTIC_SUITES,
+  REALISTIC_TASKS,
+  buildRealisticManifest,
+  buildRealisticTasks,
+  copyRealisticFixture,
+  countRealisticConcepts,
+  realisticCounts,
+} from "./lib/realistic.ts";
+import type { DocsFlavour, FixtureSize, FixtureSpec } from "./lib/fixtures.ts";
 import type { Manifest } from "./lib/manifest.ts";
 import { ALL_SUITES, DEFAULT_SUITES, type Suite, type TaskSpec } from "./lib/tasks.ts";
 import type { ToolStat } from "./lib/usage.ts";
 
 /** Repo root: parent of bench/ (this file lives at <repo>/bench/run.ts). */
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
+
+/** How the plan, plan.json and summary.md name the realistic fixture. */
+const REALISTIC_LABEL = "realistic — Northwind Payments (bench/fixtures/realistic)";
 
 /** Installed pi cli.js used when `pi` is not on PATH (invoked via node). */
 export const FALLBACK_PI_CLI =
@@ -66,11 +79,15 @@ export const FALLBACK_PI_CLI =
 export type Arm = "standard" | "okf-god";
 export type ArmsMode = "both" | "standard" | "okf-god";
 
+/** `synthetic`: the generated fixture (lib/fixtures.ts). `realistic`: the checked-in Northwind Payments bundle (lib/realistic.ts). */
+export type FixtureKind = "synthetic" | "realistic";
+
 export const DEFAULTS = {
   size: "S" as FixtureSize,
   docs: "S" as DocsFlavour,
+  fixture: "synthetic" as FixtureKind,
   reps: 3,
-  model: "zai/glm-5.3-flash",
+  model: "nan/glm5.3-flash",
   thinking: "off",
   k: 8,
   armsMode: "both" as ArmsMode,
@@ -548,6 +565,8 @@ export interface SummaryInfo {
   outDir: string;
   /** True when every invocation ran under `--warm` (cache-warm regime). */
   warm: boolean;
+  /** Label of the realistic fixture; unset for the synthetic one (size and seed are printed instead). */
+  fixture?: string;
 }
 
 function fmtPair(m: number | null, sd: number | null, digits: number): string {
@@ -573,7 +592,9 @@ export function renderSummary(info: SummaryInfo, rows: readonly CellSummary[]): 
   lines.push("# okf-god benchmark summary", "");
   lines.push(`- Generated: ${info.generatedAt}`);
   lines.push(`- Model: \`${info.model}\` (thinking: ${info.thinking})`);
-  lines.push(`- Fixture: ${info.size}, seed ${info.seed} (kept under \`workspace/\`)`);
+  lines.push(
+    `- Fixture: ${info.fixture ?? `${info.size}, seed ${info.seed}`} (kept under \`workspace/\`)`,
+  );
   lines.push(`- Reps per (arm, task): ${info.reps}; arm order alternates per rep`);
   lines.push(`- Runs recorded: ${info.totalRuns} (raw data: \`raw.jsonl\` / \`raw.csv\` here)`);
   lines.push(`- Regime: ${info.warm ? "cache-warm" : "cache-cold"}`);
@@ -679,6 +700,10 @@ export interface PlanInfo {
   typedMultihop: number;
   inForce: number;
   negativeControl: number;
+  /** Opt-in procedural suite (realistic fixture); 0 when not selected. */
+  procedural?: number;
+  /** Label of the realistic fixture; unset for the synthetic one. */
+  fixture?: string;
   /** True after fixture generation (exact task counts); false for pre-run estimates. */
   countsExact: boolean;
 }
@@ -691,6 +716,7 @@ export function renderPlan(info: PlanInfo): string {
     ["typed-multihop", info.typedMultihop],
     ["in-force", info.inForce],
     ["negative-control", info.negativeControl],
+    ["procedural", info.procedural ?? 0],
   ];
   const perSuite = perSuiteAll.filter(([suite]) => info.suites.includes(suite));
   const tasks = perSuite.reduce((total, [, count]) => total + count, 0);
@@ -701,9 +727,11 @@ export function renderPlan(info: PlanInfo): string {
     : info.pi.file;
   const lines = [
     "okf-god benchmark — execution plan",
-    `  fixture:   ${info.size} — ${info.concepts} concepts, ${info.chains} chains (seed ${info.seed})`,
+    info.fixture
+      ? `  fixture:   ${info.fixture}`
+      : `  fixture:   ${info.size} — ${info.concepts} concepts, ${info.chains} chains (seed ${info.seed})`,
     `  suites:    ${info.suites.join(", ")}`,
-    `  tasks:     ${maybe}${perSuite.map(([suite, count]) => `${count} ${suite}`).join(" + ")} = ${maybe}${tasks} (k=${info.k})`,
+    `  tasks:     ${maybe}${perSuite.map(([suite, count]) => `${count} ${suite}`).join(" + ")} = ${maybe}${tasks}${info.fixture ? "" : ` (k=${info.k})`}`,
     `  reps:      ${info.reps} per (arm, task); arm order alternates per rep to cancel order effects`,
     `  cells:     ${maybe}${info.arms.length} arms × ${tasks} tasks × ${info.reps} reps = ${maybe}${cells} pi invocations`,
     `  arms:      ${info.armsMode} (${info.arms.join(", ")})`,
@@ -735,9 +763,11 @@ const USAGE = `usage: node --experimental-strip-types bench/run.ts [flags]
 
 flags:
   --size S|M|L          fixture size (default S)
+  --fixture NAME        synthetic (default: the generated fixture) or realistic (the checked-in
+                        Northwind Payments bundle, bench/fixtures/realistic; --size/--docs/--seed unused)
   --docs S|L            fixture document flavour: S small docs, L large docs (default S)
   --reps N              repetitions per (arm, task) (default 3)
-  --model provider/id   model for BOTH arms (default zai/glm-5.3-flash)
+  --model provider/id   model for BOTH arms (default nan/glm5.3-flash)
   --thinking level      thinking level for BOTH arms (default off)
   --k N                 tasks per suite (default 8)
   --tasks a,b           suites: fact-qa,multi-hop (default), typed-multihop,in-force,negative-control (opt-in)
@@ -757,6 +787,7 @@ function fail(message: string): never {
 const VALUE_FLAGS = new Set([
   "size",
   "docs",
+  "fixture",
   "reps",
   "model",
   "thinking",
@@ -773,6 +804,7 @@ const BOOLEAN_FLAGS = new Set(["yes", "dry-run", "warm"]);
 export interface Options {
   size: FixtureSize;
   docs: DocsFlavour;
+  fixture: FixtureKind;
   reps: number;
   model: string;
   thinking: string;
@@ -813,8 +845,14 @@ function parseDocs(raw: string): DocsFlavour {
   return upper;
 }
 
-function parseSuites(raw: string | undefined): Suite[] {
-  if (raw === undefined) return [...DEFAULT_SUITES];
+function parseFixture(raw: string): FixtureKind {
+  const v = raw.trim().toLowerCase();
+  if (v === "synthetic" || v === "realistic") return v;
+  return fail(`--fixture accepts synthetic, or realistic (got "${raw}")`);
+}
+
+function parseSuites(raw: string | undefined, fixture: FixtureKind = DEFAULTS.fixture): Suite[] {
+  if (raw === undefined) return fixture === "realistic" ? [...REALISTIC_SUITES] : [...DEFAULT_SUITES];
   const parts = raw
     .split(",")
     .map((s) => s.trim().toLowerCase())
@@ -864,15 +902,18 @@ export function parseArgs(argv: readonly string[]): Options {
 
   const armsMode = parseArmsMode(values.get("arms"));
   const arms: Arm[] = armsMode === "both" ? ["standard", "okf-god"] : [armsMode];
+  const fixture = parseFixture(values.get("fixture") ?? DEFAULTS.fixture);
 
   return {
     size: parseSize(values.get("size") ?? DEFAULTS.size),
     docs: parseDocs(values.get("docs") ?? DEFAULTS.docs),
+    fixture,
     reps: parseIntOpt(values.get("reps") ?? String(DEFAULTS.reps), "--reps", 1),
     model: values.get("model") ?? DEFAULTS.model,
     thinking: values.get("thinking") ?? DEFAULTS.thinking,
     k: parseIntOpt(values.get("k") ?? String(DEFAULTS.k), "--k", 1),
-    suites: parseSuites(values.get("tasks")),
+    // The realistic fixture has no typed-multihop suite; its default is every suite it has.
+    suites: parseSuites(values.get("tasks"), fixture),
     armsMode,
     arms,
     seed: parseIntOpt(values.get("seed") ?? String(DEFAULTS.seed), "--seed", -Infinity),
@@ -1104,23 +1145,46 @@ async function main(argv: readonly string[]): Promise<number> {
 
   // Plan-only mode: estimates, no filesystem writes, no pi spawn.
   if (!opts.yes && !opts.dryRun) {
+    const common = {
+      size: opts.size,
+      seed: opts.seed,
+      k: opts.k,
+      reps: opts.reps,
+      suites: opts.suites,
+      armsMode: opts.armsMode,
+      arms: opts.arms,
+      model: opts.model,
+      thinking: opts.thinking,
+      warm: opts.warm,
+      timeoutMs: opts.timeoutMs,
+      outDir,
+      pi: piCmd,
+      extensionPath,
+    };
+    if (opts.fixture === "realistic") {
+      const counts = realisticCounts(opts.suites);
+      const upTo = (n: number): number => Math.min(opts.k, n);
+      console.log(
+        renderPlan({
+          ...common,
+          fixture: REALISTIC_LABEL,
+          concepts: REALISTIC_FILES.length,
+          chains: 0,
+          factQa: upTo(counts["fact-qa"]),
+          multiHop: upTo(counts["multi-hop"]),
+          typedMultihop: 0,
+          inForce: upTo(counts["in-force"]),
+          negativeControl: upTo(counts["negative-control"]),
+          procedural: upTo(counts.procedural),
+          countsExact: false,
+        }),
+      );
+      return 0;
+    }
     const counts = planCounts(opts.size, opts.k);
     console.log(
       renderPlan({
-        size: opts.size,
-        seed: opts.seed,
-        k: opts.k,
-        reps: opts.reps,
-        suites: opts.suites,
-        armsMode: opts.armsMode,
-        arms: opts.arms,
-        model: opts.model,
-        thinking: opts.thinking,
-        warm: opts.warm,
-        timeoutMs: opts.timeoutMs,
-        outDir,
-        pi: piCmd,
-        extensionPath,
+        ...common,
         concepts: counts.concepts,
         chains: counts.chains,
         factQa: counts.factQaUpTo,
@@ -1137,39 +1201,64 @@ async function main(argv: readonly string[]): Promise<number> {
   // Dry run / live: materialize fixture + tasks into <out>/workspace.
   const workspaceDir = join(outDir, "workspace");
   await mkdir(outDir, { recursive: true });
-  const spec = generateFixture({
-    size: opts.size,
-    seed: opts.seed,
-    dir: workspaceDir,
-    docs: opts.docs,
-  });
-  const allTasks = buildTasks(spec, { kPerSuite: opts.k });
-  const tasksBySuite: Record<Suite, TaskSpec[]> = {
-    "fact-qa": allTasks.factQa,
-    "multi-hop": allTasks.multiHop,
-    "typed-multihop": allTasks.typedMultihop,
-    "in-force": allTasks.inForce,
-    "negative-control": allTasks.negativeControl,
-  };
-  // Selected suites in canonical order, so the plan is stable regardless of flag order.
-  const tasks: TaskSpec[] = ALL_SUITES.filter((suite) => opts.suites.includes(suite)).flatMap(
-    (suite) => tasksBySuite[suite],
-  );
+  let spec: FixtureSpec | null = null;
+  let tasksBySuite: Record<Suite, TaskSpec[]>;
+  let tasks: TaskSpec[];
+  let concepts = 0;
+  let chains = 0;
+  if (opts.fixture === "realistic") {
+    // The checked-in bundle, copied verbatim with its .pi/okf.json.
+    await copyRealisticFixture(workspaceDir);
+    tasksBySuite = {
+      "fact-qa": [],
+      "multi-hop": [],
+      "typed-multihop": [],
+      "in-force": [],
+      "negative-control": [],
+      procedural: [],
+    };
+    tasks = buildRealisticTasks(opts.suites, { kPerSuite: opts.k });
+    for (const task of tasks) tasksBySuite[task.suite].push(task);
+    concepts = await countRealisticConcepts(workspaceDir);
+  } else {
+    spec = generateFixture({
+      size: opts.size,
+      seed: opts.seed,
+      dir: workspaceDir,
+      docs: opts.docs,
+    });
+    const allTasks = buildTasks(spec, { kPerSuite: opts.k });
+    tasksBySuite = {
+      "fact-qa": allTasks.factQa,
+      "multi-hop": allTasks.multiHop,
+      "typed-multihop": allTasks.typedMultihop,
+      "in-force": allTasks.inForce,
+      "negative-control": allTasks.negativeControl,
+      procedural: allTasks.procedural,
+    };
+    // Selected suites in canonical order, so the plan is stable regardless of flag order.
+    tasks = ALL_SUITES.filter((suite) => opts.suites.includes(suite)).flatMap(
+      (suite) => tasksBySuite[suite],
+    );
+    concepts = spec.counts.concepts;
+    chains = spec.counts.chains;
+  }
   if (tasks.length === 0) {
     console.error("fatal: no tasks selected (check --k and --tasks)");
     return 2;
   }
 
-  // The gold section of every task, read back from the generated files. A task
-  // that cannot be resolved fails the run before any plan, task or manifest file
-  // is written: a silent miss would be indistinguishable from a negative control.
+  // The gold section of every task, read back from the files in the workspace. A
+  // task that cannot be resolved fails the run before any plan, task or manifest
+  // file is written: a silent miss would be indistinguishable from a negative control.
   let manifest: Manifest;
   try {
-    manifest = buildManifest(spec, tasks);
+    manifest = spec === null ? buildRealisticManifest(tasks, workspaceDir) : buildManifest(spec, tasks);
   } catch (err) {
     console.error(`fatal: ${err instanceof Error ? err.message : String(err)}`);
     return 2;
   }
+  const fixtureCounts = { concepts, chains };
 
   const totalCells = tasks.length * opts.reps * opts.arms.length;
   const plan = {
@@ -1190,7 +1279,10 @@ async function main(argv: readonly string[]): Promise<number> {
     pi: piCmd,
     repoRoot,
     extensionPath,
-    fixture: { dir: workspaceDir, counts: spec.counts },
+    fixture:
+      opts.fixture === "realistic"
+        ? { kind: "realistic" as const, label: REALISTIC_LABEL, dir: workspaceDir, counts: fixtureCounts }
+        : { kind: "synthetic" as const, dir: workspaceDir, counts: spec!.counts },
     alternation: "rep % 2 === 0 → standard→okf-god, rep % 2 === 1 → okf-god→standard",
     counts: { tasks: tasks.length, cells: totalCells, piInvocations: totalCells },
     tasks: tasks.map((t) => ({ id: t.id, suite: t.suite, gold: t.gold, prompt: t.prompt })),
@@ -1223,13 +1315,15 @@ async function main(argv: readonly string[]): Promise<number> {
     outDir,
     pi: piCmd,
     extensionPath,
-    concepts: spec.counts.concepts,
-    chains: spec.counts.chains,
+    concepts,
+    chains,
     factQa: tasksBySuite["fact-qa"].length,
     multiHop: tasksBySuite["multi-hop"].length,
     typedMultihop: tasksBySuite["typed-multihop"].length,
     inForce: tasksBySuite["in-force"].length,
     negativeControl: tasksBySuite["negative-control"].length,
+    procedural: tasksBySuite.procedural.length,
+    fixture: opts.fixture === "realistic" ? REALISTIC_LABEL : undefined,
     countsExact: true,
   };
 
@@ -1237,8 +1331,8 @@ async function main(argv: readonly string[]): Promise<number> {
   if (opts.dryRun) {
     console.log(renderPlan(planInfo));
     console.error(
-      `dry run complete: fixture (${spec.counts.concepts} concepts, ` +
-        `${spec.counts.chains} chains) + ${tasks.length} tasks written under ${outDir}; no pi invocation`,
+      `dry run complete: fixture (${concepts} concepts, ` +
+        `${chains} chains) + ${tasks.length} tasks written under ${outDir}; no pi invocation`,
     );
     return 0;
   }
@@ -1336,6 +1430,7 @@ async function main(argv: readonly string[]): Promise<number> {
         totalRuns: records.length,
         outDir,
         warm: opts.warm,
+        fixture: opts.fixture === "realistic" ? REALISTIC_LABEL : undefined,
       },
       summarize(records),
     ),
