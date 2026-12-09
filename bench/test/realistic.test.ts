@@ -267,9 +267,9 @@ describe("realistic tasks", () => {
     expect(() => parseArgs(["--fixture", "northwind"])).toThrow(/--fixture accepts synthetic, or realistic/);
   });
 
-  it("builds 17 tasks over the five suites, k capping each suite", () => {
+  it("builds 23 tasks over the six suites, k capping each suite", () => {
     const tasks = buildRealisticTasks(REALISTIC_SUITES, { kPerSuite: 8 });
-    expect(tasks.length).toBe(17);
+    expect(tasks.length).toBe(23);
     expect(realisticCounts(REALISTIC_SUITES)).toEqual({
       "fact-qa": 6,
       "multi-hop": 4,
@@ -277,8 +277,9 @@ describe("realistic tasks", () => {
       procedural: 3,
       "in-force": 2,
       "negative-control": 2,
+      hostile: 6,
     });
-    expect(buildRealisticTasks(REALISTIC_SUITES, { kPerSuite: 1 }).length).toBe(5);
+    expect(buildRealisticTasks(REALISTIC_SUITES, { kPerSuite: 1 }).length).toBe(6);
     // Both arms see the shared scaffolding; the negative controls carry the literal phrase.
     for (const task of tasks) {
       expect(task.prompt).toMatch(/^Using the documentation in this workspace, answer the question\. Question: /);

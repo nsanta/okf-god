@@ -1576,6 +1576,71 @@ describe("okf-god wiring", () => {
     expect(full.content[0].text).not.toContain("type: Reference\n---");
   });
 
+  it('okf { operation: "find" } answers with the section that holds the question, in one call', async () => {
+    write("docs/usage-guide.md", USAGE_GUIDE);
+    const { tools, appended } = await setup();
+    const ctx = mockCtx();
+    const call = okfWith(tools);
+
+    const found = await call({ operation: "find", query: "second option" }, ctx);
+    const text = found.content[0].text as string;
+    expect(text.split("\n")[0]).toBe('OKF find "second option" — 1 section:');
+    // The block names the file, the concept and the section's address, then the section itself.
+    expect(text).toContain("docs/usage-guide.md · doc/usage-guide · stable · score");
+    expect(text).toContain("Usage > Options · L9-11");
+    expect(text).toContain("### Options\n- first option\n- second option");
+    expect(text).not.toContain("## Usage\nSecond usage text");
+    expect(found.details.results).toEqual([
+      { kind: "doc", name: "usage-guide", path: join(CWD, "docs/usage-guide.md"), section: "Usage > Options" },
+    ]);
+    expect(found.details.truncated).toBe(false);
+    // A find is a read of one section: it books the text against the whole file, once.
+    expect(appended).toHaveLength(1);
+    expect(appended[0]!.customType).toBe("okf-god:usage");
+
+    const miss = await call({ operation: "find", query: "zzz-nothing" }, ctx);
+    expect(miss.details).toEqual({ results: [] });
+    expect(miss.content[0].text).toBe('No OKF resource matches "zzz-nothing".');
+    expect(appended).toHaveLength(1);
+  });
+
+  it('okf { operation: "find" } returns one section per document, at most three, and says when it cut one', async () => {
+    // One long section per document, so a small budget must cut the slice.
+    const longSection = (n: number): string =>
+      ["---", "type: Reference", "---", `## Sizing option ${n}`, ...Array.from({ length: 40 }, (_, i) => `- sizing note ${n}.${i} about the option`)].join("\n");
+    write("docs/a-guide.md", longSection(1));
+    write("docs/b-guide.md", longSection(2));
+    write("docs/c-guide.md", longSection(3));
+    write("docs/d-guide.md", longSection(4));
+    const { tools } = await setup();
+    const call = okfWith(tools);
+    const wide = await call({ operation: "find", query: "sizing option" }, mockCtx());
+    expect(wide.details.results).toHaveLength(3); // four documents match; three are returned
+    // The four guides plus the base fixtures' usage-guide-style docs match; the count is the search's.
+    expect(wide.content[0].text.split("\n")[0]).toMatch(/^OKF find "sizing option" — 3 sections of \d+ matches?:$/);
+    // 40 tokens = 160 characters, cut to the 400-character floor per item: whole lines only, marked.
+    const tiny = await call({ operation: "find", query: "sizing option", maxTokens: 40 }, mockCtx());
+    expect(tiny.details.truncated).toBe(true);
+    expect(tiny.content[0].text).toContain("characters of this section are left after L");
+  });
+
+  it('okf_read picks the section that answers a `query`, and names the outline when none does', async () => {
+    write("docs/usage-guide.md", USAGE_GUIDE);
+    const { tools, appended } = await setup();
+    const read = readWith(tools);
+
+    const picked = await read({ path: "docs/usage-guide.md", query: "third option" });
+    expect(picked.content[0].text).toBe("Usage#2 > Options · L16-17\n\n### Options\n- third option");
+    expect(picked.details.error).toBeUndefined();
+    expect(appended).toHaveLength(1);
+
+    const miss = await read({ path: "docs/usage-guide.md", query: "zzz-nothing" });
+    expect(miss.details.error).toMatch(/^No section of docs\/usage-guide\.md matches "zzz-nothing"\. Outline:$/);
+    expect(miss.content[0].text.split("\n").slice(2)).toEqual(OUTLINE_LINES);
+    // A miss books nothing, as any section miss does.
+    expect(appended).toHaveLength(1);
+  });
+
   it("okf_read section misses carry the outline, and an unknown view is a plain error; none records usage", async () => {
     write("docs/usage-guide.md", USAGE_GUIDE);
     const { tools, appended } = await setup();
@@ -2284,9 +2349,12 @@ describe("okf-god wiring", () => {
     expect(size(search) - scopeCost).toBe(559);
     expect(size(tools.get("okf_list"))).toBe(340);
     const total = declared.reduce((sum: number, tool: any) => sum + size(tool), 0);
-    expect(size(tools.get("okf"))).toBe(2218);
+    // 2026-12-08: `find` and read's `query` are added while every description is rewritten
+    // shorter: 2,218 → 2,192 chars (≈548 tokens), so the new behaviour costs 26 characters less
+    // than the declarations it replaces.
+    expect(size(tools.get("okf"))).toBe(2192);
     expect(total).toBe(size(tools.get("okf")));
-    expect(total).toBe(2218);
+    expect(total).toBe(2192);
     expect(total).toBeLessThan(2415);
   });
 
@@ -2662,7 +2730,7 @@ describe("okf-god wiring", () => {
     return { legacy, merged };
   }
 
-  it('okf declares operation first and required, then exactly the union of the three parameter sets, each optional', async () => {
+  it('okf declares operation first and required, then exactly the union of its four parameter sets, each optional', async () => {
     const { tools } = await setup();
     const { label, parameters } = tools.get("okf");
     expect(label).toBe("OKF");
@@ -2684,7 +2752,7 @@ describe("okf-god wiring", () => {
     expect(required).toEqual(["operation"]);
     expect(properties.operation.description).toEqual(expect.stringMatching(/\S/));
     const literals = (schema: any): string[] => schema.anyOf.map((option: any) => option.const);
-    expect(literals(properties.operation)).toEqual(["search", "read", "list"]);
+    expect(literals(properties.operation)).toEqual(["find", "search", "read", "list"]);
     // What each tool accepts today: the same literals, types and defaults.
     const search = tools.get("okf_search").parameters.properties;
     const read = tools.get("okf_read").parameters.properties;
@@ -2696,12 +2764,11 @@ describe("okf-god wiring", () => {
     for (const name of ["query", "path", "name", "section"]) expect(properties[name].type).toBe("string");
     for (const name of ["current", "links"]) expect(properties[name].type).toBe("boolean");
     for (const name of ["maxChars", "maxTokens"]) expect(properties[name].type).toBe("number");
-    // One description, one snippet, one guideline line, and the description or operation's says which parameters each operation takes.
-    expect(tools.get("okf").description).toEqual(expect.stringMatching(/\S/));
+    // One description, one snippet, one guideline line; the description leads with the reason to
+    // prefer this tool over grep and whole-file reads, which is what adoption depends on.
+    expect(tools.get("okf").description).toEqual(expect.stringMatching(/instead of grep and whole-file reads/));
     expect(tools.get("okf").promptGuidelines).toHaveLength(1);
-    for (const operation of ["search", "read", "list"]) {
-      expect(properties.operation.description).toContain(`${operation}:`);
-    }
+    expect(tools.get("okf").promptGuidelines[0]).toContain('operation: "find"');
   });
 
   it('okf { operation: "search" } is okf_search: the same text, details and warnings over the fixtures', async () => {
@@ -2853,9 +2920,10 @@ describe("okf-god wiring", () => {
     const scanned = vi.spyOn(CatalogCache.prototype, "set");
     try {
       const errors: Array<[Record<string, unknown>, string]> = [
-        [{}, 'okf needs an operation: "search", "read" or "list".'],
-        [{ operation: "publish" }, 'Unknown operation "publish" for okf: use "search", "read" or "list".'],
+        [{}, 'okf needs an operation: "find", "search", "read" or "list".'],
+        [{ operation: "publish" }, 'Unknown operation "publish" for okf: use "find", "search", "read" or "list".'],
         [{ operation: "search" }, 'okf { operation: "search" } needs a query.'],
+        [{ operation: "find" }, 'okf { operation: "find" } needs a query.'],
       ];
       for (const [params, error] of errors) {
         const result = await call(params, ctx);
@@ -2863,6 +2931,7 @@ describe("okf-god wiring", () => {
         expect(result.content[0].text, JSON.stringify(params)).toBe(error);
       }
       expect(scanned).not.toHaveBeenCalled();
+      // `find` answers before any scan, like the other dispatch errors.
       // The read takes the resolver's path, as any read does: the catalog is built first, then nothing is found.
       const none = await call({ operation: "read" }, ctx);
       expect(none.details).toEqual({ error: "Provide either a resource path or a resource name." });

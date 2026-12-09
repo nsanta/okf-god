@@ -37,6 +37,7 @@ export const REALISTIC_SUITES: readonly Suite[] = [
   "procedural",
   "in-force",
   "negative-control",
+  "hostile",
 ];
 
 const LOOKUP_PROMPT_TEMPLATE = `${WORKSPACE_INSTRUCTION} Question: {question} ${ANSWER_INSTRUCTION}`;
@@ -290,6 +291,61 @@ export const REALISTIC_TASKS: readonly RealisticTaskDef[] = [
     goldSentence: "Endpoint URLs must respond within 5 seconds or the delivery counts as failed.",
   },
   {
+    id: "r-hostile-retry-window",
+    suite: "hostile",
+    question:
+      "A merchant endpoint has been failing since this morning. For how many hours will the platform keep attempting delivery before it gives up?",
+    gold: "24",
+    goldFile: "docs/services/webhook-dispatcher.md",
+    goldSentence: "Retries continue for up to 24 hours with exponential backoff starting at 30 seconds.",
+  },
+  {
+    id: "r-hostile-dlq-retention",
+    suite: "hostile",
+    question:
+      "Once the platform finally abandons an event, how many days does it keep the abandoned copy before removing it?",
+    gold: "14",
+    goldFile: "docs/services/webhook-dispatcher.md",
+    goldSentence: "Dead-lettered events are kept for 14 days before deletion.",
+  },
+  {
+    id: "r-hostile-settlement-pause",
+    suite: "hostile",
+    question:
+      "Which component has to be stopped first so that a stuck settlement run can be replayed without being immediately redone?",
+    gold: "settlement-scheduler",
+    goldFile: "docs/runbooks/settlement-batch-stuck.md",
+    goldSentence:
+      "Pause the settlement-scheduler before any replay; a running scheduler re-enqueues the batch.",
+  },
+  {
+    id: "r-hostile-balance-truth",
+    suite: "hostile",
+    question:
+      "Which storage relation should an engineer trust when a merchant disputes the available balance on an account?",
+    gold: "ledger_balances",
+    goldFile: "docs/runbooks/ledger-reconciliation-drift.md",
+    goldSentence: "The ledger_balances table is the source of truth for balances.",
+  },
+  {
+    id: "r-hostile-fraud-flag",
+    suite: "hostile",
+    question:
+      "When scoring is slowing the authorization path, which switch should an operator check before anything else?",
+    gold: "fraud_score_async_mode",
+    goldFile: "docs/runbooks/fraud-scoring-latency.md",
+    goldSentence:
+      "Check the fraud_score_async_mode flag first; when it is off, scoring blocks the authorization path.",
+  },
+  {
+    id: "r-hostile-standby-region",
+    suite: "hostile",
+    question: "Where is the ledger's warm copy hosted? Answer with the region name.",
+    gold: "eu-west-1",
+    goldFile: "docs/services/ledger.md",
+    goldSentence: "The standby ledger runs in eu-west-1 and replicates asynchronously.",
+  },
+  {
     id: "r-negative-notification-storage",
     suite: "negative-control",
     question: "Which database engine does the Notification Service use?",
@@ -331,6 +387,7 @@ export function realisticCounts(suites: readonly Suite[]): Record<Suite, number>
     procedural: 0,
     "in-force": 0,
     "negative-control": 0,
+    hostile: 0,
   };
   for (const task of REALISTIC_TASKS) out[task.suite] += 1;
   for (const suite of Object.keys(out) as Suite[]) if (!suites.includes(suite)) out[suite] = 0;
@@ -350,6 +407,7 @@ export function buildRealisticTasks(suites: readonly Suite[], opts: { kPerSuite:
     procedural: 0,
     "in-force": 0,
     "negative-control": 0,
+    hostile: 0,
   };
   const out: TaskSpec[] = [];
   for (const suite of REALISTIC_SUITES) {

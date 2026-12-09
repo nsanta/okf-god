@@ -69,6 +69,14 @@ import type { ToolStat } from "./lib/usage.ts";
 /** Repo root: parent of bench/ (this file lives at <repo>/bench/run.ts). */
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 
+/**
+ * `--guided`: the sentence appended to every measured prompt of the arm that has
+ * the tool. It separates capability ("can the tool answer?") from adoption ("does
+ * the model reach for it?"), which is the difference the 0-of-51 runs exposed.
+ */
+export const GUIDED_INSTRUCTION =
+  'Use the okf tool: okf { operation: "find", query: "<the question>" } returns the section that answers it.';
+
 /** How the plan, plan.json and summary.md name the realistic fixture. */
 const REALISTIC_LABEL = "realistic — Northwind Payments (bench/fixtures/realistic)";
 
@@ -292,6 +300,15 @@ export interface RunRecord {
   tools: Record<string, ToolStat>;
   /** True under `--warm` (a warm-up prompt preceded the measured prompt). */
   warm: boolean;
+  /** Calls to the arm's own retrieval tool (`okf`); 0 for the standard arm. */
+  ownToolCalls: number;
+  /**
+   * Billed-equivalent tokens: `input + output + cacheRead / 10`. Raw `totalTokens`
+   * charges a cached re-read like a fresh one, which flatters the arm that makes
+   * fewer, longer turns; the divisor is the providers' usual order of magnitude
+   * for a cache read and is the only assumption in this figure.
+   */
+  billedTokens: number;
 }
 
 export const CSV_FIELDS = [
@@ -326,6 +343,8 @@ export const CSV_FIELDS = [
   "readCalls",
   "tools",
   "warm",
+  "ownToolCalls",
+  "billedTokens",
 ] as const;
 
 export function runRecordToCsvRow(rec: RunRecord): string {
@@ -361,6 +380,8 @@ export function runRecordToCsvRow(rec: RunRecord): string {
     rec.readCalls,
     JSON.stringify(rec.tools),
     rec.warm,
+    rec.ownToolCalls,
+    rec.billedTokens,
   ]);
 }
 
@@ -496,6 +517,11 @@ export interface CellSummary {
   readingEfficiencyStddev: number | null;
   toolCallsMean: number;
   toolCallsStddev: number;
+  /** Mean calls to the arm's own retrieval tool (`okf`): the adoption figure. */
+  ownToolCallsMean: number;
+  /** Mean billed-equivalent tokens (`input + output + cacheRead / 10`). */
+  billedTokensMean: number;
+  billedTokensStddev: number;
 }
 
 /** mean ± sample stddev over the values that are not null; null when there are none. */
@@ -546,6 +572,9 @@ export function summarize(records: readonly RunRecord[]): CellSummary[] {
       readingEfficiencyStddev: efficiency?.stddev ?? null,
       toolCallsMean: mean(list.map((r) => r.toolCalls)),
       toolCallsStddev: stddev(list.map((r) => r.toolCalls)),
+      ownToolCallsMean: mean(list.map((r) => r.ownToolCalls)),
+      billedTokensMean: mean(list.map((r) => r.billedTokens)),
+      billedTokensStddev: stddev(list.map((r) => r.billedTokens)),
     });
   }
   rows.sort((a, b) => a.arm.localeCompare(b.arm) || a.suite.localeCompare(b.suite));
@@ -565,6 +594,8 @@ export interface SummaryInfo {
   outDir: string;
   /** True when every invocation ran under `--warm` (cache-warm regime). */
   warm: boolean;
+  /** True under `--guided`: the okf-god arm's prompt asked for the tool by name. */
+  guided?: boolean;
   /** Label of the realistic fixture; unset for the synthetic one (size and seed are printed instead). */
   fixture?: string;
 }
@@ -598,12 +629,15 @@ export function renderSummary(info: SummaryInfo, rows: readonly CellSummary[]): 
   lines.push(`- Reps per (arm, task): ${info.reps}; arm order alternates per rep`);
   lines.push(`- Runs recorded: ${info.totalRuns} (raw data: \`raw.jsonl\` / \`raw.csv\` here)`);
   lines.push(`- Regime: ${info.warm ? "cache-warm" : "cache-cold"}`);
+  lines.push(
+    `- Prompt: ${info.guided ? "guided — the okf-god arm's prompt names the okf call, so this run measures capability, not adoption" : "plain — both arms get the same prompt scaffolding, so the okf-god arm must decide to use the tool"}`,
+  );
   lines.push("");
   lines.push("## Per arm × suite", "");
   lines.push(
-    "| Arm | Suite | Runs | Completed | Timed out | Accuracy | Input tok | Output tok | CacheRead tok | Total tok | Wall ms (mean) | Content tok | Needed tok | Efficiency | Calls/run |",
+    "| Arm | Suite | Runs | Completed | Timed out | Accuracy | Input tok | Output tok | CacheRead tok | Billed tok | Total tok | Wall ms (mean) | Content tok | Needed tok | Efficiency | Calls/run | Okf/run |",
   );
-  lines.push("| --- | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
+  lines.push("| --- | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
   for (const r of rows) {
     lines.push(
       `| ${r.arm} | ${r.suite} | ${r.runs} | ${r.completed} | ${r.timedOut} | ` +
@@ -611,12 +645,14 @@ export function renderSummary(info: SummaryInfo, rows: readonly CellSummary[]): 
         `${fmtTokens(r.inputTokensMean, r.inputTokensStddev)} | ` +
         `${fmtTokens(r.outputTokensMean, r.outputTokensStddev)} | ` +
         `${fmtTokens(r.cacheReadTokensMean, r.cacheReadTokensStddev)} | ` +
+        `${fmtTokens(r.billedTokensMean, r.billedTokensStddev)} | ` +
         `${fmtTokens(r.totalTokensMean, r.totalTokensStddev)} | ` +
         `${Math.round(r.wallMsMean)} | ` +
         `${fmtTokens(r.contentTokensMean, r.contentTokensStddev)} | ` +
         `${fmtTokens(r.neededTokensMean, r.neededTokensStddev)} | ` +
         `${fmtPair(r.readingEfficiencyMean, r.readingEfficiencyStddev, 3)} | ` +
-        `${fmtPair(r.toolCallsMean, r.toolCallsStddev, 2)} |`,
+        `${fmtPair(r.toolCallsMean, r.toolCallsStddev, 2)} | ` +
+        `${fmtPair(r.ownToolCallsMean, 0, 2).split(" ± ")[0]} |`,
     );
   }
   lines.push("");
@@ -628,9 +664,9 @@ export function renderSummary(info: SummaryInfo, rows: readonly CellSummary[]): 
   if (sharedSuites.length > 0) {
     lines.push("## Two-arm delta (okf-god − standard, per suite)", "");
     lines.push(
-      "| Suite | Accuracy | Input tok | Output tok | CacheRead tok | Total tok | Wall ms | Content tok | Needed tok | Efficiency | Calls/run |",
+      "| Suite | Accuracy | Input tok | Output tok | CacheRead tok | Billed tok | Total tok | Wall ms | Content tok | Needed tok | Efficiency | Calls/run | Okf/run |",
     );
-    lines.push("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
+    lines.push("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
     for (const suite of sharedSuites) {
       const std = byKey.get(`standard|${suite}`)!;
       const okf = byKey.get(`okf-god|${suite}`)!;
@@ -639,12 +675,14 @@ export function renderSummary(info: SummaryInfo, rows: readonly CellSummary[]): 
           `${fmtDelta(okf.inputTokensMean - std.inputTokensMean, 0)} | ` +
           `${fmtDelta(okf.outputTokensMean - std.outputTokensMean, 0)} | ` +
           `${fmtDelta(okf.cacheReadTokensMean - std.cacheReadTokensMean, 0)} | ` +
+          `${fmtDelta(okf.billedTokensMean - std.billedTokensMean, 0)} | ` +
           `${fmtDelta(okf.totalTokensMean - std.totalTokensMean, 0)} | ` +
           `${fmtDelta(okf.wallMsMean - std.wallMsMean, 0)} | ` +
           `${fmtDelta(okf.contentTokensMean - std.contentTokensMean, 0)} | ` +
           `${fmtDeltaOrDash(okf.neededTokensMean, std.neededTokensMean, 0)} | ` +
           `${fmtDeltaOrDash(okf.readingEfficiencyMean, std.readingEfficiencyMean, 3)} | ` +
-          `${fmtDelta(okf.toolCallsMean - std.toolCallsMean, 2)} |`,
+          `${fmtDelta(okf.toolCallsMean - std.toolCallsMean, 2)} | ` +
+          `${fmtDelta(okf.ownToolCallsMean - std.ownToolCallsMean, 2)} |`,
       );
     }
     lines.push("");
@@ -658,6 +696,12 @@ export function renderSummary(info: SummaryInfo, rows: readonly CellSummary[]): 
     info.warm
       ? "- Regime cache-warm (`--warm`): a fixed warm-up prompt preceded every measured prompt in the same session. It asks for a one-word reply and no tool use, so at most the fixed prefix (system prompt and tool declarations) is served from the provider's prompt cache; the measured prompt's `cacheRead` tokens are the evidence of what was warm. `--no-session` stays in the argv and only disables persistence."
       : "- `--no-session` keeps both arms cache-cold.",
+  );
+  lines.push(
+    "- `Billed tok` weighs a cache read at a tenth of an input token (`input + output + cacheRead / 10`); raw `Total tok` charges the two arms' cached prefixes differently and flatters the arm with fewer, longer turns. The divisor is an assumption, not a measurement.",
+  );
+  lines.push(
+    "- `Okf/run` is the adoption figure: the mean number of calls to the arm's own retrieval tool. An okf-god arm at 0 pays its declarations and gets none of the behaviour, so read every other delta in that row as noise.",
   );
   lines.push("- Small N — treat numbers as indicative, not statistically conclusive.");
   lines.push(
@@ -702,6 +746,8 @@ export interface PlanInfo {
   negativeControl: number;
   /** Opt-in procedural suite (realistic fixture); 0 when not selected. */
   procedural?: number;
+  /** Opt-in hostile suite (realistic fixture); 0 when not selected. */
+  hostile?: number;
   /** Label of the realistic fixture; unset for the synthetic one. */
   fixture?: string;
   /** True after fixture generation (exact task counts); false for pre-run estimates. */
@@ -717,6 +763,7 @@ export function renderPlan(info: PlanInfo): string {
     ["in-force", info.inForce],
     ["negative-control", info.negativeControl],
     ["procedural", info.procedural ?? 0],
+    ["hostile", info.hostile ?? 0],
   ];
   const perSuite = perSuiteAll.filter(([suite]) => info.suites.includes(suite));
   const tasks = perSuite.reduce((total, [, count]) => total + count, 0);
@@ -799,7 +846,7 @@ const VALUE_FLAGS = new Set([
   "timeout-ms",
   "pi",
 ]);
-const BOOLEAN_FLAGS = new Set(["yes", "dry-run", "warm"]);
+const BOOLEAN_FLAGS = new Set(["yes", "dry-run", "warm", "guided"]);
 
 export interface Options {
   size: FixtureSize;
@@ -819,6 +866,7 @@ export interface Options {
   yes: boolean;
   dryRun: boolean;
   warm: boolean;
+  guided: boolean;
 }
 
 function parseIntOpt(raw: string, flag: string, min: number): number {
@@ -927,6 +975,7 @@ export function parseArgs(argv: readonly string[]): Options {
     yes: booleans.has("yes"),
     dryRun: booleans.has("dry-run"),
     warm: booleans.has("warm"),
+    guided: booleans.has("guided"),
   };
 }
 
@@ -993,6 +1042,8 @@ interface RunOneOptions {
   timeoutMs: number;
   /** True under `--warm`: a warm-up prompt precedes the measured prompt. */
   warm: boolean;
+  /** True under `--guided`: the okf-god arm's prompt names the okf call. */
+  guided: boolean;
   /** The task's needed tokens (manifest.json), null when unavailable. */
   neededTokens: number | null;
   setChild: (child: ChildProcess | null) => void;
@@ -1006,9 +1057,12 @@ interface RunOneOptions {
  * measured prompt's) and wallMs runs from the first `agent_settled` to close.
  */
 async function runOne(o: RunOneOptions): Promise<RunRecord> {
+  // `--guided` states the route the treatment asks for; it is part of the
+  // treatment (the arm that has the tool), never of the task.
+  const prompt = o.guided && o.arm === "okf-god" ? `${o.task.prompt} ${GUIDED_INSTRUCTION}` : o.task.prompt;
   const args = buildPiArgs(
     o.arm,
-    o.task.prompt,
+    prompt,
     {
       model: o.model,
       thinking: o.thinking,
@@ -1112,7 +1166,7 @@ async function runOne(o: RunOneOptions): Promise<RunRecord> {
     rounds: stats.rounds,
     wallMs,
     finalTextChars: stats.finalText.length,
-    prompt: o.task.prompt,
+    prompt,
     argv,
     contentTokens: stats.contentTokens,
     neededTokens: o.neededTokens,
@@ -1121,6 +1175,8 @@ async function runOne(o: RunOneOptions): Promise<RunRecord> {
     readCalls: stats.readCalls,
     tools: stats.tools,
     warm: o.warm,
+    ownToolCalls: stats.tools["okf"]?.calls ?? 0,
+    billedTokens: stats.inputTokens + stats.outputTokens + Math.floor(stats.cacheReadTokens / 10),
   };
 }
 
@@ -1176,6 +1232,7 @@ async function main(argv: readonly string[]): Promise<number> {
           inForce: upTo(counts["in-force"]),
           negativeControl: upTo(counts["negative-control"]),
           procedural: upTo(counts.procedural),
+          hostile: upTo(counts.hostile),
           countsExact: false,
         }),
       );
@@ -1216,6 +1273,7 @@ async function main(argv: readonly string[]): Promise<number> {
       "in-force": [],
       "negative-control": [],
       procedural: [],
+      hostile: [],
     };
     tasks = buildRealisticTasks(opts.suites, { kPerSuite: opts.k });
     for (const task of tasks) tasksBySuite[task.suite].push(task);
@@ -1235,6 +1293,7 @@ async function main(argv: readonly string[]): Promise<number> {
       "in-force": allTasks.inForce,
       "negative-control": allTasks.negativeControl,
       procedural: allTasks.procedural,
+      hostile: allTasks.hostile,
     };
     // Selected suites in canonical order, so the plan is stable regardless of flag order.
     tasks = ALL_SUITES.filter((suite) => opts.suites.includes(suite)).flatMap(
@@ -1323,6 +1382,7 @@ async function main(argv: readonly string[]): Promise<number> {
     inForce: tasksBySuite["in-force"].length,
     negativeControl: tasksBySuite["negative-control"].length,
     procedural: tasksBySuite.procedural.length,
+    hostile: tasksBySuite.hostile.length,
     fixture: opts.fixture === "realistic" ? REALISTIC_LABEL : undefined,
     countsExact: true,
   };
@@ -1394,6 +1454,7 @@ async function main(argv: readonly string[]): Promise<number> {
             workspaceDir,
             timeoutMs: opts.timeoutMs,
             warm: opts.warm,
+            guided: opts.guided,
             neededTokens: neededTokens.get(task.id) ?? null,
             setChild: (child) => {
               currentChild = child;
@@ -1430,6 +1491,7 @@ async function main(argv: readonly string[]): Promise<number> {
         totalRuns: records.length,
         outDir,
         warm: opts.warm,
+        guided: opts.guided,
         fixture: opts.fixture === "realistic" ? REALISTIC_LABEL : undefined,
       },
       summarize(records),

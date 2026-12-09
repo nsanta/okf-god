@@ -105,6 +105,13 @@ function bestSection(
   return section ? { score, section } : { score };
 }
 
+/** The section of `sections` that best matches a query, or undefined when none holds one of its tokens. */
+export function bestSectionFor(sections: readonly Section[], query: string): Section | undefined {
+  const tokens = tokenize(query);
+  if (tokens.length === 0) return undefined;
+  return bestSection(sections, tokens).section;
+}
+
 /**
  * A section's score: per query token ×2 when the token prefix-matches a token
  * of its heading path and ×1 when it prefix-matches a token of its lead. A

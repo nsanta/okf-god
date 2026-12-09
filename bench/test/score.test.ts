@@ -89,3 +89,24 @@ describe("scoreRun", () => {
     expect(scoreRun({ finalText: "ANSWER: v3.7" }, task("v3.7")).correct).toBe(true);
   });
 });
+
+describe("numeric golds", () => {
+  const task = (gold: string) => ({ id: "t", suite: "fact-qa" as const, prompt: "p", gold });
+
+  it("accepts the number with a unit the question asked for, and nothing weaker", () => {
+    for (const answer of ["24", "24 hours", "24h", "about 24", "**24** hours", "ANSWER: 24"]) {
+      expect(scoreRun(`ANSWER: ${answer}`, task("24")).correct, answer).toBe(true);
+    }
+    expect(scoreRun("ANSWER: 240 hours", task("24")).correct).toBe(false);
+    expect(scoreRun("ANSWER: 2.4 hours", task("24")).correct).toBe(false);
+    expect(scoreRun("ANSWER: twenty-four", task("24")).correct).toBe(false);
+    expect(scoreRun("ANSWER: not stated", task("24")).correct).toBe(false);
+  });
+
+  it("keeps exact match for a text gold, and reads a value inside a sentence", () => {
+    expect(scoreRun("ANSWER: eu-west-1", task("eu-west-1")).correct).toBe(true);
+    expect(scoreRun("ANSWER: the eu-west-1 region", task("eu-west-1")).correct).toBe(false);
+    expect(scoreRun("ANSWER: Payments Core", task("Payments Core")).correct).toBe(true);
+    expect(scoreRun("ANSWER: 5000 requests per minute", task("5000")).correct).toBe(true);
+  });
+});

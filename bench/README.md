@@ -84,13 +84,32 @@ the contract the writers, the task list (`bench/lib/realistic.ts`) and
 frontmatter, every gold sentence (exactly once in the whole bundle), the
 negative controls, the broken links and the `checkDocument` gate.
 
-Its 17 tasks (`REALISTIC_TASKS`) reuse the suites: 6 `fact-qa` lookups, 4
+Its 23 tasks (`REALISTIC_TASKS`) reuse the suites: 6 `fact-qa` lookups, 4
 `multi-hop` (a named page → a link → the fact), 3 `procedural` (which service
 to pause, which table is the truth, which flag to check first), 2 `in-force`
-(a retired value beside the current one) and 2 `negative-control`. Without
-`--tasks` the realistic fixture runs all five; `--k` caps each suite as usual;
+(a retired value beside the current one), 2 `negative-control`, and 6 `hostile`
+— the same facts asked in words the answering document never uses, so a lexical
+tool has to generalise instead of matching a keyword. Without
+`--tasks` the realistic fixture runs all six; `--k` caps each suite as usual;
 `--size`, `--docs` and `--seed` are unused. Speed is the `Wall ms` column both
 fixtures already report (spawn to close, per invocation).
+
+#### `--guided`, and the adoption figure
+
+`--guided` appends one sentence to the okf-god arm's measured prompt: *use
+`okf { operation: "find", query }` to get the section that answers it*. It is
+part of the treatment, never of the task, and `plan.json` / `summary.md` record
+it. It exists because the first realistic run measured **0 okf calls in 51
+runs**: the arm never reached for its own tool, so every delta in that run was
+the cost of its declarations, not its behaviour. A guided run bounds what the
+tool can do; a plain run measures whether a model chooses it. `summary.md`
+carries both figures per cell now — `Okf/run` (mean calls to the arm's own
+tool) and `Billed tok` (`input + output + cacheRead / 10`, which charges cached
+re-reads at a tenth instead of at par).
+
+`npx tsx bench/analyze.ts <out-dir>` pairs the two arms task by task (medians
+over reps), prints the paired deltas with a sign test, and names the adoption
+rate — the comparison `summary.md`'s arm × suite cells cannot make.
 
 #### A measured baseline
 

@@ -1,0 +1,741 @@
+---
+type: Research
+title: "Ontologies as Guardrails for Agents — full transcript (Frank Coyle, UC Berkeley)"
+description: Verbatim English transcript of Frank Coyle's talk "Ontologies as Guardrails for Agents" (AI Engineer, San Francisco), covering LLMs as brains in a box, the agent loop as a data-flow diagram, hooks as guardrail opportunities, and a taxonomy → ontology → knowledge graph → rules ladder.
+tags: [research, ontology, agents, guardrails, llm, knowledge-graph, neurosymbolic, transcript]
+status: draft
+generated: { by: "pi-agent/okf-god-research", at: "2026-12-05T03:12:11Z" }
+---
+
+# Ontologies as Guardrails for Agents — full transcript
+
+Source
+  Title:    Ontologies as Guardrails for Agents — Frank Coyle, UC Berkeley
+  Speaker:  Frank Coyle (UC Berkeley)
+  Channel:  AI Engineer (https://www.youtube.com/@aiDotEngineer)
+  URL:      https://www.youtube.com/watch?v=438fSpJ-FjE
+  Length:   ~26:30
+  Fetched:  2026-12-05T03:12:11Z via youtube_transcript (lang=en)
+
+Note on the text
+  This is the YouTube auto-caption transcript, verbatim, including fillers ("uh"), false
+  starts, the "[clears throat]" marker and the trailing ">>" speaker-change marker. No
+  punctuation or wording has been corrected. The default transcript for this video comes
+  back as an Arabic auto-translation with garbled terms (e.g. LLM rendered as "application
+  lifecycle management unit"); the English track below is the original and is the one kept.
+
+Contents (timestamps)
+  0:13   Opening: 1983 West Coast Computer Faire, the chip then vs. LLMs now
+  1:45   Two lineages: agentic AI (McCarthy, Minsky) and ontologies (Aristotle, Quine, Gruber)
+  2:50   Neurosymbolic AI: probabilistic reasoning inside, logical constraints outside
+  3:23   Why guardrails? LLMs don't store facts; hallucination is part of the system
+  5:04   LLMs are "brains in a box" — tokens in, tokens out
+  5:41   The loop: Böhm/Jacopini, Turing completeness, Boris Cherny, Peter Steinberger
+  7:27   Inside the loop: prompt → tokens → tool selection → result → LLM
+  9:03   The agent loop as a data-flow diagram; guardrails between steps
+  9:50   The while loop, stop reasons, validating tool input and output
+  11:31  Hooks: session start/end, user prompt submit, permission request, pre/post-tool use
+  13:23  Part B: ontologies. Aristotle — "All men by nature desire to know"
+  14:07  "Is a hot dog a sandwich?" — agree on definitions
+  15:22  The ladder: taxonomy → ontology → knowledge graph → guardrails/constraints
+  16:21  Jump-start from existing ontologies (schema.org, FOAF); expert systems analogy
+  17:34  The "ontology pick and roll"
+  18:35  TO Explorer on Code Supreme AI (homage to John Coltrane); provenance (entities, activities, agents)
+  20:28  Ontology part: hierarchies, subclasses (customer / elite customer)
+  21:12  RDFS: domain and range inference on the "orders" relation
+  22:06  OWL: transitive, inverse and functional properties; owl:sameAs
+  23:16  In knowledge graphs the relation is itself an entity with properties (provenance)
+  24:08  Knowledge graph = the facts; supporting tools: Pydantic, Shackle, SHACL/Sparql ("Sparkle"), SHACL/SWRL ("Swirl")
+  25:36  Policy and governance: ODRL, PROV-O
+  25:52  Closing: Sister Corita Kent / John Cage — "no win and no fail, only make"
+
+Spelling note
+  The auto-captions render several tool names phonetically: "Beam and Jacopini" = Böhm and
+  Jacopini; "Shackle" = SHACL; "Sparkle" = SPARQL; "Swirl" = SWRL; "SCOs" = SKOS;
+  "Pedantic/pedantic" = Pydantic; "Open Law" / "Anto Explorer" = likely mis-heard.
+  These are left as transcribed above; the corrections are listed here only.
+
+--------------------------------------------------------------------------------
+TRANSCRIPT (verbatim, lang=en)
+--------------------------------------------------------------------------------
+
+[0:13] Uh thank you everybody.
+[0:15] Uh
+[0:16] good to see you all.
+[0:17] Happy to be here in in San Francisco.
+[0:21] Great hotbed of technology.
+[0:24] You know you know I thought
+[0:26] like last night I was thinking about
+[0:29] this conference and about how we're all
+[0:31] here and the focus is on AI, right?
+[0:34] That's what we're all up to.
+[0:36] And it was
+[0:38] back in 1983
+[0:40] and I came here to San Francisco because
+[0:43] an exciting technology was just
+[0:45] exploding just like it is here.
+[0:47] And the event that brought me there was
+[0:51] the
+[0:53] uh the West Coast Computer Fair.
+[0:56] And the West Coast Computer Fair was
+[0:59] this fair with tables and the big thing
+[1:04] was the chip. So it was the beginning it
+[1:07] was when Intel released this 8080 chip.
+[1:11] Motorola put out the 6502
+[1:14] and all the
+[1:16] young hackers were putting their boards
+[1:19] together and that's where Steve Wozniak
+[1:21] came with Steve Jobs showing how they
+[1:24] put the board into the Apple II and a
+[1:27] great
+[1:29] flood of excitement was around that. And
+[1:32] I 'm seeing the same thing here now
+[1:33] except we're not focused on the chip.
+[1:35] We're focused on what the chip has given
+[1:38] us.
+[1:39] AI and large language models.
+[1:42] So that's what my talk is about.
+[1:45] So we are in a world where AI has given
+[1:50] us
+[1:51] what I call two lineages.
+[1:54] On one side you have agentic AI.
+[1:57] And this goes back to the
+[1:59] days of AI. John McCarthy
+[2:02] defined the term artificial
+[2:04] intelligence. Marvin Minsky had
+[2:06] something called the Society of Mind,
+[2:08] and people were beginning to explore
+[2:10] these ideas.
+[2:11] On the other side
+[2:13] was
+[2:14] ontologies. Now, ontologies is is a term
+[2:17] that scares a lot of people.
+[2:19] It comes it it goes back to the early
+[2:21] days of the Greeks, Aristotle,
+[2:25] the theory of being, right? And there
+[2:28] were some
+[2:29] changes over time, how people thought
+[2:31] about it. Quine, the value of a bound
+[2:34] variable. But Gruber's definition, a
+[2:36] formal specification of a shared
+[2:38] conceptualization.
+[2:40] And that's what
+[2:43] we need now given the fact that we are
+[2:46] in the world of a probabilistic AI.
+[2:50] So
+[2:51] what we're seeing now is a is a new term
+[2:54] that's
+[2:55] arising, neurosymbolic AI.
+[2:58] So neurosymbolic AI combines
+[3:02] the large language model universe of
+[3:05] agents with [clears throat]
+[3:07] more formal logical systems
+[3:10] related to ontologies. So one way to
+[3:13] think of it is
+[3:14] probabilistic reasoning on the inside,
+[3:17] logical constraints on the outside.
+[3:23] So
+[3:27] why do we need this?
+[3:32] Why do we need knowledge to clarify
+[3:33] things when interacting with the large
+[3:35] language models?
+[3:36] Aren't these guys super intelligent? Is
+[3:39] everybody talking about AGI, super
+[3:41] intelligence going to take over the
+[3:43] world?
+[3:44] Why are we concerned about it? These
+[3:46] things are so smart.
+[3:49] Why do they need why do they need guard
+[3:51] rails?
+[3:52] Well, the bottom line is LLMs, as you
+[3:55] know, don't store facts. It's not a
+[3:58] database.
+[4:00] LLMs have consumed all this knowledge
+[4:03] that's out there, the web, documents,
+[4:05] books,
+[4:06] websites, everything is brought into its
+[4:09] little universe.
+[4:11] And it turns out that it
+[4:13] you may thinking, I'm not quite sure I
+[4:15] want to go down that that that road, but
+[4:17] it lives in a multi-dimensional space, a
+[4:20] latent space defined by the embeddings.
+[4:23] Your embeddings are 4,096 numbers. What
+[4:26] do these numbers represent? They
+[4:28] represent points in space.
+[4:31] And that's where the LLM is trying to
+[4:34] make its decisions, trying to figure out
+[4:36] what you want.
+[4:38] Okay? It's not looking up facts.
+[4:41] Hallucinations are not
+[4:45] a flaw. They're part of the system
+[4:49] because they're probabilistic. We are
+[4:51] not little fact machines. We dream of
+[4:54] the future. We think about things that
+[4:57] are outside the realm of where we are.
+[4:59] And so this is what LLMs are doing,
+[5:02] whether we like it or not.
+[5:04] So
+[5:06] what one way I like to think about it is
+[5:10] LLMs are just brains in a box.
+[5:14] Tokens in,
+[5:16] tokens out.
+[5:18] That's who they are. That's what they
+[5:21] are.
+[5:22] So the question now arises,
+[5:26] why are people so freaked out about
+[5:30] large language models? It's going to
+[5:31] take over the world. This little guy is
+[5:34] going to
+[5:35] going to dominate us. Why are we now
+[5:38] thinking that way?
+[5:41] The answer is
+[5:44] these little guys can loop.
+[5:47] We all talk about loops and stuff. Why
+[5:49] what is loop what is the loop bring to
+[5:52] the table? What does it bring to the
+[5:53] equation?
+[5:56] Let's go back a few years.
+[5:59] The early days of
+[6:01] programming languages, people were
+[6:03] having great battles.
+[6:05] My programming language, COBOL, is the
+[6:08] best programming language for data. No,
+[6:10] Fortran is the best language for
+[6:12] science. Lisp, oh, Lisp, the parentheses
+[6:16] language of John McCarthy. This is the
+[6:19] language for AI.
+[6:21] Which is best?
+[6:24] Two guys, Beam and Jacopini,
+[6:27] did a proof.
+[6:28] They said any language
+[6:30] that has sequence,
+[6:32] do this, do that, do that, conditionals,
+[6:35] if then,
+[6:36] and loops
+[6:39] are Turing computable,
+[6:41] meaning they are capable of computing
+[6:43] anything that is possible that can be
+[6:45] computed.
+[6:47] So what we have done with these LLMs is
+[6:49] we've given them the power
+[6:52] to control loops.
+[6:54] And that's why
+[6:56] since they can do anything that can be
+[6:58] computed,
+[6:59] people are a little concerned because
+[7:02] you've got people using them, which are
+[7:04] which is the issue. But if you think
+[7:06] about the loop as the paradigm, you have
+[7:08] Boris Cherny saying, my job is to write
+[7:11] loops.
+[7:12] And Peter Steinberger of you know, the
+[7:14] Open Law, design loops that prompt your
+[7:16] agents.
+[7:18] So I wanted to drill down a little bit
+[7:20] on this concept just to give you a
+[7:22] context for where we're going to go.
+[7:27] Behind the scenes,
+[7:29] what does the loop look like?
+[7:32] I'm going to show you what a loop really
+[7:33] looks like inside.
+[7:37] So if you think about it, there's our
+[7:39] brain in the box sitting there on a
+[7:42] table,
+[7:43] surrounded by these little characters.
+[7:44] That's our Python code. That's the code
+[7:46] that does things.
+[7:48] And what's the job of this little guy on
+[7:50] the left?
+[7:51] His job is to take your prompt,
+[7:54] turn it into tokens, and feed it into
+[7:57] the brain in the box.
+[8:00] Now, in addition to feeding in your
+[8:01] prompt to the brain in the box, what's
+[8:03] also being fed in is the fact that tools
+[8:07] are available.
+[8:09] So we say hey, LLM, here's what the user
+[8:12] wants.
+[8:13] Here are the tools I have available.
+[8:16] What should I do?
+[8:18] Because these little guys don't have any
+[8:19] clue what the user is asking. They're
+[8:21] just turning it into tokens, feeding it
+[8:23] in.
+[8:25] LLM says, okay, here's what you want to
+[8:27] do. You give me 10 tools.
+[8:29] Use tool B and here are the parameters
+[8:31] that I want you to use. I can't do
+[8:33] anything. I'm just the brain in the box,
+[8:36] but you guys can.
+[8:37] So it passes that information.
+[8:40] Then they go off. They they run the
+[8:42] code,
+[8:43] come back and say here's the result.
+[8:46] Feed it back into the LLM who takes that
+[8:48] result and turns it into a very nice
+[8:51] nicely worded. Oh, you're such a nice
+[8:53] person. You're such a genius. Uh here's
+[8:56] the here's your answer. Okay? So this is
+[9:00] really
+[9:01] how things work.
+[9:03] So how does this help us
+[9:05] with
+[9:06] control and organization?
+[9:09] Think of the agent loop as a data flow.
+[9:14] Just take that
+[9:17] structure of a while loop and if you
+[9:19] split it out,
+[9:22] you come you come to what historically
+[9:25] has been a very effective way to model
+[9:27] systems, a data flow diagram. Been
+[9:29] around since the '60s.
+[9:32] But if you think of the loop as a data
+[9:34] flow,
+[9:35] then you now have
+[9:38] the opportunity to put your guard rails
+[9:40] between the steps of the loop.
+[9:44] And that's where you can control what
+[9:47] may be happening with the LLM.
+[9:50] Okay? So that's your guard rail
+[9:52] opportunity. So if you look at
+[9:54] a little code, here's just the while
+[9:56] loop
+[9:57] that calls
+[9:59] uh that calls an LLM. This little
+[10:03] uh
+[10:04] what you'd be be doing when you have an
+[10:06] API. So you're basically making a call.
+[10:09] You're passing the the user's request
+[10:11] in, response comes out.
+[10:13] And and the way the LLMs work, when they
+[10:16] stop, they tell you why they stopped. So
+[10:18] there's a stop reason.
+[10:21] A number of stop reasons and this is a
+[10:22] very
+[10:24] very foundational example, but there are
+[10:27] a number of reasons why the LLM stops.
+[10:30] One is I've done what you want to
+[10:33] what you asked me to do or you know,
+[10:35] you've run out of tokens. So I'm
+[10:37] stopping because
+[10:39] I'm you're not paying for more, okay? Or
+[10:43] you asked me to run a tool and here's
+[10:46] what you should do. So there are a
+[10:47] number of reasons why it stops. So you
+[10:49] look at the reason and you say, okay, if
+[10:51] the stop is not equal
+[10:54] the tool use, something else I can get
+[10:56] out of here. But if it is, then okay,
+[10:59] go make the tool call.
+[11:01] Go make the tool call.
+[11:02] So
+[11:05] it you can make the tool call and then
+[11:06] this gives you an opportunity to check.
+[11:09] You can check, you validate the shape of
+[11:11] the input going into the tool and then
+[11:13] when the tool does its work, you can
+[11:15] examine the output and see if it matches
+[11:19] the semantics of what you're doing and
+[11:21] validate the result.
+[11:22] And so there are some some
+[11:25] some tools I'm going to show you about
+[11:27] Sparkle and Shackle and so forth that
+[11:29] can help you do this. Now what's
+[11:31] interesting is
+[11:32] this has not been lost on the major
+[11:34] frontier models
+[11:36] who give us a very significant
+[11:39] feature
+[11:40] called hooks.
+[11:42] So hooks, think of the hook as the guard
+[11:45] rail opportunity.
+[11:48] So Claude and Claude you know, Claude
+[11:50] Anthropic changes these over over time.
+[11:53] So you have to be careful, but
+[11:55] right now
+[11:57] it's it's a very interesting model.
+[11:59] They launch events
+[12:02] when you do any one of these things.
+[12:06] So there are session events. The session
+[12:08] starts.
+[12:09] The session ends. But over
+[12:12] when you're prompts,
+[12:14] user prompt submit,
+[12:16] you are be- you can set up a hook so
+[12:17] you're notified the user is
+[12:21] submitting their prompt. Okay,
+[12:23] opportunity to do some processing.
+[12:27] There's a permission request. So all
+[12:29] these things
+[12:31] are available to you now without having
+[12:33] to insert stuff into the code itself.
+[12:36] You can just define hooks.
+[12:39] Um
+[12:40] if so there's pre-tool use.
+[12:43] Every time a tool is getting ready to
+[12:45] call a pre-tool event is fired and you
+[12:48] can catch that event and you can do
+[12:51] something with it.
+[12:53] Post-tool use. You can grab that event
+[12:55] and do something with it.
+[12:57] So just be aware of the uh
+[13:02] the fact that these
+[13:04] services are available with
+[13:09] with Claude and with a number of the
+[13:10] other the other models.
+[13:14] Okay, so that's
+[13:16] that's part A of of this talk just kind
+[13:19] of set things up
+[13:20] what the LLM is and how it works.
+[13:23] On to ontologies.
+[13:27] Okay, ontologies is the big word.
+[13:31] Aristotle.
+[13:33] All men by nature desire to know.
+[13:36] What is the nature of being?
+[13:39] Okay, these are pretty heavy-duty
+[13:41] philosophical questions.
+[13:43] But I wanted to take a second here and
+[13:47] I want you guys to answer a very
+[13:50] important ontological question that will
+[13:52] set the stage
+[13:54] for anything you want to do with
+[13:55] ontologies.
+[13:57] So
+[13:58] put on your your philosopher hat
+[14:01] and I'd like you to think about the
+[14:03] answer to this question.
+[14:07] Is a hot dog a sandwich?
+[14:11] Okay.
+[14:12] Now I gave this talk in Chicago. I I
+[14:14] gave part of it in Chicago. And after
+[14:16] the talk, a woman came up to me and
+[14:18] said,
+[14:19] you know, I was having a barbecue last
+[14:21] weekend,
+[14:22] and I I my husband was in charge of the
+[14:25] barbecue, and he was going to cook
+[14:27] hamburgers and hot dogs.
+[14:29] And when I got out there, I noticed that
+[14:31] he forgot to buy the hot dog buns.
+[14:35] And I said to him, honey,
+[14:37] there are no hot dog buns here. And he
+[14:39] said, don't worry. We'll just put the
+[14:41] hot dog between two slices of bread, and
+[14:43] that'll be fine.
+[14:45] And that was almost the end of their
+[14:46] marriage, discussing
+[14:48] what defines a hot dog, okay? So the
+[14:52] reason this is this is significant is
+[14:54] because when you're trying to build an
+[14:56] ontology, a knowledge base,
+[14:59] get the definitions in place and have
+[15:02] everybody agree on the definitions.
+[15:05] Cuz
+[15:06] does anybody think hot dog is a
+[15:08] sandwich?
+[15:10] How about not a sandwich? I mean if if
+[15:11] you go into a sandwich shop and order a
+[15:13] ham order a beef sandwich, you're not
+[15:15] going to If you the guy gives you a hot
+[15:17] dog, or if you go to a hot dog stand and
+[15:18] they're going to give you a sandwich,
+[15:20] you're going to be upset.
+[15:22] Okay, so I've created
+[15:24] I haven't created it, but
+[15:26] I thought about
+[15:27] approaching
+[15:28] the the problem
+[15:30] with a ladder,
+[15:31] sort of a hierarchy.
+[15:33] At the bottom is technology. So uh
+[15:35] taxonomy. So is a hot dog a sandwich?
+[15:39] Agree on your glossary. What is your
+[15:42] What are the terms that your
+[15:43] organization uses for something?
+[15:46] A lot of times there are different
+[15:47] terms. Okay, that's fine. Define
+[15:50] Define the synonyms, okay?
+[15:52] See, once you have your techno your your
+[15:55] taxonomy, then we're going to move to
+[15:57] the ontology, which is where we're going
+[15:59] to define classes and attributes
+[16:02] that enables reasoning.
+[16:05] Then from there, you can build a
+[16:06] knowledge graph, the actual facts, the
+[16:08] actual details of
+[16:11] your domain.
+[16:12] And once that's done, you can think
+[16:14] about adding guard rails,
+[16:17] enforcing constraints and rules.
+[16:21] So, how do you go about
+[16:22] jump starting this process,
+[16:25] which is one of the problems that I'm
+[16:26] kind of working on cuz a lot of people
+[16:29] have a hard time getting started with
+[16:31] this whole process. What I want you to
+[16:33] be aware of is that there are a number
+[16:35] of existing ontologies out there,
+[16:38] schema.org, FOAF for friend of a friend.
+[16:41] So so the idea is take advantage of what
+[16:44] is out there, what has been developed
+[16:46] over time and use use that use those
+[16:50] terms.
+[16:51] Um
+[16:52] and in a way this this this models
+[16:56] expert systems. This may be this is a
+[16:58] way you know expert systems. I was
+[17:00] involved in expert systems early on and
+[17:03] uh
+[17:04] they kind of faded away because they
+[17:05] didn't scale. But we're not having to
+[17:07] scale the expertise. The expertise is
+[17:10] you in your organization to finding the
+[17:12] to finding the rules that are going to
+[17:15] be used for your processes.
+[17:18] Okay? And you can get it from a top
+[17:20] down, get an expert to come up with the
+[17:23] the details or you can do bottom up.
+[17:25] Look at what are your what are your
+[17:26] customers asking you? What are the terms
+[17:28] they're using? That should be in in your
+[17:31] ontology.
+[17:34] So
+[17:36] I like
+[17:38] kind of crazy analogies. So I've created
+[17:40] this. I used to play a lot of
+[17:41] basketball.
+[17:42] I call it the ontology pick and roll.
+[17:45] Any basketball players in here? Anybody?
+[17:47] So you know the pick and roll.
+[17:49] Somebody picks and then you roll. So the
+[17:51] idea here is you pick from pick from
+[17:53] established terms and you roll to the
+[17:55] hoop and get a slam dunk. The analogy is
+[17:58] not perfect,
+[17:59] but it's
+[18:01] hopefully you'll it'll it'll help you.
+[18:04] So
+[18:05] um
+[18:06] start by borrowing terms from existing
+[18:09] ontologies. There's something called
+[18:11] FOAF, friend of a friend, and it was
+[18:13] modeled to it's to uh represent
+[18:16] knowledge in social networks.
+[18:19] schema.org has a lot of stuff.
+[18:23] They define orders, customers, all the
+[18:25] kind of standard stuff. And there's
+[18:27] something called SCOs, which has uh
+[18:29] conceptual how to define concepts and
+[18:32] arrange them. So take advantage of this.
+[18:35] So
+[18:36] I recently
+[18:37] put this little program together, which
+[18:40] is available. You can go there now on TO
+[18:42] Explorer on my
+[18:44] uh website Code Supreme AI, which is
+[18:47] actually
+[18:48] an homage to John Coltrane, who wrote
+[18:51] uh
+[18:53] Love Supreme. I don't know if you have
+[18:54] any JS people out there, but
+[18:56] uh
+[18:58] but this this little program
+[19:00] lets you uh
+[19:02] lets you enter a description of your
+[19:04] domain and also has a couple of sample
+[19:06] domains that you can uh you can select
+[19:09] and it'll put some information up there.
+[19:11] And then
+[19:13] uh what you'll get is this little screen
+[19:16] and you can scroll down and it'll give
+[19:17] you
+[19:19] the relevant existing ontologies that
+[19:22] pertain to the description that you put
+[19:24] in that text box. You can put documents
+[19:27] in there, too. It just give you an idea
+[19:29] of of sources of naming, cuz that is
+[19:33] often the difficult part,
+[19:34] attaching the the the key names to your
+[19:38] ontology. So you can see how in this
+[19:41] little example uh
+[19:43] looks like FOAF
+[19:44] is had 12 terms that are are related in
+[19:47] SCOs and and you can uh uh I find it
+[19:50] useful or people find it useful cuz you
+[19:52] can scroll down and when you hit each of
+[19:54] these ontologies, it gives you a little
+[19:56] description on the right
+[19:58] what they're what they're designed to do
+[20:00] and what some of the terms are
+[20:02] you know, that are associated with it.
+[20:04] So here's another one. There's one for
+[20:06] provenance, which is a big deal
+[20:08] uh
+[20:09] where things came from.
+[20:11] And it has three core ideas which are
+[20:14] the have that how in provenance you have
+[20:16] entities and you have activities that
+[20:18] generate the entities and then you have
+[20:20] agents, either human or computer-based
+[20:23] that will that validate that.
+[20:26] So that can be quite useful.
+[20:28] So
+[20:30] that's your taxonomy.
+[20:31] What about the ontology part? Ontology
+[20:34] part means
+[20:35] take these terms and define hierarchies.
+[20:38] Hierarchies are huge. Human
+[20:41] human beings, we love hierarchies. We're
+[20:43] always establishing hierarchies.
+[20:45] Companies have hierarchies.
+[20:47] Uh
+[20:48] services have hierarchies. So a person
+[20:51] customer
+[20:52] think think object-oriented. This is
+[20:54] object-oriented kind of stuff with
+[20:56] hierarchies, subclasses.
+[20:59] So a customer is a kind of person and an
+[21:01] elite customer is a kind of customer and
+[21:03] also a kind of person.
+[21:05] So
+[21:08] these are some of the things. And then
+[21:09] you then you define your properties.
+[21:12] So there are some tools available.
+[21:13] Something called RDFS.
+[21:15] So let's say
+[21:16] uh
+[21:18] somebody you're trying to define the
+[21:20] relationship between a customer
+[21:23] and a product. So a customer orders a
+[21:24] product. So you define this relationship
+[21:26] orders. Then with RDFS, you can say and
+[21:29] whenever I see an order
+[21:31] I can infer
+[21:33] that the create that the entity on the
+[21:36] left side is a customer and the entity
+[21:39] on the right side is a product.
+[21:42] With this RDFS, the domain is customer
+[21:45] the range is going to be a product. And
+[21:47] now you're inferencing. You're creating
+[21:49] new sets of
+[21:52] of triples, which is what the basis of
+[21:54] uh
+[21:55] you know, the knowledge graph is. And
+[21:57] this now gives you additional
+[21:59] information that lets you then establish
+[22:02] queries about that.
+[22:06] With a technology called OWL, the the
+[22:09] Web Ontology Language
+[22:11] with your properties, you can say this
+[22:13] is a transitive property
+[22:15] which means if uh
+[22:19] if the if Colorado is in the USA and
+[22:23] Denver is in Colorado, then I can infer
+[22:25] that Denver is in the USA.
+[22:28] The property transfers down.
+[22:30] You can set up inverse property. So,
+[22:32] often we define our relations in in one
+[22:34] way, like
+[22:36] Anna
+[22:38] orders a mug,
+[22:39] but then you can specify if you flip it,
+[22:42] then the property changes to ordered by.
+[22:45] And this lets you have established
+[22:46] queries. Who's everyone
+[22:50] who ordered my
+[22:52] where
+[22:54] ordered by you can you can change your
+[22:56] phrasing.
+[22:57] But your facts
+[22:59] flip both ways. Then you can have
+[23:01] functional properties, which means
+[23:03] there's really only one. And if you have
+[23:05] two terms, then owl:sameAs will merge
+[23:08] them together and two names will refer
+[23:12] to one entity. And there are a number of
+[23:13] things like that that you can do.
+[23:16] Now, what's what's interesting to me
+[23:18] about this is that that a lot of people
+[23:20] don't realize is that the properties you
+[23:22] go back to
+[23:24] you know, the entity relationship
+[23:25] diagrams of of the of the relational
+[23:28] database world,
+[23:30] basically the relation just connected
+[23:33] two things.
+[23:34] In knowledge graphs, the relation or the
+[23:37] relation is itself an entity which can
+[23:40] have its own properties.
+[23:42] So, if I define a property called
+[23:44] orders,
+[23:46] then I can attach to that
+[23:48] the creator. When was this created?
+[23:51] What's the source of this information?
+[23:53] You can get provenance for all your
+[23:56] relations in there.
+[23:58] So, this is
+[24:01] a feature
+[24:02] that you get when you set things up in
+[24:04] this in this in this format.
+[24:08] And then the
+[24:09] the next part is is the knowledge graph,
+[24:11] which is the facts that are in
+[24:14] the system.
+[24:16] Okay. So, I just want to go over the
+[24:17] tools real quickly. So, these are some
+[24:19] of the supporting tools that are
+[24:20] available.
+[24:22] Pydantic
+[24:23] that can help you if the the data is
+[24:25] well formed. Shackle, does the the data
+[24:28] fit the shape?
+[24:29] Sparkle helps you ask, does the claim
+[24:32] true?
+[24:33] Swirl allows you to put rules in there
+[24:35] allowing defining the policy. So I've
+[24:38] got a couple of slides a little more
+[24:39] detail, but basically
+[24:42] these are some of the guardrails that
+[24:43] you can put in. So pedantic will catch
+[24:47] will let you catch validation errors.
+[24:49] You say my uh my refund must have a
+[24:52] field that is defined by a regular
+[24:55] expression.
+[24:56] So if the LLM gives you something that
+[24:59] doesn't match, you can catch that.
+[25:01] Shackle is a guardrail of the shape of
+[25:03] your JSON.
+[25:04] Can check the shape.
+[25:06] Have min counts, max counts.
+[25:10] These enforce your enforce your fields.
+[25:12] Sparkle is the query language for these
+[25:15] these relationships.
+[25:16] And you can
+[25:18] frame questions, ask about ask about the
+[25:20] knowledge base.
+[25:21] And then you can have rules,
+[25:23] logical rules set up, this rule
+[25:25] language. So all these things surround
+[25:28] the ontology. So take advantage of
+[25:32] this uh universe of of terms.
+[25:36] Okay, about running out of time, but
+[25:39] what about policy and governance? There
+[25:41] are other tools. Take a look at ODRL.
+[25:45] Take a look at PROV-O for provenance.
+[25:49] Do a search.
+[25:50] You'll get it all. So I'm going to
+[25:52] conclude here with my teaching
+[25:54] philosophy, carry it forth. Nothing
+[25:56] nothing is a mistake. There's no win and
+[25:59] no fail, only make. This comes from
+[26:01] Sister Corita Kent.
+[26:03] Was made popular by John Cage,
+[26:05] avant-garde musician. So if you want
+[26:07] the Anto Explorer and my site
+[26:10] there you go.
+[26:11] Okay.
+[26:13] Thanks a lot. Go forth and when you have
+[26:15] a hot dog
+[26:16] think ontology.
+[26:28] >> We

@@ -65,6 +65,8 @@ function rec(overrides: Partial<RunRecord> & Pick<RunRecord, "arm" | "suite">): 
     readCalls: 0,
     tools: {},
     warm: false,
+    ownToolCalls: 0,
+    billedTokens: 0,
     ...overrides,
   };
 }
@@ -295,11 +297,12 @@ describe("csv rendering", () => {
     expect(fields[3]).toBe("fact-qa");
     expect(fields[12]).toBe("42, maybe"); // quoted, not split
     expect(fields[23]).toBe("m"); // `model`, no longer the last column
-    expect(fields.slice(24)).toEqual(["0", "", "", "0", "0", "{}", "false"]);
+    expect(fields.slice(24)).toEqual(["0", "", "", "0", "0", "{}", "false", "0", "0"]);
+    expect(fields.slice(-2)).toEqual(["0", "0"]); // ownToolCalls, billedTokens
   });
 
-  it("CSV_FIELDS keeps today's 24 names in order and appends the seven new ones", () => {
-    expect(CSV_FIELDS).toHaveLength(31);
+  it("CSV_FIELDS keeps today's 24 names in order and appends the nine new ones", () => {
+    expect(CSV_FIELDS).toHaveLength(33);
     expect(CSV_FIELDS.slice(0, 24)).toEqual([
       "runId",
       "ts",
@@ -334,6 +337,8 @@ describe("csv rendering", () => {
       "readCalls",
       "tools",
       "warm",
+      "ownToolCalls",
+      "billedTokens",
     ]);
   });
 
@@ -354,10 +359,10 @@ describe("csv rendering", () => {
         }),
       ),
     );
-    expect(row).toHaveLength(31);
-    expect(row.slice(24)).toEqual(["120", "50", String(5 / 12), "2", "2", JSON.stringify(tools), "true"]);
+    expect(row).toHaveLength(33);
+    expect(row.slice(24)).toEqual(["120", "50", String(5 / 12), "2", "2", JSON.stringify(tools), "true", "0", "0"]);
     expect(row[29]).toBe('{"okf_read":{"calls":1,"chars":400,"tokens":100},"read":{"calls":1,"chars":80,"tokens":20}}');
-    // A comma inside a tool name keeps the row at 31 fields: the JSON is quoted.
+    // A comma inside a tool name keeps the row's width: the JSON is quoted.
     const quoted = splitCsvLine(
       runRecordToCsvRow(
         rec({
@@ -367,9 +372,9 @@ describe("csv rendering", () => {
         }),
       ),
     );
-    expect(quoted).toHaveLength(31);
+    expect(quoted).toHaveLength(33);
     expect(quoted[29]).toBe('{"a,b":{"calls":1,"chars":8,"tokens":2}}');
-    expect(quoted.slice(24)).toEqual(["0", "", "", "0", "0", '{"a,b":{"calls":1,"chars":8,"tokens":2}}', "false"]);
+    expect(quoted.slice(24)).toEqual(["0", "", "", "0", "0", '{"a,b":{"calls":1,"chars":8,"tokens":2}}', "false", "0", "0"]);
   });
 
   /** Minimal CSV field splitter honoring double-quote escaping (test-only). */
@@ -588,24 +593,26 @@ describe("renderSummary", () => {
     const lines = md.split("\n");
     expect(lines[6]).toBe("- Runs recorded: 4 (raw data: `raw.jsonl` / `raw.csv` here)");
     expect(lines[7]).toBe("- Regime: cache-cold");
+    expect(lines[8]).toBe("- Prompt: plain — both arms get the same prompt scaffolding, so the okf-god arm must decide to use the tool");
     expect(md).not.toContain("cache-warm");
     expect(lines.find((l) => l.startsWith("| Arm |"))).toBe(
-      "| Arm | Suite | Runs | Completed | Timed out | Accuracy | Input tok | Output tok | CacheRead tok | Total tok | Wall ms (mean) | Content tok | Needed tok | Efficiency | Calls/run |",
+      "| Arm | Suite | Runs | Completed | Timed out | Accuracy | Input tok | Output tok | CacheRead tok | Billed tok | Total tok | Wall ms (mean) | Content tok | Needed tok | Efficiency | Calls/run | Okf/run |",
     );
     expect(lines.find((l) => l.startsWith("| Suite |"))).toBe(
-      "| Suite | Accuracy | Input tok | Output tok | CacheRead tok | Total tok | Wall ms | Content tok | Needed tok | Efficiency | Calls/run |",
+      "| Suite | Accuracy | Input tok | Output tok | CacheRead tok | Billed tok | Total tok | Wall ms | Content tok | Needed tok | Efficiency | Calls/run | Okf/run |",
     );
     // Tokens rounded like the token columns, efficiency at three decimals, calls at two.
     expect(md).toContain("| 100 ± 0 | 50 ± 0 | 0.500 ± 0.000 | 2.00 ± 0.00 |");
     expect(md).toContain("| 60 ± 0 | 50 ± 0 | 0.833 ± 0.000 | 1.00 ± 0.00 |");
     // Delta: okf-god − standard, — when a cell has no value.
-    expect(md).toContain("| fact-qa | +0.000 | +0 | +0 | +0 | +0 | +0 | -40 | +0 | +0.333 | -1.00 |");
+    expect(md).toContain("| fact-qa | +0.000 | +0 | +0 | +0 | +0 | +0 | +0 | -40 | +0 | +0.333 | -1.00 | +0.00 |");
   });
 
   it("names the cache-warm regime in the header and replaces the cold note with the warm one", () => {
     const md = renderSummary({ ...info, warm: true }, twoArmRows());
     const lines = md.split("\n");
     expect(lines[7]).toBe("- Regime: cache-warm");
+    expect(lines[8]).toMatch(/^- Prompt: (plain|guided) — /);
     expect(md).not.toContain("cache-cold");
     expect(md).not.toContain("--no-session` keeps both arms cache-cold");
     const note = lines.find((l) => l.startsWith("- Regime cache-warm"))!;
@@ -628,7 +635,7 @@ describe("renderSummary", () => {
       // Both per-arm rows: content 0, needed —, efficiency —, calls 0.
       expect(md.match(/\| 0 ± 0 \| — \| — \| 0\.00 ± 0\.00 \|/g)).toHaveLength(2);
       // Delta row: content and calls are numbers, needed and efficiency —.
-      expect(md).toContain("| fact-qa | +0.000 | +0 | +0 | +0 | +0 | +0 | +0 | — | — | +0.00 |");
+      expect(md).toContain("| fact-qa | +0.000 | +0 | +0 | +0 | +0 | +0 | +0 | +0 | — | — | +0.00 | +0.00 |");
     }
   });
 

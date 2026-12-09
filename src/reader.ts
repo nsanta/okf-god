@@ -101,6 +101,12 @@ export const VIEW_MAX_CHARS: Readonly<Record<ReadView, number>> = {
   section: 12000,
 };
 
+/**
+ * The cap of `okf { operation: "find" }`, which is not a read view: one answer-sized
+ * budget (about 1500 tokens) shared by the sections it returns.
+ */
+export const FIND_MAX_CHARS = 6000;
+
 /** A usable bound: a finite number > 0. The rule `resolveCap` and `okf_map`'s budget share (`mapCap` in `src/map.ts`). */
 export function isBound(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value > 0;
@@ -112,12 +118,12 @@ export function isBound(value: unknown): value is number {
  * and with both the smaller applies; an invalid value is ignored, and with
  * neither the view's default stands.
  */
-export function resolveCap(view: ReadView, maxChars: unknown, maxTokens: unknown): number {
+export function resolveCap(view: ReadView | "find", maxChars: unknown, maxTokens: unknown): number {
   const caps = [
     isBound(maxChars) ? Math.floor(maxChars) : undefined,
     isBound(maxTokens) ? Math.floor(maxTokens * 4) : undefined,
   ].filter((cap): cap is number => cap !== undefined);
-  return caps.length > 0 ? Math.min(...caps) : VIEW_MAX_CHARS[view];
+  return caps.length > 0 ? Math.min(...caps) : view === "find" ? FIND_MAX_CHARS : VIEW_MAX_CHARS[view];
 }
 
 /**

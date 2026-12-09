@@ -29,6 +29,7 @@ function flavour(docs: DocsFlavour): { spec: FixtureSpec; tasks: TaskSpec[] } {
     "in-force": set.inForce,
     "negative-control": set.negativeControl,
     procedural: set.procedural,
+    hostile: set.hostile,
   };
   return { spec, tasks: ALL_SUITES.flatMap((suite) => bySuite[suite]) };
 }
@@ -180,7 +181,7 @@ describe("buildManifest", () => {
     // Every suite the synthetic fixture builds is present, so the checks above covered each case.
     // (`procedural` belongs to the realistic fixture, lib/realistic.ts.)
     expect(new Set(entriesOf.L.map((entry) => entry.suite))).toEqual(
-      new Set(ALL_SUITES.filter((suite) => suite !== "procedural")),
+      new Set(ALL_SUITES.filter((suite) => suite !== "procedural" && suite !== "hostile")),
     );
   });
 

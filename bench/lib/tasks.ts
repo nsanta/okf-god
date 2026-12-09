@@ -18,6 +18,9 @@
  * - procedural (opt-in, realistic fixture only): a question whose answer is a
  *   step of a procedure (which service to pause, which flag to check first),
  *   written in one runbook sentence.
+ * - hostile (opt-in, realistic fixture only): the same facts asked in words the answering
+ *   document does not use — no title word, no keyword of the fact — so a lexical tool
+ *   (grep, and `okf`'s own tokenizer) has to generalise instead of matching.
  *
  * Every suite shares the same base instructions via the exported constants, so
  * both benchmark arms see byte-identical prompt scaffolding.
@@ -38,7 +41,8 @@ export type Suite =
   | "typed-multihop"
   | "in-force"
   | "negative-control"
-  | "procedural";
+  | "procedural"
+  | "hostile";
 
 /** The suites a plain `bench/run.ts` executes; the typed suites are opt-in via --tasks. */
 export const DEFAULT_SUITES: readonly Suite[] = ["fact-qa", "multi-hop"];
@@ -48,6 +52,7 @@ export const ALL_SUITES: readonly Suite[] = [
   "in-force",
   "negative-control",
   "procedural",
+  "hostile",
 ];
 
 export interface TaskSpec {
@@ -111,6 +116,8 @@ export interface TaskSet {
   negativeControl: TaskSpec[];
   /** Always empty for the synthetic fixture; the realistic fixture (lib/realistic.ts) fills it. */
   procedural: TaskSpec[];
+  /** Always empty for the synthetic fixture; the realistic fixture (lib/realistic.ts) fills it. */
+  hostile: TaskSpec[];
 }
 
 /**
@@ -178,5 +185,5 @@ export function buildTasks(spec: FixtureSpec, opts: { kPerSuite: number }): Task
     gold: NOT_STATED,
   }));
 
-  return { factQa, multiHop, typedMultihop, inForce, negativeControl, procedural: [] };
+  return { factQa, multiHop, typedMultihop, inForce, negativeControl, procedural: [], hostile: [] };
 }

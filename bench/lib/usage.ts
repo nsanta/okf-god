@@ -80,6 +80,7 @@ export interface PiRunStats {
 const READ_TOOLS = new Set(["okf_read", "read"]);
 /** The one okf-god lookup; a result of its `read` operation is a document read, its other operations are not. */
 const OKF_TOOL = "okf";
+const OKF_READ_OPERATIONS: ReadonlySet<string> = new Set(["read", "find"]);
 const OKF_READ_OPERATION = "read";
 
 export function emptyStats(): PiRunStats {
@@ -182,12 +183,17 @@ function rememberToolCalls(calls: Map<string, unknown>, content: unknown): void 
   }
 }
 
-/** Whether an `okf` tool result is a document read: its call's `operation` is `read`. A call that is unknown, or made with another operation, is not. */
+/**
+ * Whether an `okf` tool result is a document read: its call's `operation` is
+ * `read`, or `find` — which returns whole document sections, the same content a
+ * section read returns, one call earlier. A call that is unknown, or made with
+ * another operation, is not a document read.
+ */
 function isOkfRead(toolName: unknown, message: Record<string, unknown>, calls: ReadonlyMap<string, unknown>): boolean {
   if (toolName !== OKF_TOOL) return false;
   const toolCallId = message["toolCallId"];
   const args = typeof toolCallId === "string" ? calls.get(toolCallId) : undefined;
-  return isObject(args) && args["operation"] === OKF_READ_OPERATION;
+  return isObject(args) && OKF_READ_OPERATIONS.has(String(args["operation"]));
 }
 
 /** Same entries with their keys in sorted order. */

@@ -133,10 +133,11 @@ function resolveRecord(spec: FixtureSpec, task: TaskSpec): GoldRecord | null {
       );
       return null;
     }
-    case "procedural": {
+    case "procedural":
+    case "hostile": {
       // The synthetic fixture has no procedural tasks (lib/realistic.ts owns the suite).
       throw new Error(
-        `buildManifest: task ${task.id} is a procedural task, which the synthetic fixture never builds`,
+        `buildManifest: task ${task.id} is a ${task.suite} task, which the synthetic fixture never builds`,
       );
     }
   }

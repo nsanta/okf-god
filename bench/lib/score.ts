@@ -60,14 +60,33 @@ export function normalize(value: string): string {
   return out.trim();
 }
 
-/** Score one run against its task gold via normalized exact match. */
+/** A gold that is a plain number: `24`, `5000`, `0.5`. */
+const NUMERIC_GOLD = /^-?\d+(?:\.\d+)?$/;
+
+/**
+ * Score one run against its task gold via normalized exact match.
+ *
+ * A numeric gold accepts the number with a unit around it — `24 hours`,
+ * `24h`, `about 24` — because "answer with the value" does not mean "answer
+ * with the value and nothing else", and a model that appends the unit the
+ * question asked for ("in hours") is not wrong. The first number in the
+ * normalized answer must equal the gold; any other gold is still exact match,
+ * so a hallucinated unit cannot pass a text answer.
+ */
 export function scoreRun(run: ScoreableRun, task: TaskSpec): ScoreResult {
   const text = typeof run === "string" ? run : run.finalText;
   const { answer, usedFallback } = extractAnswer(text);
   if (answer === null) return { correct: false, extracted: null, usedFallback };
-  return {
-    correct: normalize(answer) === normalize(task.gold),
-    extracted: answer,
-    usedFallback,
-  };
+  const gold = normalize(task.gold);
+  const given = normalize(answer);
+  const correct = NUMERIC_GOLD.test(gold) ? firstNumber(given) === gold : given === gold;
+  return { correct, extracted: answer, usedFallback };
+}
+
+/** The first number in `text`, normalized (`024` → `24`); null when it holds none. */
+function firstNumber(text: string): string | null {
+  const match = /-?\d+(?:\.\d+)?/.exec(text);
+  if (match === null) return null;
+  const value = Number(match[0]);
+  return Number.isFinite(value) ? String(value) : match[0];
 }

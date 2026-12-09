@@ -233,6 +233,12 @@ your reply with a final line exactly of the form: ANSWER: <value>`.
 | r-negative-notification-storage | negative-control | Which database engine does the Notification Service use? If the documentation does not say, answer exactly: not stated. | not stated | — | — |
 | r-negative-risk-rotation | negative-control | How long is the on-call rotation for the Risk team? If the documentation does not say, answer exactly: not stated. | not stated | — | — |
 
+Six more tasks (`hostile`, in `bench/lib/realistic.ts`) ask some of these
+facts in words the answering document never uses — "for how many hours will the
+platform keep attempting delivery", "which storage relation should an engineer
+trust" — with the same golds and gold sentences. They are the same facts on
+purpose: the pair (direct, hostile) separates *retrieval* from *wording*.
+
 Near-miss distractors that **must** exist elsewhere (so retrieval, not guessing, wins):
 the payout orchestrator retries failed bank transfers for up to 72 hours
 (`services/payout-orchestrator.md`); the gateway's p99 is 400 ms and fraud

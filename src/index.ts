@@ -8,6 +8,7 @@
  * after session_start, never in the factory body.
  */
 import { mkdir, stat, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type {
   ExtensionAPI,
@@ -15,6 +16,7 @@ import type {
   SessionStartEvent,
   ToolCallEvent,
   ToolResultEvent,
+  ToolResultEventResult,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { extractCatalogPaths } from "./bash-paths.ts";
@@ -76,8 +78,9 @@ import {
 } from "./scaffold.ts";
 import { isCurrent, replacementFor } from "./policy.ts";
 import { configExclude, loadConfig, resolveRoots, type OkfConfig } from "./roots.ts";
+import { parseFrontmatter } from "./frontmatter.ts";
 import { resolveCatalogEntry, OKF_SEARCH_CALL } from "./resolve.ts";
-import { searchEntries, tokenize, type SectionMap } from "./search.ts";
+import { bestSectionFor, searchEntries, tokenize, type SectionMap } from "./search.ts";
 import {
   impact,
   MAX_DEPTH,
@@ -314,63 +317,131 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     return "error" in byName ? byPath.error : byName;
   }
 
+  /**
+   * `okf { operation: "find" }`: the section that answers a question, in one call.
+   *
+   * The search and the read it would otherwise take are two turns, and every turn
+   * re-sends the whole context: this gathers each match's best section through the
+   * same lazy index, then returns at most `FIND_LIMIT` of them, whole sections
+   * only, inside one budget (1500 tokens by default, so about 6000 characters).
+   * Nothing is written and the text is booked in the ledger like any read.
+   */
+  async function findView(params: FindParams, ctx: ExtensionContext, hints: LookupHints): Promise<TextResult> {
+    try {
+      const query = typeof params.query === "string" ? params.query.trim() : "";
+      if (query.length === 0) {
+        const error = `${hints.find} needs a query.`;
+        return textResult(error, { error });
+      }
+      const state = await ensureCatalog();
+      const pool = params.current ? state.entries.filter(isCurrent) : state.entries;
+      const matches = searchEntries(pool, query, {
+        kind: params.kind,
+        sections: await poolSections(pool, query, params.kind),
+      });
+      const withSections = matches.filter((match) => match.section !== undefined).slice(0, FIND_LIMIT);
+      if (withSections.length === 0) {
+        const text =
+          matches.length === 0
+            ? `No OKF resource matches "${query}".`
+            : `No section of ${matches.length === 1 ? "the match" : `the ${matches.length} matches`} holds "${query}"; ${hints.search} names them.`;
+        return textResult(text, { results: [] });
+      }
+      const cap = resolveCap("find", params.maxChars, params.maxTokens);
+      const perItem = Math.max(400, Math.floor(cap / withSections.length));
+      const blocks: string[] = [];
+      const results: Array<Record<string, unknown>> = [];
+      const usages: Array<{ entry: CatalogEntry; text: string; rawChars: number }> = [];
+      let truncated = false;
+      for (const match of withSections) {
+        const index = await sectionIndexes.get(match.entry);
+        const slice = cutSection(sliceSection(index, match.section!), match.section!, perItem);
+        truncated = truncated || slice.truncated;
+        blocks.push(
+          `${displayPath(match.entry.path, cwd)} · ${match.entry.kind}/${match.entry.name} · ${match.entry.status ?? "stable"} · score ${match.score.toFixed(1)}\n` +
+            `${sectionRange(match.section!)}\n\n${slice.text}`,
+        );
+        results.push({
+          kind: match.entry.kind,
+          name: match.entry.name,
+          path: match.entry.path,
+          section: match.section!.label,
+        });
+        // An empty index books nothing, as a section read of one does.
+        if (index.rawChars !== undefined) {
+          usages.push({ entry: match.entry, text: slice.text, rawChars: index.rawChars });
+        }
+      }
+      const header = `OKF find "${query}" — ${withSections.length} section${withSections.length === 1 ? "" : "s"}${matches.length > withSections.length ? ` of ${matches.length} match${matches.length === 1 ? "" : "es"}` : ""}:`;
+      const text = [header, ...blocks].join("\n\n");
+      recordUsage(
+        usages.map((usage) => readUsage(usage.entry, usage.text, usage.rawChars)),
+        ctx,
+      );
+      return textResult(text, { results, truncated });
+    } catch (error) {
+      warn(ctx, error);
+      return textResult(
+        `${hints.find} failed: ${error instanceof Error ? error.message : String(error)}`,
+        { error: String(error) },
+      );
+    }
+  }
+
   pi.registerTool({
     name: "okf",
     label: "OKF",
     description:
-      "The OKF catalog in one tool: search ranks it by keyword; read loads a resource by path or name with its frontmatter summary " +
-      "and links, then the view's text, ending with a report of what was left out and the okf calls that get it; list tabulates it. " +
-      "Each operation reads only its own parameters.",
-    promptSnippet: "Search, read and list OKF resources",
-    promptGuidelines: ['okf { operation: "search" } to discover, okf { operation: "read" } to load.'],
+      "The OKF bundle: use it instead of grep and whole-file reads. find answers a question with the section that holds it (one call); " +
+      "search ranks the catalog; read loads a resource by path or name with its summary and links, then the view's text and a report of " +
+      "what was left out; list tabulates it. Each operation reads only its own parameters.",
+    promptSnippet: "The OKF bundle: find a section, search, read, list",
+    promptGuidelines: [
+      'okf { operation: "find", query } answers a question about these docs in one call; okf { operation: "search" } to discover, okf { operation: "read" } to load.',
+    ],
     parameters: Type.Object({
-      operation: Type.Union([Type.Literal("search"), Type.Literal("read"), Type.Literal("list")], {
-        description:
-          "search: query, kind, current, scope; read: path, name, view, section, maxChars, maxTokens, links; list: kind",
-      }),
-      query: Type.Optional(Type.String()),
-      kind: Type.Optional(kindSchema),
-      current: Type.Optional(
-        Type.Boolean({ description: "Leaves out deprecated and unknown statuses" }),
+      operation: Type.Union(
+        [Type.Literal("find"), Type.Literal("search"), Type.Literal("read"), Type.Literal("list")],
+        { description: 'find, search, read or list; each reads only its own parameters' },
       ),
+      query: Type.Optional(
+        Type.String({ description: 'find/search: the question or keywords; read: picks the answering section' }),
+      ),
+      kind: Type.Optional(kindSchema),
+      current: Type.Optional(Type.Boolean({ description: "Leaves out deprecated and unknown statuses" })),
       scope: Type.Optional(
         Type.Union([Type.Literal("frontmatter"), Type.Literal("body")], {
-          description:
-            "frontmatter (default): catalog fields only; body: also matches section headings and first sentences, and names the best section with its lines",
+          description: "search: frontmatter (default) or body (also headings and first sentences)",
         }),
       ),
       path: Type.Optional(Type.String()),
       name: Type.Optional(Type.String({ description: "Unique resource name, alternative to path" })),
       maxChars: Type.Optional(
-        Type.Number({ description: "Characters (default: 20000 full/outline/skeleton, 6000 auto, 12000 section)" }),
+        Type.Number({ description: "Characters (default 6000-20000, by view)" }),
       ),
       maxTokens: Type.Optional(
-        Type.Number({ description: "Budget in tokens (characters ÷ 4); the smaller of it and maxChars applies" }),
+        Type.Number({ description: "Budget in tokens (chars/4); smaller of it and maxChars" }),
       ),
-      links: Type.Optional(Type.Boolean({ description: "Include the Links: line" })),
+      links: Type.Optional(Type.Boolean({ description: "Links: line (default: no on a section read)" })),
       view: Type.Optional(
         Type.Union(
           [Type.Literal("auto"), Type.Literal("full"), Type.Literal("outline"), Type.Literal("skeleton"), Type.Literal("section")],
-          {
-            description:
-              "auto (default): outline plus the opening text; full: whole text; outline: one line per section; skeleton: headings, first sentences and list heads; section: one section's slice",
-          },
+          { description: "auto (default): outline and opening text; full; outline; skeleton; section" },
         ),
       ),
       section: Type.Optional(
-        Type.String({
-          description: "Heading path (\"Usage > Options\") or a heading text unique in the document; selects the section view",
-        }),
+        Type.String({ description: 'Heading path ("Usage > Options") or a unique heading text' }),
       ),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       // A direct call carries no schema validation: the operation is read loosely, and
-      // the three dispatch errors are answered before any scan.
+      // the dispatch errors are answered before any scan.
       const { operation } = params as { operation?: unknown };
       if (operation === undefined) {
-        const error = 'okf needs an operation: "search", "read" or "list".';
+        const error = 'okf needs an operation: "find", "search", "read" or "list".';
         return textResult(error, { error });
       }
+      if (operation === "find") return findView(params as FindParams, ctx, OKF_HINTS);
       if (operation === "search") {
         if (params.query === undefined) {
           const error = 'okf { operation: "search" } needs a query.';
@@ -380,10 +451,17 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
       }
       if (operation === "read") return readView(params, ctx, OKF_HINTS);
       if (operation === "list") return listView(params, ctx, OKF_HINTS);
-      const error = `Unknown operation "${String(operation)}" for okf: use "search", "read" or "list".`;
+      const error = `Unknown operation "${String(operation)}" for okf: use "find", "search", "read" or "list".`;
       return textResult(error, { error });
     },
   });
+
+  /** The config-resolved doc roots, for the adoption hints (no catalog scan). */
+  let docRootsMemo: string[] | undefined;
+  /** True once the session has called `okf`: the adoption hint is for a session that has not. */
+  let okfUsedThisSession = false;
+  /** True once the one-time note after a native read or grep has been appended. */
+  let okfHintedThisSession = false;
 
   /** `okf_search` and `okf { operation: "search" }`: one search; the error names the calling tool's call. */
   async function searchView(params: SearchParams, ctx: ExtensionContext, hints: LookupHints): Promise<TextResult> {
@@ -467,8 +545,10 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
       }
       const entry = resolved;
       const cap = resolveCap(view, params.maxChars, params.maxTokens);
-      // links: false omits the Links: line, so the graph is not requested at all.
-      const withLinks = params.links !== false;
+      // links: false omits the Links: line, so the graph is not requested at all. A
+      // section read is one section of one document: the line is noise there, and a
+      // caller that wants it asks for it.
+      const withLinks = params.links ?? view !== "section";
 
       if (view === "full") {
         const [read, graph, state] = await Promise.all([
@@ -499,11 +579,18 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
       // auto, outline, skeleton and section views: the lazy section index, one read per (re)build. Each
       // books the text it returns against the whole file, as the full view does.
       const index = await sectionIndexes.get(entry);
-      if (view === "section") {
-        const found = findSection(index.sections, params.section);
+      if (view === "section" || (view === "auto" && params.section === undefined && isQuery(params.query))) {
+        // A `query` on a read picks the section that answers it, so locating and
+        // reading one section stay one call instead of two turns.
+        const wanted = view === "section" ? params.section : undefined;
+        const found = isQuery(params.query) && wanted === undefined
+          ? bestSectionOf(index.sections, params.query!)
+          : findSection(index.sections, wanted);
         if (found.status !== "found") {
           // A miss carries the outline so the model self-corrects in one call; no usage.
-          const error = sectionMiss(entry, params.section, found);
+          const error = isQuery(params.query) && wanted === undefined
+            ? `No section of ${displayPath(entry.path, cwd)} matches "${params.query}". Outline:`
+            : sectionMiss(entry, params.section, found);
           return textResult([error, "Outline:", ...outlineLines(index.sections).lines].join("\n"), { error });
         }
         const slice = cutSection(sliceSection(index, found.section), found.section, cap);
@@ -1705,12 +1792,121 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     }
   }
 
-  // Two steps, each with its own guard and at most one notification: the ledger
-  // runs before the handler's first await, as it always did; the write-time
-  // check follows, so pi's awaited handler settles after its notification.
+  /**
+   * The first agent start of a session, when the session has not used `okf` yet: one line telling the
+   * model the workspace is a cataloged bundle and which call answers a question in one turn. Adoption
+   * is the whole point of the tool — a session that greps instead of calling it pays the declarations
+   * and gets none of the behaviour (measured: 0 of 51 benchmark runs used it) — so the line is a
+   * message, `display: false`, sent once per session and only while a `doc` concept exists.
+   */
+  async function okfHint(): Promise<string | undefined> {
+    if (okfUsedThisSession) return undefined;
+    try {
+      // No catalog scan here: the roots that exist are enough to know the workspace is a bundle,
+      // and a session that never needs a doc should not pay for one.
+      const roots = (await docRoots()).filter((root) => existsSync(root));
+      if (roots.length === 0) return undefined;
+      const named = roots.map((root) => displayPath(root, cwd)).join(", ");
+      return (
+        `This workspace is an OKF documentation bundle (${named}). ` +
+        'To answer a question about it, call okf { operation: "find", query: "<the question>" } once — it returns the section that holds the answer; ' +
+        'okf { operation: "read", path, query } does the same for one document. Prefer these to grep and whole-file reads.'
+      );
+    } catch {
+      return undefined;
+    }
+  }
+
+  pi.on("before_agent_start", async () => {
+    const hint = await okfHint();
+    if (hint === undefined) return;
+    return { message: { customType: "okf-god:hint", content: hint, display: false } };
+  });
+
+  /** The doc roots, for the adoption hints: config-resolved once, without scanning the catalog. */
+  async function docRoots(): Promise<string[]> {
+    if (docRootsMemo === undefined) {
+      try {
+        docRootsMemo = resolveRoots(cwd, await loadConfig(cwd)).doc;
+      } catch {
+        docRootsMemo = resolveRoots(cwd).doc;
+      }
+    }
+    return docRootsMemo;
+  }
+
+  /** Whether `file` sits under a documentation root (the one cheap test the hints share). */
+  function isUnderDocRoot(file: string, roots: readonly string[]): boolean {
+    return roots.some((root) => file === root || file.startsWith(`${root}${sep}`));
+  }
+
+  /**
+   * The adoption hint after a native read: pi's `read` returned a cataloged concept, so the next
+   * question about it can be answered with one section instead of the whole file. Textual on
+   * purpose — a doc root and a `type:` in the result, no catalog scan — so a session that only
+   * reads pays nothing for the note beyond the line itself. Fires at most once per session.
+   */
+  async function hintAfterRead(event: ToolResultEvent): Promise<string | undefined> {
+    if (okfHintedThisSession) return undefined;
+    if (event.toolName !== "read" || event.isError) return undefined;
+    const pathValue = readPathFrom((event.input ?? {}) as Record<string, unknown>);
+    if (!pathValue) return undefined;
+    const file = resolveMaybeRelative(pathValue);
+    if (!file.toLowerCase().endsWith(".md")) return undefined;
+    if (!isUnderDocRoot(file, await docRoots())) return undefined;
+    const text = toolResultText(event);
+    if (text.includes("okf { operation:")) return undefined;
+    const parsed = parseFrontmatter(text);
+    const type = parsed.ok ? parsed.data["type"] : undefined;
+    if (typeof type !== "string" || type.trim().length === 0) return undefined;
+    const headings = outlineHeadings(text);
+    const named = headings.length > 0 ? ` Its sections: ${headings.map((h) => `"${h}"`).join(", ")}.` : "";
+    okfHintedThisSession = true;
+    return (
+      `\n\nnote: ${displayPath(file, cwd)} is a cataloged ${type.trim()} concept, and you just read ${text.length} characters of it.${named} ` +
+      `One section at a time: okf { operation: "read", path: ${JSON.stringify(displayPath(file, cwd))}, section: "<heading>" }; ` +
+      'the section that answers a question, in one call: okf { operation: "find", query: "<the question>" }.'
+    );
+  }
+
+  /**
+   * The same hint after a grep-style `bash` call whose output names cataloged docs: the model went
+   * looking through files, so the one-call route is worth naming once. Textual too, no scan.
+   */
+  async function hintAfterGrep(event: ToolResultEvent): Promise<string | undefined> {
+    if (okfHintedThisSession) return undefined;
+    if (event.toolName !== "bash" || event.isError) return undefined;
+    const input = (event.input ?? {}) as Record<string, unknown>;
+    const command = typeof input["command"] === "string" ? (input["command"] as string) : "";
+    if (!/\b(rg|grep|ag|ack)\b/.test(command)) return undefined;
+    const text = toolResultText(event);
+    if (text.includes("okf { operation:")) return undefined;
+    const roots = await docRoots();
+    const hit = roots.some((root) => text.includes(displayPath(root, cwd)) || text.includes(root));
+    if (!hit) return undefined;
+    okfHintedThisSession = true;
+    const term = command.match(/["']([^"']{2,60})["']/)?.[1] ?? "<the question>";
+    return (
+      `\n\nnote: those files are cataloged concepts in this bundle. okf { operation: "find", query: ${JSON.stringify(term)} } returns the section that answers a question ` +
+      "about them in one call, instead of the matching lines."
+    );
+  }
+
+  // Three steps, each with its own guard: the ledger runs before the handler's first
+  // await, as it always did; the write-time check follows, so pi's awaited handler
+  // settles after its notification; the adoption hints come last and never change a result
+  // that already mentions `okf` (a re-read of the note is not a new discovery).
   pi.on("tool_result", (event: ToolResultEvent, ctx) => {
     bookPendingRead(event, ctx);
-    return checkAfterWrite(event, ctx);
+    if (event.toolName === "okf") okfUsedThisSession = true;
+    return checkAfterWrite(event, ctx).then(async (written) => {
+      const note = (await hintAfterRead(event)) ?? (await hintAfterGrep(event));
+      if (note === undefined) return written;
+      const result: ToolResultEventResult = written ?? {};
+      const content =
+        result.content ?? (event.content as NonNullable<ToolResultEventResult["content"]>);
+      return { ...result, content: [...content, { type: "text" as const, text: note }] };
+    });
   });
 
   function resolveMaybeRelative(pathValue: string): string {
@@ -1730,6 +1926,26 @@ function readPathFrom(input: Record<string, unknown>): string | undefined {
     if (typeof value === "string" && value.trim().length > 0) return value.trim();
   }
   return undefined;
+}
+
+/** The text blocks of a tool result, joined: what the model saw. */
+function toolResultText(event: ToolResultEvent): string {
+  const content = (event.content ?? []) as Array<{ type?: string; text?: string }>;
+  return content
+    .filter((block) => block.type === "text" && typeof block.text === "string")
+    .map((block) => block.text as string)
+    .join("\n");
+}
+
+/** Up to three ATX headings of a result's text, as the one-line adoption note names them. */
+function outlineHeadings(text: string): string[] {
+  const out: string[] = [];
+  for (const line of text.split("\n")) {
+    const match = /^#{2,3} (.+)$/.exec(line);
+    if (match) out.push(match[1]!.trim());
+    if (out.length === 3) break;
+  }
+  return out;
 }
 
 /** The path as shown to the user: relative to the working directory while that stays inside it, else absolute. */
@@ -1818,6 +2034,31 @@ interface ReadParams {
   links?: boolean;
   view?: string;
   section?: string;
+  /** Chooses the section that answers it, when no `section` is given. */
+  query?: string;
+}
+
+/** What `okf { operation: "find" }` reads: a question, a kind filter and the budget. */
+interface FindParams {
+  query?: string;
+  kind?: CatalogKind;
+  current?: boolean;
+  maxChars?: number;
+  maxTokens?: number;
+}
+
+/** `find`'s limit: the few sections worth showing for one question. */
+const FIND_LIMIT = 3;
+
+/** A non-empty query string. */
+function isQuery(value: string | undefined): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+/** The section of `sections` that best matches `query`, as a found lookup. */
+function bestSectionOf(sections: readonly Section[], query: string): SectionLookup {
+  const best = bestSectionFor(sections, query);
+  return best === undefined ? { status: "unknown" } : { status: "found", section: best };
 }
 
 interface ListParams {
@@ -1837,6 +2078,8 @@ interface LookupHints {
   readonly search: string;
   /** The list call, as its `… failed:` prefix names it. */
   readonly list: string;
+  /** The call that answers a question with one section, as `find`'s errors name it. */
+  readonly find: string;
   /** The call that reads one section, in a report's first line. */
   sectionRead(label: string): string;
   /** The call that reads the whole document, in a report's closing line. */
@@ -1848,6 +2091,7 @@ const HIDDEN_HINTS: LookupHints = {
   read: "okf_read",
   search: "okf_search",
   list: "okf_list",
+  find: "okf_search",
   sectionRead: (label) => `okf_read { section: "${label}" }`,
   wholeRead: () => `okf_read with view: "full"`,
 };
@@ -1857,6 +2101,7 @@ const OKF_HINTS: LookupHints = {
   read: 'okf { operation: "read" }',
   search: OKF_SEARCH_CALL,
   list: 'okf { operation: "list" }',
+  find: 'okf { operation: "find" }',
   sectionRead: (label) => `okf { operation: "read", section: "${label}" }`,
   wholeRead: () => 'okf { operation: "read", view: "full" }',
 };
