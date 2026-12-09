@@ -113,26 +113,42 @@ rate — the comparison `summary.md`'s arm × suite cells cannot make.
 
 #### A measured baseline
 
-`bench/results/realistic-1` — 17 tasks × 3 reps × 2 arms, `nan/glm5.3-flash`,
-thinking off, cache-cold. Medians per suite (okf-god vs standard):
+Three runs on the realistic fixture (`bench/results/realistic-2`,
+`realistic-guided`, `realistic-deepseek`), all cache-cold and plain unless
+noted. `bench/analyze.ts` pairs the arms task by task, which is the figure to
+quote: medians of the per-task deltas, with a sign test.
 
-| Suite | Total tok | Wall | Correct | Content tok | Tool calls |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| fact-qa | 13.1k vs 11.8k (+11%) | 12.4s vs 16.1s (−23%) | 18/18 vs 17/18 | 617 vs 2173 | 3 vs 4 |
-| multi-hop | 15.0k vs 12.4k (+21%) | 11.9s vs 12.5s (−5%) | 11/12 vs 9/12 | 2991 vs 3425 | 3 vs 3 |
-| procedural | 9.1k vs 8.7k (+5%) | 8.4s vs 9.1s (−8%) | 9/9 vs 9/9 | 1482 vs 1482 | 3 vs 3 |
-| in-force | 19.2k vs 18.0k (+7%) | 20.5s vs 18.3s (+12%) | 6/6 vs 6/6 | 839 vs 1677 | 5.5 vs 5 |
-| negative-control | 39.5k vs 37.1k (+6%) | 28.3s vs 27.4s (+3%) | 6/6 vs 6/6 | 1836 vs 1684 | 7.5 vs 7 |
-| all | 14.4k vs 12.0k median | 12.1s vs 14.5s median | 50/51 vs 47/51 | | |
+| Run | Model | Reps | Tasks | Adopted | Median Δ tok | Median Δ billed | Median Δ wall | Correct |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| plain | `nan/glm5.3-flash` | 4 | 23 | 23/23 | **−31.8%** | −15.2% | **−21.7%** (p=0.011) | 86/92 vs 86/92 |
+| guided | `nan/glm5.3-flash` | 4 | 23 | 23/23 | −32.5% | −6.5% | −25.2% | 88/92 |
+| plain | `nan/deepseek-v4-flash` | 2 | 15 | 15/15 | **−30.4%** | **−41.3%** | −5.4% | 29/30 vs 28/30 |
 
-Read honestly: at this bundle's size a plain `read`/`grep` is already competent, so
-okf-god wins the reading budget (content tokens 29–72% lower on the questions
-whose answer is one section) and the wall clock on those same questions, but
-pays it back in its tool declarations and extra round-trips, ending ~10–20%
-higher on total tokens; the clearest gain is correctness on `multi-hop` (11/12
-vs 9/12) and the clearest regressions are the questions that need several reads
-(`in-force`, `negative-control`). Single run, 3 reps, one model: indicative, not
-conclusive. Re-run with `--reps 6` (or a larger bundle) before quoting it.
+Per suite on the plain glm run (median total tokens, okf-god vs standard):
+fact-qa −48%, multi-hop −47%, in-force −47%, hostile −26%, negative-control
+−3%, procedural +4%; wall clock −42%, −33%, −41%, −1%, −1%, +4% in the same
+order. Accuracy is level overall; the only suite where okf-god is clearly
+behind is `hostile` (18/24 vs 19/24), the paraphrase suite, where a token-match
+search has the least to work with.
+
+Read honestly:
+
+- **Adoption is the whole story.** The run before the hints
+  (`bench/results/realistic-1`) measured **0 okf calls in 51 runs**, and its
+  arm was +22% tokens for no behaviour at all. With the hints the same fixture
+  adopts in every run and the vector flips; nothing about the retrieval changed
+  in between except `find` and the two notes.
+- **Billed tokens are the fairer figure and the less flattering one.** Raw
+  `Total tok` charges a cached prefix re-read at par, so it favours the arm with
+  more, shorter turns; `Billed tok` weighs `cacheRead` at a tenth. okf-god is
+  clearly better on billed tokens against deepseek (−41%) and only −15% against
+  glm on paired medians, while on renamed unit-free tasks (`procedural`) the two
+  arms tie.
+- **Guided and plain land in the same place** (all adopted, similar tokens), so
+  what the hints bought was the decision, not the mechanics: capability was
+  never the gap.
+- One run per cell is noise at this N. The per-task spread is 5–80k tokens for
+  the same question, so quote the paired medians, not the arm × suite means.
 
 ### Manifest
 
