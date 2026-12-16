@@ -13,33 +13,48 @@ export function splitlines(text: string): string[] {
   return text.split(/\r\n|\n|\r|\v|\f|\x1c|\x1d|\x1e|\x85|\u2028|\u2029/);
 }
 
-/** Python's fnmatch.fnmatch: `*` matches anything including `/`, `?` one character, `[seq]`/`[!seq]` classes. */
+/** Python's fnmatch.fnmatch: `*` matches anything including `/`, `?` one character, `[seq]`/`[!seq]` classes and ranges. */
 export function fnmatch(path: string, pattern: string): boolean {
-  let source = "^";
-  for (let index = 0; index < pattern.length; index++) {
-    const char = pattern[index]!;
-    if (char === "*") {
-      source += ".*";
-    } else if (char === "?") {
-      source += ".";
-    } else if (char === "[") {
-      let end = index + 1;
-      if (pattern[end] === "!") end++;
-      if (pattern[end] === "]") end++;
-      while (end < pattern.length && pattern[end] !== "]") end++;
-      if (end >= pattern.length) {
-        source += "\\[";
-      } else {
-        let body = pattern.slice(index + 1, end);
-        if (body.startsWith("!")) body = `^${body.slice(1)}`;
-        source += `[${body.replace(/\\/g, "\\\\")}]`;
-        index = end;
+  let re = "";
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i]!;
+    if (c === "*") re += ".*";
+    else if (c === "?") re += ".";
+    else if (c !== "[") re += c.replace(/([.+^${}()|[\]\\])/g, "\\$1");
+    else {
+      // The class ends at the next `]`, past a leading `!` and a `]` in first place; unclosed, `[` is a literal.
+      let j = i + 1;
+      if (pattern[j] === "!") j++;
+      if (pattern[j] === "]") j++;
+      j = pattern.indexOf("]", j);
+      if (j < 0) {
+        re += "\\[";
+        continue;
       }
-    } else {
-      source += char.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      // Inside a class only the `-` between two members, neither a `-`, is more than a member: a range.
+      const body = pattern.slice(i + 1, j);
+      const first = body.startsWith("!") ? 1 : 0;
+      let set = first ? "^" : "";
+      for (let k = first; k < body.length; k++) {
+        const m = body[k]!;
+        set +=
+          m === "-" &&
+          k > first &&
+          k < body.length - 1 &&
+          body[k - 1] !== "-" &&
+          body[k + 1] !== "-"
+            ? "-"
+            : m.replace(/[\\^[\]-]/g, "\\$&");
+      }
+      re += `[${set}]`;
+      i = j;
     }
   }
-  return new RegExp(`${source}$`).test(path);
+  try {
+    return new RegExp(`^${re}$`).test(path);
+  } catch {
+    return path === pattern;
+  }
 }
 
 /** Print `<scope>: <message>` to stderr and exit with `code`. */

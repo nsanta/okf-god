@@ -16,7 +16,7 @@ npm ci --prefer-offline --no-audit --no-fund --ignore-scripts
 npm run typecheck
 npm run lint
 npm run format:check
-npm test
+npm run test:coverage
 
 # The benchmark harness (bench/) keeps its own vitest config and tsconfig so the
 # root project files stay untouched (bench/README.md, "Commands").

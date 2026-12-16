@@ -36,6 +36,7 @@ function job(args: string[]): string {
 function main(argv: string[]): void {
   if (argv.length !== 1) die("usage: route <job-id>");
   const jobId = argv[0];
+  if (jobId === undefined) die("usage: route <job-id>");
   job(["sync", jobId]);
   const jobJson = JSON.parse(readFileSync(join(FACTORY, "jobs", jobId, "job.json"), "utf8"));
   const intake = jobJson.intake ?? die(`${jobId} has no intake.md`);

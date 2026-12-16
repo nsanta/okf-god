@@ -61,7 +61,8 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, relative, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
-import { fail, runCapture, splitlines } from "./lib.ts";
+import { closest } from "./difflib.ts";
+import { fail, fnmatch, runCapture, splitlines } from "./lib.ts";
 
 const REPO = resolvePath(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const FACTORY = join(REPO, "factory");
@@ -129,7 +130,7 @@ const GH_TIMEOUT = 20;
 const REPORT_STAGES = ["needs-human", "merged", "rejected"];
 const REPORT_NEEDLE = "Forge the HTML report"; // the forger's prompt, right after the job's header
 const CONTRACT_RE = /<!-- contract:artifact-forger v(\d+) -->/;
-const STARTER = ["<!-- GENRE:DASHBOARD STARTER -->", "<!-- /GENRE:DASHBOARD STARTER -->"];
+const STARTER = ["<!-- GENRE:DASHBOARD STARTER -->", "<!-- /GENRE:DASHBOARD STARTER -->"] as const;
 const KIT = "<!-- GENRE:DOCUMENT KIT -->";
 const UNUSED_CDNS = [
   '<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>',
@@ -386,13 +387,13 @@ function resolve(arg: string): Job {
   if (/^\d+$/.test(arg)) {
     const matches = allJobs().filter((j) => j.issue === Number(arg));
     if (!matches.length) die(`no job for issue #${arg}`);
-    return matches[0];
+    return matches[0]!;
   }
   return load(arg);
 }
 
 function firstLine(path: string): string | null {
-  return existsSync(path) ? readFileSync(path, "utf8").split("\n")[0].trim() : null;
+  return existsSync(path) ? readFileSync(path, "utf8").split("\n")[0]!.trim() : null;
 }
 
 /** KEY: value lines at the top of an agent's file, up to the first blank line. */
@@ -413,7 +414,7 @@ function section(path: string, heading: string): string | null {
   const m = new RegExp(`^## ${escapeRe(heading)}\\n([\\s\\S]*?)(?=^## |(?![\\s\\S]))`, "m").exec(
     readFileSync(path, "utf8"),
   );
-  return m ? m[1].trim() : null;
+  return m ? m[1]!.trim() : null;
 }
 
 function roundDir(job: Job, n: number | null = null): string {
@@ -517,7 +518,7 @@ function issueSection(body: string, heading: string): string | null {
     `^ {0,3}## ${escapeRe(heading)}(?:[ \\t]+#+)?[ \\t]*(?:\\r?\\n|(?![\\s\\S]))([\\s\\S]*?)(?=^ {0,3}## |(?![\\s\\S]))`,
     "im",
   ).exec(body);
-  return m ? m[1] : null;
+  return m ? m[1]! : null;
 }
 
 /** The text after the box of a task-list item line (`- [ ] text`, `- [x]`; any of `-`, `*`, `+`), or null. */
@@ -552,11 +553,12 @@ function issueProblems(issue: any): string[] {
       .map(task)
       .filter((t): t is string => t !== null);
     const shaped = items.map((t) => /^Phase (\d+) — (.+)$/.exec(t));
-    if (!items.length || shaped.some((m) => m === null || !m[2].trim())) {
+    if (!items.length || shaped.some((m) => m === null || !m[2]!.trim())) {
       problems.push("## Phases isn't a list of `- [ ] Phase N — title` lines");
     } else {
       const ns = shaped.map((m) => Number(m![1]));
-      if ((ns[0] !== 0 && ns[0] !== 1) || ns.some((n, i) => i > 0 && n !== ns[i - 1] + 1)) {
+      const firstNs = ns[0];
+      if ((firstNs !== 0 && firstNs !== 1) || ns.some((n, i) => i > 0 && n !== ns[i - 1]! + 1)) {
         problems.push(`## Phases isn't numbered consecutively from 0 or 1: found ${ns.join(", ")}`);
       }
     }
@@ -694,7 +696,7 @@ function surfaceOff(surface: string): boolean {
 /** The surface a reviewer step belongs to (`ux` and `ui` → `ui`), or null for a step that isn't one. */
 function stepSurface(step: string): string | null {
   const path = settingPath(step);
-  return path !== null && path[0] === "surface_reviewers" ? path[1] : null;
+  return path !== null && path[0] === "surface_reviewers" ? (path[1] ?? null) : null;
 }
 
 /** A step with no setting because the project turned its surface off: absent by design. */
@@ -800,98 +802,6 @@ function liveModels(search: string | null = null): [string[] | null, string | nu
   return [rows.sort(), null];
 }
 
-// ---- difflib, ported: SequenceMatcher and get_close_matches ----------------
-
-/** Python's difflib.SequenceMatcher without autojunk (the inputs are short ids), enough for ratio(). */
-class SequenceMatcher {
-  private a: string;
-  private b: string;
-  private b2j: Map<string, number[]>;
-
-  constructor(a: string, b: string) {
-    this.a = a;
-    this.b = b;
-    this.b2j = new Map();
-    for (const [j, ch] of [...b].entries()) {
-      const list = this.b2j.get(ch);
-      if (list) list.push(j);
-      else this.b2j.set(ch, [j]);
-    }
-  }
-
-  findLongestMatch(alo: number, ahi: number, blo: number, bhi: number): [number, number, number] {
-    let bestI = alo,
-      bestJ = blo,
-      bestSize = 0;
-    let j2len = new Map<number, number>();
-    for (let i = alo; i < ahi; i++) {
-      const newj2len = new Map<number, number>();
-      for (const j of this.b2j.get([...this.a][i] ?? "") ?? []) {
-        if (j < blo) continue;
-        if (j >= bhi) break;
-        const k = (j2len.get(j - 1) ?? 0) + 1;
-        newj2len.set(j, k);
-        if (k > bestSize) {
-          bestI = i - k + 1;
-          bestJ = j - k + 1;
-          bestSize = k;
-        }
-      }
-      j2len = newj2len;
-    }
-    return [bestI, bestJ, bestSize];
-  }
-
-  matchingBlocks(): Array<[number, number, number]> {
-    const queue: Array<[number, number, number, number]> = [[0, this.a.length, 0, this.b.length]];
-    const blocks: Array<[number, number, number]> = [];
-    while (queue.length) {
-      const [alo, ahi, blo, bhi] = queue.pop()!;
-      const [i, j, k] = this.findLongestMatch(alo, ahi, blo, bhi);
-      if (k) {
-        blocks.push([i, j, k]);
-        if (alo < i && blo < j) queue.push([alo, i, blo, j]);
-        if (i + k < ahi && j + k < bhi) queue.push([i + k, ahi, j + k, bhi]);
-      }
-    }
-    blocks.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
-    blocks.push([this.a.length, this.b.length, 0]);
-    return blocks;
-  }
-
-  ratio(): number {
-    const [la, lb] = [[...this.a].length, [...this.b].length];
-    const matches = this.matchingBlocks().reduce((sum, [, , k]) => sum + k, 0);
-    return (2 * matches) / (la + lb);
-  }
-}
-
-/** difflib.get_close_matches: through the three ratios with cutoff, best `n` first; ties keep the larger id first (heapq.nlargest). */
-function getCloseMatches(word: string, possibilities: string[], n = 3, cutoff = 0.5): string[] {
-  const scored: Array<[number, string]> = [];
-  for (const s of possibilities) {
-    const sm = new SequenceMatcher(word, s);
-    if (sm.ratio() >= cutoff) scored.push([sm.ratio(), s]);
-  }
-  return scored
-    .sort((x, y) => y[0] - x[0] || (x[1] < y[1] ? 1 : x[1] > y[1] ? -1 : 0))
-    .slice(0, n)
-    .map(([, s]) => s);
-}
-
-/** Up to n ids from `available` that look most like `value`, best first (always one when available isn't empty). */
-function closest(value: string, available: string[], n = 3): string[] {
-  let matches = getCloseMatches(value, available, n, 0.5);
-  if (!matches.length && available.length) {
-    matches = [
-      available.reduce((best, a) =>
-        new SequenceMatcher(value, a).ratio() > new SequenceMatcher(value, best).ratio() ? a : best,
-      ),
-    ];
-  }
-  return matches;
-}
-
 /** Why an explicit setting isn't in what pi lists (its provider is listed, so the id is wrong,
  * or it isn't) and the closest ids to copy, as (why, nearest). */
 function unavailable(value: string, available: string[]): [string, string] {
@@ -901,15 +811,18 @@ function unavailable(value: string, available: string[]): [string, string] {
 }
 
 function printTable(rows: Row[][]): void {
-  const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => [...String(r[i])].length)));
+  const first = rows[0];
+  if (first === undefined) return;
+  const widths = first.map((_, i) => Math.max(...rows.map((r) => [...String(r[i])].length)));
   for (const r of rows) {
     console.log(
       r
-        .map((c, i) =>
-          [...String(c)].length < widths[i]
-            ? String(c) + " ".repeat(widths[i] - [...String(c)].length)
-            : String(c),
-        )
+        .map((c, i) => {
+          const width = widths[i]!;
+          return [...String(c)].length < width
+            ? String(c) + " ".repeat(width - [...String(c)].length)
+            : String(c);
+        })
         .join("  ")
         .trimEnd(),
     );
@@ -927,9 +840,9 @@ function modelProblems(): string[] {
     if (group === null || typeof group !== "object" || Array.isArray(group))
       problems.push(`config.json ${name} must be an object`);
   }
-  const models = groups[0][1] ?? {};
-  const routing = groups[1][1] ?? {};
-  const surfaces = groups[2][1] ?? {};
+  const models = groups[0]![1] ?? {};
+  const routing = groups[1]![1] ?? {};
+  const surfaces = groups[2]![1] ?? {};
   const known = STEPS.filter(([, , path]) => path[0] === "models").map(([s]) => s);
   for (const key of Object.keys(models)) {
     if (!known.includes(key))
@@ -1066,8 +979,8 @@ function costUsd(job: Job): [number, Record<string, number>, number, TokenCount]
     }
   }
   const sorted: Record<string, number> = {};
-  for (const k of Object.keys(spend).sort()) sorted[k] = round2(spend[k]);
-  for (const k of Object.keys(perModel).sort()) tokens.models[k] = perModel[k];
+  for (const k of Object.keys(spend).sort()) sorted[k] = round2(spend[k]!);
+  for (const k of Object.keys(perModel).sort()) tokens.models[k] = perModel[k]!;
   tokens.orchestrator = orchestratorTokens(job, root, tokens.entries);
   return [round2(total), sorted, round2(reportTotal), tokens];
 }
@@ -1264,13 +1177,15 @@ function parseReport(text: string): {
   const tally: Record<string, number> = { Blocker: 0, Major: 0, Nit: 0 };
   const reviewerList: Array<{ reviewer: string; status: string }> = [];
   headings.forEach((m, i) => {
-    const end = i + 1 < headings.length ? headings[i + 1].index! : text.length;
+    const end = i + 1 < headings.length ? headings[i + 1]!.index! : text.length;
     for (const sev of text
       .slice(m.index! + m[0].length, end)
       .matchAll(new RegExp(SEVERITY.source, "gim"))) {
-      tally[sev[1].charAt(0).toUpperCase() + sev[1].slice(1).toLowerCase()] += 1;
+      const sevName = sev[1]!;
+      const key = sevName.charAt(0).toUpperCase() + sevName.slice(1).toLowerCase();
+      tally[key] = (tally[key] ?? 0) + 1;
     }
-    reviewerList.push({ reviewer: m[1], status: m[2] });
+    reviewerList.push({ reviewer: m[1]!, status: m[2]! });
   });
   return {
     tally,
@@ -1289,7 +1204,11 @@ function ledgerCounts(path: string): Record<string, Record<string, number>> {
   for (const s of ["APPLIED", "CONTESTED", "OPEN", "DECLINED"])
     counts[s] = { Blocker: 0, Major: 0, Nit: 0 };
   const body = section(path, "Ledger") ?? "";
-  for (const m of body.matchAll(LEDGER_LINE)) counts[m[1]][m[2]] += 1;
+  for (const m of body.matchAll(LEDGER_LINE)) {
+    const state = counts[m[1]!]!;
+    const sev = m[2]!;
+    state[sev] = (state[sev] ?? 0) + 1;
+  }
   return counts;
 }
 
@@ -1510,7 +1429,7 @@ function egmSync(job: Job): Record<string, any> {
       const last = passes.at(-1)!.tally;
       if (existsSync(ledger)) {
         spec.resolve = ledgerCounts(ledger);
-        const again = cfg.spec.reaudit && reauditDue(passes[0].tally, cfg.spec.reaudit_on);
+        const again = cfg.spec.reaudit && reauditDue(passes[0]!.tally, cfg.spec.reaudit_on);
         spec.step = again && passes.length === 1 ? "reaudit" : "done";
       } else {
         spec.step = serious(last) || (last && last.Nit) ? "resolve" : "done";
@@ -1792,7 +1711,7 @@ function baseAgents(): Record<string, any> {
 function cmdCreate(number: string): void {
   const existing = allJobs().filter((j) => j.issue === Number(number));
   if (existing.length)
-    die(`issue #${number} already has job ${existing[0].id} (${existing[0].stage})`);
+    die(`issue #${number} already has job ${existing[0]!.id} (${existing[0]!.stage})`);
   try {
     requireSlot(null);
   } catch (e) {
@@ -2122,53 +2041,6 @@ const BINARY_EXTENSIONS = new Set([
 const unreadable = (path: string) =>
   LOCKFILES.has(basename(path)) || BINARY_EXTENSIONS.has(extname(path).slice(1).toLowerCase());
 
-/** Python's fnmatch.fnmatch: `*` matches anything including `/`, `?` one character, `[seq]`/`[!seq]` classes
- * (`]` is a member right after `[` or `[!`; an unclosed `[` is a literal). No pattern can throw: a class the
- * regex engine rejects, an out-of-order range such as `[z-a]`, matches nothing. Both scripts carry this same
- * text until they share a module (tests/factory.test.mjs checks). */
-function fnmatch(path: string, pattern: string): boolean {
-  let re = "";
-  for (let i = 0; i < pattern.length; i++) {
-    const c = pattern[i];
-    if (c === "*") re += ".*";
-    else if (c === "?") re += ".";
-    else if (c !== "[") re += c.replace(/([.+^${}()|[\]\\])/g, "\\$1");
-    else {
-      // The class ends at the next `]`, past a leading `!` and a `]` in first place; unclosed, `[` is a literal.
-      let j = i + 1;
-      if (pattern[j] === "!") j++;
-      if (pattern[j] === "]") j++;
-      j = pattern.indexOf("]", j);
-      if (j < 0) {
-        re += "\\[";
-        continue;
-      }
-      // Inside a class only the `-` between two members, neither a `-`, is more than a member: a range.
-      const body = pattern.slice(i + 1, j);
-      const first = body.startsWith("!") ? 1 : 0;
-      let set = first ? "^" : "";
-      for (let k = first; k < body.length; k++) {
-        const m = body[k];
-        set +=
-          m === "-" &&
-          k > first &&
-          k < body.length - 1 &&
-          body[k - 1] !== "-" &&
-          body[k + 1] !== "-"
-            ? "-"
-            : m.replace(/[\\^[\]-]/g, "\\$&");
-      }
-      re += `[${set}]`;
-      i = j;
-    }
-  }
-  try {
-    return new RegExp(`^${re}$`).test(path);
-  } catch {
-    return false;
-  }
-}
-
 /** `egm.lens_exclude` as the globs a changed path is matched against, relative to the worktree root, as
  * `protected_paths` are (fnmatch, so `*` also crosses `/`). An item that isn't a string is skipped, a
  * leading `/` is stripped (every glob is already relative to the worktree root) and an empty glob is
@@ -2198,12 +2070,13 @@ function lensDiff(job: Job): { paths: string[]; patch: string } {
   const leftOut = (p: string) => unreadable(p) || excludes.some((g) => fnmatch(p, g));
   const entries = git(job, ["diff", "--numstat", "-z", range]).stdout.split("\0");
   for (let i = 0; i < entries.length; i++) {
-    const m = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(entries[i]);
+    const m = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(entries[i] ?? "");
     if (!m) continue;
     // `added\tdeleted\t<path>\0`; a rename is `added\tdeleted\t\0<old>\0<new>\0`.
-    const from = m[3] === "" ? entries[++i] : null;
-    const path = from === null ? m[3] : entries[++i];
-    if (m[1] === "-" || leftOut(path)) continue;
+    const target = m[3]!;
+    const from = target === "" ? (entries[++i] ?? null) : null;
+    const path = from === null ? target : (entries[++i] ?? "");
+    if (m[1] === "-" || path === "" || leftOut(path)) continue;
     paths.push(path);
     // With the old name in the pathspec git prints the rename, whose hunk carries the old file's lines as
     // context: left out when it's unreadable or excluded, the new file then comes out as an addition.
@@ -2320,7 +2193,7 @@ function egmImport(job: Job, kind: string, src: string): void {
   } else {
     require_(job.round > 0, `${job.id}: no round yet`);
     dst = join(roundDir(job), "review-goldfish.md");
-    const changes = parsed === null || parsed.tally.Blocker > 0;
+    const changes = parsed === null || (parsed.tally.Blocker ?? 0) > 0;
     const why = changes
       ? parsed === null
         ? "the report could not be tallied"
@@ -2386,8 +2259,8 @@ function cmdEgm(ref: string, action: string, kind: string, ...rest: string[]): v
   if (kind !== "spec" && kind !== "review") die(`job egm: spec or review, not ${repr(kind)}`);
   const job = resolve(ref);
   if (action === "plan" && !rest.length) console.log(JSON.stringify(egmPlan(job, kind)));
-  else if (action === "import" && rest.length === 1) egmImport(job, kind, rest[0]);
-  else if (action === "skip" && rest.length === 1) egmSkip(job, kind, rest[0]);
+  else if (action === "import" && rest.length === 1) egmImport(job, kind, rest[0]!);
+  else if (action === "skip" && rest.length === 1) egmSkip(job, kind, rest[0]!);
   else die(`bad arguments: job egm ${ref} ${action} ${kind} ${rest.join(" ")}\n\n${USAGE}`);
 }
 
@@ -2422,7 +2295,7 @@ function cmdDrift(args: string[]): void {
     jobs = allJobs().filter((j) => j.stage === "merged");
     if (!jobs.length) die("no merged jobs to review for drift");
   } else if (args.length === 1) {
-    jobs = [resolve(args[0])];
+    jobs = [resolve(args[0]!)];
   } else {
     die(`bad arguments: job drift ${args.join(" ")}\n\n${USAGE}`);
   }
@@ -2711,7 +2584,7 @@ function fileRank(d: string, p: string): [number, number, string] {
   const rel = relative(d, p).split("\\").join("/");
   if (FILE_ORDER.includes(rel)) return [0, FILE_ORDER.indexOf(rel), rel];
   const m = /^round-(\d+)\/(.+)$/.exec(rel);
-  return m ? [2, Number(m[1]), m[2]] : [1, 0, rel];
+  return m ? [2, Number(m[1]), m[2]!] : [1, 0, rel];
 }
 
 /** The At a glance, Rounds and Files tables: the facts, rendered by the script. */
@@ -2820,7 +2693,7 @@ function validateReport(path: string, job: Job | null = null): string | null {
   for (const url of [
     ...text.matchAll(/<script(?=[\s>])[^>]*\bsrc\s*=\s*["']([^"']*)/g),
     ...text.matchAll(/<link(?=[\s>])[^>]*\bhref\s*=\s*["']([^"']*)/g),
-  ].map((m) => m[1])) {
+  ].map((m) => m[1]!)) {
     if (!url.startsWith("https://")) return `a script or stylesheet that isn't on https: ${url}`;
   }
   // The contract's own script tags are the ceiling: its shared script even
@@ -3007,7 +2880,7 @@ function cmdReportCheck(arg: string): void {
 function cmdCheck(): void {
   const problems: string[] = [];
   // The scripts in factory/bin are run as TypeScript by Node itself (type stripping).
-  const [nodeMajor, nodeMinor] = process.versions.node.split(".").map(Number);
+  const [nodeMajor = 0, nodeMinor = 0] = process.versions.node.split(".").map(Number);
   if (nodeMajor < 22 || (nodeMajor === 22 && nodeMinor < 18)) {
     problems.push(
       `node ${process.versions.node}: the factory's scripts run TypeScript directly and need Node >= 22.18`,
@@ -3201,11 +3074,11 @@ function dashboardProblems(): string[] {
       for (const [, url] of readFileSync(file, "utf8").matchAll(
         /url\(\s*['"]?([^'")]+)['"]?\s*\)/g,
       ))
-        check(url, file);
+        check(url!, file);
     }
   };
   for (const [, ref] of readFileSync(index, "utf8").matchAll(/(?:src|href)\s*=\s*"([^"]*)"/g))
-    check(ref, index);
+    check(ref!, index);
   return out;
 }
 
@@ -3361,7 +3234,7 @@ function placeholderSections(text: string): string[] {
     const m = /^## (.*)$/.exec(line);
     if (m) {
       flush();
-      title = m[1].trim();
+      title = m[1]!.trim();
       body = "";
     } else if (title !== null) body += `${line}\n`;
   }
@@ -3419,11 +3292,13 @@ function cmdModelsSet(args: string[]): void {
   const at = rest.indexOf("--tier");
   if (at !== -1) {
     if (at + 1 >= rest.length) die(usage);
-    tier = rest[at + 1];
+    tier = rest[at + 1] ?? null;
     rest = [...rest.slice(0, at), ...rest.slice(at + 2)];
   }
   if (rest[0] !== "set" || rest.length !== 3) die(usage);
-  const [step, value] = rest.slice(1);
+  const step = rest[1];
+  const value = rest[2];
+  if (step === undefined || value === undefined) die(usage);
   if (!STEP_NAMES.includes(step))
     die(`unknown step ${repr(step)}; one of: ${STEP_NAMES.join(", ")}`);
   if (step === "code") {
@@ -3516,23 +3391,25 @@ function main(argv: string[]): void {
   }
   const [cmd, ...args] = argv;
   try {
+    if (cmd === undefined) return;
     if (cmd === "queue" && !args.length) cmdQueue();
-    else if (cmd === "create" && args.length === 1 && /^\d+$/.test(args[0])) cmdCreate(args[0]);
-    else if (cmd === "issue" && args[0] === "check" && args.length === 2 && /^\d+$/.test(args[1]))
-      cmdIssueCheck(args[1]);
+    else if (cmd === "create" && args.length === 1 && /^\d+$/.test(args[0]!)) cmdCreate(args[0]!);
+    else if (cmd === "issue" && args[0] === "check" && args.length === 2 && /^\d+$/.test(args[1]!))
+      cmdIssueCheck(args[1]!);
     else if (cmd === "advance" && args.length === 2) {
-      const job = advance(sync(resolve(args[0]))[0], args[1]);
-      save(sync(job)[0]);
+      const job = advance(sync(resolve(args[0]!))[0]!, args[1]!);
+      save(sync(job)[0]!);
       console.log(`${job.id}: ${job.stage} (round ${job.round})`);
-    } else if (cmd === "merge" && args.length === 1) cmdMerge(resolve(args[0]));
-    else if (cmd === "feedback" && args.length === 1) cmdFeedback(resolve(args[0]), stdin());
-    else if (cmd === "reject" && args.length === 1) cmdReject(resolve(args[0]), stdin());
-    else if (cmd === "agents" && args.length === 2) cmdAgents(sync(resolve(args[0]))[0], args[1]);
+    } else if (cmd === "merge" && args.length === 1) cmdMerge(resolve(args[0]!));
+    else if (cmd === "feedback" && args.length === 1) cmdFeedback(resolve(args[0]!), stdin());
+    else if (cmd === "reject" && args.length === 1) cmdReject(resolve(args[0]!), stdin());
+    else if (cmd === "agents" && args.length === 2)
+      cmdAgents(sync(resolve(args[0]!))[0]!, args[1]!);
     else if (cmd === "run" && args.length === 3)
-      cmdRun(sync(resolve(args[0]))[0], args[1], args[2]);
-    else if (cmd === "spawn" && args.length === 2) cmdSpawn(sync(resolve(args[0]))[0], args[1]);
+      cmdRun(sync(resolve(args[0]!))[0]!, args[1]!, args[2]!);
+    else if (cmd === "spawn" && args.length === 2) cmdSpawn(sync(resolve(args[0]!))[0]!, args[1]!);
     else if (cmd === "sync" && args.length === 1) {
-      const [job] = sync(resolve(args[0]));
+      const [job] = sync(resolve(args[0]!));
       save(job);
       const reviews = Object.entries(job.reviews ?? {})
         .map(([k, v]) => `${k}:${v}`)
@@ -3551,10 +3428,10 @@ function main(argv: string[]): void {
         `${job.id}: ${job.stage} round ${job.round} gate ${job.gate || "-"} ${reviews}${egm}${report}`.trimEnd(),
       );
     } else if (cmd === "egm" && args.length >= 3)
-      cmdEgm(args[0], args[1], args[2], ...args.slice(3));
+      cmdEgm(args[0]!, args[1]!, args[2]!, ...args.slice(3));
     else if (cmd === "egm-config" && !args.length) console.log(JSON.stringify(egmConfig()));
     else if (cmd === "drift") cmdDrift(args);
-    else if (cmd === "show" && args.length === 1) cmdShow(resolve(args[0]));
+    else if (cmd === "show" && args.length === 1) cmdShow(resolve(args[0]!));
     else if (cmd === "summary") cmdSummary(args);
     else if (cmd === "check" && !args.length) cmdCheck();
     else if (cmd === "models") cmdModels(args);
@@ -3565,9 +3442,9 @@ function main(argv: string[]): void {
       );
     else if (cmd === "report" && args.length === 1 && args[0] === "--run") cmdReportRun();
     else if (cmd === "report" && args[0] === "--check" && args.length === 2)
-      cmdReportCheck(args[1]);
-    else if (cmd === "report" && args.length === 1 && !args[0].startsWith("-"))
-      cmdReport(sync(resolve(args[0]))[0]);
+      cmdReportCheck(args[1]!);
+    else if (cmd === "report" && args.length === 1 && !args[0]!.startsWith("-"))
+      cmdReport(sync(resolve(args[0]!))[0]!);
     else die(`bad arguments: ${argv.join(" ")}\n\n${USAGE}`);
   } catch (e) {
     if (e instanceof Refused) die(e.message);

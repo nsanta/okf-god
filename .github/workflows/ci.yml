@@ -24,7 +24,9 @@ jobs:
 
       - run: npm run format:check
 
-      - run: npm test
+      - run: npm audit --omit=dev --audit-level=high
+
+      - run: npm run test:coverage
 
       - run: npx vitest run --config bench/vitest.config.ts
 

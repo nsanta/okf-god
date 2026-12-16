@@ -41,10 +41,11 @@ export function replacementFor(
   const bundleRelative = declared.startsWith("/");
   const base = bundleRelative ? entry.root : dirname(entry.path);
   const relative = bundleRelative ? declared.slice(1) : declared;
-  const candidates = [join(base ?? dirname(entry.path), relative)];
+  const target = join(base ?? dirname(entry.path), relative);
+  const candidates = [target];
   if (!hasExtension(relative)) {
-    candidates.unshift(`${candidates[0]}.html`);
-    candidates.push(`${candidates[0]}.md`);
+    candidates.unshift(`${target}.html`);
+    candidates.push(`${target}.md`);
   }
   const found = candidates
     .map((candidate) => entries.find((candidate2) => candidate2.path === candidate))

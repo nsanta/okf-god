@@ -47,10 +47,11 @@ function protectedChanges(worktree: string): string[] {
   const hits: string[] = [];
   for (const line of splitlines(diff)) {
     const [status, ...paths] = line.split("\t");
-    if (status.startsWith("A")) continue;
+    if (status === undefined || status.startsWith("A")) continue;
     const old = paths[0]; // for renames and copies, the original path
+    if (old === undefined) continue;
     if ((CONFIG.protected_paths as string[]).some((pattern) => fnmatch(old, pattern)))
-      hits.push(`${status[0]} ${old}`);
+      hits.push(`${status[0]!} ${old}`);
   }
   return hits;
 }
@@ -132,9 +133,11 @@ branch modifies or deletes a file matching config.json \`protected_paths\`
 (fnmatch patterns, where \`*\` also matches \`/\`). Adding new files is fine.`;
 
 function main(argv: string[]): void {
-  if (argv.length === 2 && argv[0] === "--hook") hook(argv[1]);
-  else if (argv.length === 1 && !argv[0].startsWith("-")) gate(argv[0], false);
-  else if (argv.length === 2 && argv[1] === "--merge") gate(argv[0], true);
+  const first = argv[0];
+  const second = argv[1];
+  if (argv.length === 2 && first === "--hook" && second !== undefined) hook(second);
+  else if (argv.length === 1 && first !== undefined && !first.startsWith("-")) gate(first, false);
+  else if (argv.length === 2 && first !== undefined && second === "--merge") gate(first, true);
   else die(USAGE);
 }
 

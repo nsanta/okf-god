@@ -19,6 +19,8 @@
 
 - Hardening pass (phase 3): the factory gate runs untrusted branch code with a scrubbed environment (`factory/bin/lib.ts` `scrubEnv`: no `GH_TOKEN`/`GITHUB_TOKEN`, `OKF_ARCADEDB_*`, npm tokens or SSH agent socket) and `factory/checks.sh` installs with `npm ci --ignore-scripts`, so no dependency's install script runs with operator privileges. The remaining `spawnSync` calls in `factory/bin/job.ts` (`pi --list-models`, `ghRead`) go through the shared bounded `runCapture` helper. `docs/architecture.md` records the trust boundaries: `verified: human:*` tiers are self-declared (no signature), and issue text / branch code are untrusted inputs with the report validator, CSP and gate sandboxing as their controls.
 
+- Architecture and practices pass: pure view helpers moved out of `src/index.ts` into `src/view.ts` (fixing an extension-less `superseded_by` that never probed `.md` after trying `.html`), the factory's difflib helpers moved into `factory/bin/difflib.ts`, and `factory/bin/` plus `scripts/` are now included in `tsconfig.json` typechecking (zero strict errors). Coverage thresholds (`vitest --coverage`: 90% statements/lines, 85% branches, 90% functions over `src/`) now run in CI and `factory/checks.sh`; CI audits production dependencies (`npm audit --omit=dev --audit-level=high`) and Dependabot keeps npm and Actions current; peer dependency ranges are pinned to `@earendil-works/pi-tui ^1.7.0` and `typebox ^1.0.0`.
+
 ### Added
 
 - Tooling and CI: `oxlint` and `oxfmt` (`npm run lint`, `npm run format`, `npm run format:check`), both wired into `factory/checks.sh`, and a GitHub Actions workflow (`.github/workflows/ci.yml`) running typecheck, lint, format check, tests and the benchmark harness.
