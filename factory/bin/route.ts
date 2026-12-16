@@ -15,25 +15,21 @@
 //
 // Run by Node directly (type stripping); `route` beside this file is the launcher.
 
-import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { fail, runCapture } from "./lib.ts";
 
 const FACTORY = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CONFIG = JSON.parse(readFileSync(join(FACTORY, "config.json"), "utf8"));
 
 function die(msg: string): never {
-  console.error(`route: ${msg}`);
-  process.exit(1);
+  return fail("route", msg, 1);
 }
 
 function job(args: string[]): string {
-  const res = spawnSync(join(FACTORY, "bin", "job"), args, {
-    encoding: "utf8",
-    maxBuffer: 1 << 30,
-  });
-  if (res.status !== 0) die((res.stderr ?? res.stdout ?? "").trim());
+  const res = runCapture([join(FACTORY, "bin", "job"), ...args]);
+  if (res.status !== 0) die((res.stderr || res.stdout || String(res.error?.message ?? "")).trim());
   return res.stdout;
 }
 

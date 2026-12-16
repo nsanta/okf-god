@@ -50,7 +50,7 @@ export interface LinkOccurrence {
   /** Target exactly as written (angle brackets removed, escapes kept). */
   target: string;
   /** Link title, when present, unquoted. */
-  title?: string;
+  title?: string | undefined;
   /** 1-based line of the occurrence in the source. */
   line: number;
 }
@@ -59,7 +59,7 @@ export interface LinkOccurrence {
 export interface HtmlLinkOccurrence {
   target: string;
   /** `rel` tokens as written (OKF-HTML link-type carrier). */
-  rel?: string;
+  rel?: string | undefined;
   line: number;
 }
 
@@ -85,9 +85,9 @@ export interface LinkEdge {
   /** Target exactly as written. */
   rawTarget: string;
   /** Absolute path the target resolved to, when a path could be derived. */
-  targetPath?: string;
+  targetPath?: string | undefined;
   /** Catalog entry at the target, when the target exists in the catalog. */
-  entry?: CatalogEntry;
+  entry?: CatalogEntry | undefined;
   /** True when the target is not a cataloged concept (OKF §6.1 tolerates this). */
   broken: boolean;
   /** Fine-grained reading of `broken`: resolved, missing, or non-concept. */
@@ -95,19 +95,19 @@ export interface LinkEdge {
   /** What carried the assertion. */
   carrier: EdgeCarrier;
   /** Predicate for edges that have one by definition (`superseded_by`, `source`, …). */
-  kind?: string;
+  kind?: string | undefined;
   /** Path-field name for `carrier: "path-field"`. */
-  field?: string;
+  field?: string | undefined;
   /** Markdown link title, when present. */
-  title?: string;
+  title?: string | undefined;
   /** HTML `rel` tokens, when present. */
-  rel?: string;
+  rel?: string | undefined;
   /** Properties carried by the assertion: a PGM title mapping, a `token:` context, or a relations entry. */
-  props?: Record<string, unknown>;
+  props?: Record<string, unknown> | undefined;
   /** What supplied the predicate: the link title, the HTML rel, a path field, or a relations entry. */
-  kindSource?: KindSource;
+  kindSource?: KindSource | undefined;
   /** 1-based line of the assertion in the source file, when known. */
-  line?: number;
+  line?: number | undefined;
 }
 
 export interface GraphStats {
@@ -118,13 +118,13 @@ export interface GraphStats {
 
 export interface BuildGraphOptions {
   /** Roots used to resolve bundle-relative `/x.md` targets, per kind. */
-  roots?: CatalogRoots;
+  roots?: CatalogRoots | undefined;
   /** Bundle metadata per scan root; `okf_version` gates the v0.2 path-field fallback. */
-  bundles?: BundleMeta[];
+  bundles?: BundleMeta[] | undefined;
   /** Predicate vocabulary the title/rel carriers are read against (default: the starter vocabulary). */
-  vocabulary?: Vocabulary;
+  vocabulary?: Vocabulary | undefined;
   /** Body reader override (defaults to fs.readFile); useful for tests. */
-  read?: (path: string) => Promise<string>;
+  read?: ((path: string) => Promise<string>) | undefined;
 }
 
 type EdgeSeed =
@@ -133,11 +133,11 @@ type EdgeSeed =
       carrier: "frontmatter";
       field: string;
       rawTarget: string;
-      kind?: string;
-      props?: Record<string, unknown>;
+      kind?: string | undefined;
+      props?: Record<string, unknown> | undefined;
     }
-  | { carrier: "link"; rawTarget: string; title?: string; line: number }
-  | { carrier: "html"; rawTarget: string; rel?: string; line: number };
+  | { carrier: "link"; rawTarget: string; title?: string | undefined; line: number }
+  | { carrier: "html"; rawTarget: string; rel?: string | undefined; line: number };
 
 // --- markdown link extraction ----------------------------------------------
 
@@ -157,8 +157,8 @@ export function maskCode(body: string): string {
       }
       return blank(line);
     }
-    if (marker && !(marker[1]![0] === "`" && marker[2]!.includes("`"))) {
-      fence = { char: marker[1]![0], length: marker[1]!.length };
+    if (marker && !(marker[1]!.charAt(0) === "`" && marker[2]!.includes("`"))) {
+      fence = { char: marker[1]!.charAt(0), length: marker[1]!.length };
       return blank(line);
     }
     return line;
@@ -188,7 +188,7 @@ const REFERENCE_LINK = /(!?)\[((?:\\.|[^\\[\]])+)\](?:\[((?:\\.|[^\\[\]])*)\])?/
 
 interface ReferenceDefinition {
   target: string;
-  title?: string;
+  title?: string | undefined;
 }
 
 /**
@@ -448,8 +448,8 @@ function kindForField(field: string): string {
 
 /** A predicate plus the properties its carrier supplied. */
 export interface TypedCarrier {
-  kind?: string;
-  props?: Record<string, unknown>;
+  kind?: string | undefined;
+  props?: Record<string, unknown> | undefined;
 }
 
 const TOKEN_TITLE = /^([A-Za-z][\w-]*):\s*(.*)$/;
@@ -565,8 +565,8 @@ export function extractFlatRelations(
 export interface RelationSeed {
   field: string;
   target: string;
-  kind?: string;
-  props?: Record<string, unknown>;
+  kind?: string | undefined;
+  props?: Record<string, unknown> | undefined;
 }
 
 const RELATION_TYPE_KEYS: readonly string[] = ["type", "predicate", "rel", "relation"];
@@ -656,7 +656,7 @@ export class LinkGraph {
   private backlinksByTarget = new Map<string, LinkEdge[]>();
   private fingerprints = new Map<string, FileFingerprint>();
   private seedCache = new Map<string, EdgeSeed[]>(); // path -> assertions in file order
-  private roots?: CatalogRoots;
+  private roots: CatalogRoots | undefined;
   private bundles: BundleMeta[] = [];
   private vocabulary: Vocabulary = defaultVocabulary();
   private existsCache = new Map<string, boolean>();
@@ -794,7 +794,7 @@ export class LinkGraph {
   }
 
   /** Predicate and properties a carrier supplies, and what supplied the predicate. */
-  private typingOf(seed: EdgeSeed): TypedCarrier & { kindSource?: KindSource } {
+  private typingOf(seed: EdgeSeed): TypedCarrier & { kindSource?: KindSource | undefined } {
     switch (seed.carrier) {
       case "link": {
         const parsed = parseLinkTitle(seed.title, this.vocabulary);

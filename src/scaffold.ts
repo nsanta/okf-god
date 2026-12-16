@@ -50,23 +50,23 @@ export interface ScaffoldRequest {
   /** Display title; also the source of the slug when `name` is omitted. */
   title: string;
   /** OKF type; omit to follow the neighbours. */
-  type?: string;
+  type?: string | undefined;
   /** Directory inside the root, POSIX-separated (for example `runbooks`); omit for the root. */
-  section?: string;
+  section?: string | undefined;
   /** Doc root to place the concept in; omit for the root with the most concepts. */
-  root?: string;
+  root?: string | undefined;
   /** File name without extension; omit to derive it from the title. */
-  name?: string;
+  name?: string | undefined;
   /** Markdown by default; OKF-HTML on request, as a per-document exception. */
-  format?: ScaffoldFormat;
-  description?: string;
-  tags?: string[];
+  format?: ScaffoldFormat | undefined;
+  description?: string | undefined;
+  tags?: string[] | undefined;
   /** `generated.by` actor, for example `pi/<model>`; the caller supplies its own. */
-  actor?: string;
+  actor?: string | undefined;
   /** `generated.at` instant; the current time by default. */
-  now?: Date;
+  now?: Date | undefined;
   /** Suggested typed links to print: a finite number ≥ 0 (its floor), 5 by default, 0 for none. */
-  suggest?: number;
+  suggest?: number | undefined;
 }
 
 export interface ScaffoldProposal {
@@ -179,7 +179,9 @@ export function sameTypeSiblings(
 
 /** What the suggestion ranking needs of the link graph: the edges leaving a path. */
 export interface OutgoingView {
-  outgoing(path: string): readonly { kind?: string; entry?: CatalogEntry }[];
+  outgoing(
+    path: string,
+  ): readonly { kind?: string | undefined; entry?: CatalogEntry | undefined }[];
 }
 
 /**

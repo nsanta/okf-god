@@ -76,6 +76,11 @@ Override roots per project or user with `.pi/okf.json` (cwd) or `~/.pi/agent/okf
 
 Relative paths resolve against cwd; `~` is expanded; missing roots are skipped silently.
 
+A project's `.pi/okf.json` is committed input: its roots are confined to the project directory
+(symlinks included), so a repo cannot point `okf_read`/`okf_search` at files outside it. Root
+overrides outside cwd work from the user-level `~/.pi/agent/okf.json`, or when the operator sets
+`OKF_ALLOW_OUTSIDE_ROOTS=1`.
+
 ## Model tools
 
 | Tool         | Parameters                                        | What it does                                                                                         |

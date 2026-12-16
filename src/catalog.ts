@@ -19,35 +19,35 @@ export const CATALOG_KINDS: readonly CatalogKind[] = ["skill", "doc", "agent"];
 export interface CatalogEntry {
   kind: CatalogKind;
   name: string;
-  title?: string;
+  title?: string | undefined;
   description: string;
   tags: string[];
-  status?: string;
+  status?: string | undefined;
   path: string;
   /** Directory path (POSIX-separated) relative to the scan root; undefined at the root. */
-  section?: string;
+  section?: string | undefined;
   /** OKF §4.1 consumer-defined concept type (`type`). */
-  okfType?: string;
+  okfType?: string | undefined;
   /** OKF §4.1 canonical URI of the underlying asset (`resource`). */
-  resource?: string;
+  resource?: string | undefined;
   /** OKF §5.5 absolute staleness instant (`stale_after`, ISO 8601 string). */
-  staleAfter?: string;
+  staleAfter?: string | undefined;
   /** OKF §5.2 content generation instant (`generated.at`). */
-  generatedAt?: string;
+  generatedAt?: string | undefined;
   /** OKF §5.3 trust tier derived from `verified` (current events only, v0.3). */
-  trustTier?: TrustTier;
+  trustTier?: TrustTier | undefined;
   /** OKF v0.3 §5.4 path to the concept that replaces this one (meaningful with `status: deprecated`). */
-  supersededBy?: string;
+  supersededBy?: string | undefined;
   /** OKF-HTML only: h1–h6 text in document order (duplicates kept); markdown entries are undefined. */
-  headings?: string[];
+  headings?: string[] | undefined;
   /**
    * Character length of the whole file as the scan read it (the usage ledger's
    * counterfactual for a native or bash read). Set by `scanCatalog` only: a
    * hand-built entry has none, and a read of it books nothing.
    */
-  rawChars?: number;
+  rawChars?: number | undefined;
   /** Root the entry was scanned from (used for bundle-relative link resolution). */
-  root?: string;
+  root?: string | undefined;
 }
 
 export type TrustTier = "unverified" | "machine-confirmed" | "human-reviewed";
@@ -86,9 +86,9 @@ export class CatalogCache {
 
 export interface ScanOptions {
   /** Reuse parsed frontmatter for files whose mtime/size are unchanged. */
-  cache?: CatalogCache;
+  cache?: CatalogCache | undefined;
   /** Extra path segments to skip below the roots (from okf.json `exclude`). */
-  exclude?: string[];
+  exclude?: string[] | undefined;
 }
 
 export type CatalogRoots = Record<CatalogKind, string[]>;

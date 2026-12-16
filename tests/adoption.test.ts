@@ -60,15 +60,15 @@ function workspace(files: Record<string, string>) {
     ui: { notify: vi.fn(), setWidget: vi.fn() },
     sessionManager: { getBranch: () => [] },
   };
-  handlers.get("session_start")![0]({ type: "session_start", reason: "startup" }, ctx);
+  handlers.get("session_start")![0]!({ type: "session_start", reason: "startup" }, ctx);
   return {
     cwd,
     ctx,
     handlers,
     /** Fire `before_agent_start` and return what the handler answered. */
     agentStart: async (): Promise<any> =>
-      handlers.get("before_agent_start")![0]({ type: "before_agent_start" }, ctx),
-    toolResult: async (event: any): Promise<any> => handlers.get("tool_result")![0](event, ctx),
+      handlers.get("before_agent_start")![0]!({ type: "before_agent_start" }, ctx),
+    toolResult: async (event: any): Promise<any> => handlers.get("tool_result")![0]!(event, ctx),
   };
 }
 

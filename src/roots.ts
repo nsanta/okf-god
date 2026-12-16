@@ -1,6 +1,7 @@
+import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import type { CatalogKind, CatalogRoots } from "./catalog.ts";
 
 /**
@@ -28,22 +29,26 @@ export function defaultRoots(cwd: string): CatalogRoots {
 }
 
 export interface OkfConfig {
-  skills?: string[];
-  docs?: string[];
-  agents?: string[];
-  exclude?: string[];
+  skills?: string[] | undefined;
+  docs?: string[] | undefined;
+  agents?: string[] | undefined;
+  exclude?: string[] | undefined;
   /** Optional graph backend (`backend: "arcadedb"`) for the projection sync. */
-  graph?: GraphConfig;
+  graph?: GraphConfig | undefined;
+  /** Where the config was read from: a repo's `.pi/okf.json` or the user's `~/.pi/agent/okf.json`. */
+  source?: ConfigSource;
 }
+
+export type ConfigSource = "project" | "user";
 
 /** Projection backend settings; secrets (token, password) come from the environment only. */
 export interface GraphConfig {
-  backend?: string;
-  url?: string;
-  database?: string;
-  user?: string;
+  backend?: string | undefined;
+  url?: string | undefined;
+  database?: string | undefined;
+  user?: string | undefined;
   /** Create the database when missing (default true). */
-  create?: boolean;
+  create?: boolean | undefined;
 }
 
 /**
@@ -51,29 +56,72 @@ export interface GraphConfig {
  * (`<cwd>/.pi/okf.json`, else `~/.pi/agent/okf.json`) or the defaults.
  * Config paths may be relative to `cwd` and may start with `~`.
  * Missing or malformed config files are ignored (never throws).
+ *
+ * A project's `.pi/okf.json` is committed input and untrusted: its root
+ * overrides are confined to `cwd` (symlinks included), so a repository cannot
+ * widen what `okf_read`/`okf_search` expose outside it. The user-level config
+ * (`source: "user"`) may name any path, and the operator can lift the
+ * confinement for project configs with `OKF_ALLOW_OUTSIDE_ROOTS=1`.
  */
 export function resolveRoots(cwd: string, config?: OkfConfig): CatalogRoots {
   const roots = defaultRoots(cwd);
   if (!config) return roots;
 
+  const confine = config.source !== "user" && process.env["OKF_ALLOW_OUTSIDE_ROOTS"] !== "1";
+  const boundary = confine ? realCwd(cwd) : undefined;
   const overridden: CatalogRoots = { ...roots };
   const kinds: CatalogKind[] = ["skill", "doc", "agent"];
   for (const kind of kinds) {
     const paths = config[kind === "skill" ? "skills" : kind === "doc" ? "docs" : "agents"];
     if (Array.isArray(paths) && paths.length > 0) {
-      overridden[kind] = paths.map((p) => resolvePath(p, cwd)).filter((p) => p !== undefined);
+      const resolved = paths
+        .map((p) => resolvePath(p, cwd))
+        .filter(
+          (p): p is string =>
+            p !== undefined && (boundary === undefined || insideRoot(boundary, p)),
+        );
+      if (resolved.length > 0) overridden[kind] = resolved;
     }
   }
   return overridden;
 }
 
+/** The real path of cwd, or its resolved spelling when it cannot be read. */
+function realCwd(cwd: string): string {
+  try {
+    return realpathSync(cwd);
+  } catch {
+    return resolve(cwd);
+  }
+}
+
+/** Whether `target` lies inside `root`; an existing target is resolved first, so symlinks cannot escape. */
+function insideRoot(root: string, target: string): boolean {
+  const lexical = resolve(target);
+  if (!isInside(root, lexical)) return false;
+  try {
+    return isInside(root, realpathSync(lexical));
+  } catch {
+    // Not created yet (or unreadable): the lexical check above stands and the scan skips it.
+    return true;
+  }
+}
+
+function isInside(root: string, target: string): boolean {
+  const rel = relative(root, target);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
 /** Read the first existing okf.json; returns undefined when absent/invalid. */
 export async function loadConfig(cwd: string): Promise<OkfConfig | undefined> {
-  const candidates = [join(cwd, ".pi", "okf.json"), join(homedir(), ".pi", "agent", "okf.json")];
-  for (const candidate of candidates) {
+  const candidates: Array<{ path: string; source: ConfigSource }> = [
+    { path: join(cwd, ".pi", "okf.json"), source: "project" },
+    { path: join(homedir(), ".pi", "agent", "okf.json"), source: "user" },
+  ];
+  for (const { path, source } of candidates) {
     let raw: string;
     try {
-      raw = await readFile(candidate, "utf8");
+      raw = await readFile(path, "utf8");
     } catch {
       continue;
     }
@@ -87,6 +135,7 @@ export async function loadConfig(cwd: string): Promise<OkfConfig | undefined> {
         agents: readStringList(config["agents"]),
         exclude: readStringList(config["exclude"]),
         graph: readGraphConfig(config["graph"]),
+        source,
       };
     } catch {
       continue;

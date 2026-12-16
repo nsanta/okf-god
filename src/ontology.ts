@@ -32,8 +32,8 @@ export interface ClassInfo {
   name: string;
   count: number;
   declared: boolean;
-  description?: string;
-  uri?: string;
+  description?: string | undefined;
+  uri?: string | undefined;
 }
 
 export interface EdgeTypeInfo {
@@ -48,10 +48,10 @@ export interface EdgeTypeInfo {
   /** Observed target types with counts. */
   toTypes: Record<string, number>;
   declared: boolean;
-  description?: string;
-  uri?: string;
-  symmetric?: boolean;
-  inverseOf?: string;
+  description?: string | undefined;
+  uri?: string | undefined;
+  symmetric?: boolean | undefined;
+  inverseOf?: string | undefined;
 }
 
 export interface HubInfo {
@@ -84,10 +84,10 @@ export interface Ontology {
 }
 
 export interface DiscoverOptions {
-  bundles?: BundleMeta[];
-  vocabulary?: Vocabulary;
+  bundles?: BundleMeta[] | undefined;
+  vocabulary?: Vocabulary | undefined;
   /** How many hubs to list (default 5). */
-  maxHubs?: number;
+  maxHubs?: number | undefined;
 }
 
 const DEFAULT_MAX_HUBS = 5;
@@ -229,9 +229,9 @@ function subsectionOf(parent: string, child: string): string | undefined {
 
 export interface DescribeOptions {
   /** Name of one class (OKF `type`) or predicate to describe in detail. */
-  type?: string;
+  type?: string | undefined;
   /** How many class and predicate lines to print (default 25 each). */
-  maxLines?: number;
+  maxLines?: number | undefined;
 }
 
 /**
@@ -358,7 +358,7 @@ export interface Diagnostic {
   message: string;
   /** Edges or declarations the diagnostic refers to. */
   count: number;
-  path?: string;
+  path?: string | undefined;
 }
 
 export interface DiagnoseOptions {

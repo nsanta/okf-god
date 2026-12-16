@@ -302,7 +302,9 @@ describe("generateFixture with --docs", () => {
 
         // The two base-fact H3s are siblings under one H2 (the same H2 title above
         // each): same lines but the fact line.
-        const [first, second] = concept.facts.filter((fact) => fact.kind === "base");
+        const baseFacts = concept.facts.filter((fact) => fact.kind === "base");
+        const first = baseFacts[0]!;
+        const second = baseFacts[1]!;
         const firstLines = sectionLines(shape, factHeadings[0]!);
         const secondLines = sectionLines(shape, factHeadings[1]!);
         const h2Above = (headingIndex: number) => shape.headings[headingIndex - 1]!;
@@ -312,8 +314,8 @@ describe("generateFixture with --docs", () => {
         expect(secondLines, `${label}: sibling line count`).toHaveLength(firstLines.length);
         const differing = firstLines.flatMap((line, k) => (line === secondLines[k] ? [] : [k]));
         expect(differing, `${label}: siblings differ in the fact line only`).toHaveLength(1);
-        expect(firstLines[differing[0]]).toBe(first.sentence);
-        expect(secondLines[differing[0]]).toBe(second.sentence);
+        expect(firstLines[differing[0]!]).toBe(first.sentence);
+        expect(secondLines[differing[0]!]).toBe(second.sentence);
 
         // Links: exactly the --docs S body's links, verbatim, and nothing else to follow.
         const text = body(shape);

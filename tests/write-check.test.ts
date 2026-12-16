@@ -75,7 +75,7 @@ function load(cwd: string) {
     appendEntry: appended,
   };
   okfGodExtension(pi as any);
-  handlers.get("session_start")![0]({ type: "session_start", reason: "startup" }, ctx(cwd));
+  handlers.get("session_start")![0]!({ type: "session_start", reason: "startup" }, ctx(cwd));
   const toolResult = handlers.get("tool_result")![0]!;
   const list = (context: unknown) =>
     tools.get("okf_list").execute("id", {}, undefined, undefined, context);

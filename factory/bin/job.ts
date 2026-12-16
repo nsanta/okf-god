@@ -62,6 +62,7 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, relative, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
+import { fail, runCapture, splitlines } from "./lib.ts";
 
 const REPO = resolvePath(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const FACTORY = join(REPO, "factory");
@@ -169,12 +170,6 @@ const PROSE_TAGS = new Set([
 
 // ---- Python's string helpers, ported ---------------------------------------
 
-/** str.splitlines(): \n, \r, \r\n, \v, \f, \x1c-\x1e, \x85, \u2028, \u2029. */
-function splitlines(text: string): string[] {
-  // oxlint-disable-next-line eslint/no-control-regex -- Python str.splitlines
-  return text.split(/\r\n|\n|\r|\v|\f|\x1c|\x1d|\x1e|\x85|\u2028|\u2029/);
-}
-
 /** repr() of a string as Python prints it in a message: single quotes, double quotes when it holds `'` and no `"`. */
 function repr(value: unknown): string {
   if (typeof value !== "string") return JSON.stringify(value);
@@ -223,8 +218,7 @@ function elapsed(job: Job): string {
 // ---- Process helpers ---------------------------------------------------------
 
 function die(msg: string): never {
-  console.error(`job: ${msg}`);
-  process.exit(1);
+  return fail("job", msg, 1);
 }
 
 interface Result {
@@ -235,17 +229,8 @@ interface Result {
 
 /** subprocess.run(cmd, capture_output=True, text=True): the output normalised to \n as Python's text mode does. */
 function run(cmd: string[], cwd: string = REPO, check = true): Result {
-  const res = spawnSync(cmd[0], cmd.slice(1), {
-    cwd,
-    encoding: "utf8",
-    maxBuffer: 1 << 30,
-    input: "",
-  });
-  const out: Result = {
-    status: res.status,
-    stdout: (res.stdout ?? "").replace(/\r\n?/g, "\n"),
-    stderr: (res.stderr ?? "").replace(/\r\n?/g, "\n"),
-  };
+  const res = runCapture(cmd, { cwd, input: "", text: true });
+  const out: Result = { status: res.status, stdout: res.stdout, stderr: res.stderr };
   if (check && res.status !== 0) {
     throw new Refused(
       `\`${cmd.join(" ")}\` failed: ${(res.stderr || res.stdout || (res.error ? String(res.error.message) : "")).trim()}`,
@@ -2027,8 +2012,8 @@ function cmdMerge(job: Job): void {
       `${job.id}: gate reused: origin/${BASE} added nothing, so round-${job.round}/checks.md passed on ${head.slice(0, 7)}, the commit at HEAD`,
     );
   } else {
-    const gate = spawnSync(join(BIN, "gate"), [job.id, "--merge"], {
-      encoding: "utf8",
+    const gate = runCapture([join(BIN, "gate"), job.id, "--merge"], {
+      cwd: REPO,
       maxBuffer: 1 << 30,
     });
     if (gate.status !== 0) {

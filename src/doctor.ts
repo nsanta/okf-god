@@ -76,7 +76,7 @@ export interface StaleConcept {
 
 export interface DoctorOptions {
   /** The instant staleness is read at (default: now). */
-  now?: Date;
+  now?: Date | undefined;
 }
 
 /** Ten findings, one per section, over the graph's stats. */

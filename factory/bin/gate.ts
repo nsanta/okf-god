@@ -17,10 +17,10 @@
 //
 // Run by Node directly (type stripping); `gate` beside this file is the launcher.
 
-import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { fail, fnmatch, runCapture, splitlines } from "./lib.ts";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const FACTORY = join(REPO, "factory");
@@ -29,30 +29,12 @@ const CHECKS = join(FACTORY, "checks.sh");
 const TAIL = 80;
 const HOOK_TAIL = 40;
 
-/** Python's str.splitlines(): \n, \r, \r\n, \v, \f, \x1c-\x1e, \x85, \u2028, \u2029. */
-function splitlines(text: string): string[] {
-  // oxlint-disable-next-line eslint/no-control-regex -- Python str.splitlines
-  return text.split(/\r\n|\n|\r|\v|\f|\x1c|\x1d|\x1e|\x85|\u2028|\u2029/);
-}
-
-/** Python's fnmatch.fnmatch: `*` matches anything including `/`, `?` one character, `[seq]`/`[!seq]` classes. */
-function fnmatch(path: string, pattern: string): boolean {
-  const re = pattern
-    .replace(/([.+^${}()|[\]\\])/g, "\\$1")
-    .replace(/\*/g, ".*")
-    .replace(/\?/g, ".")
-    .replace(/\[!(.*?)\]/g, "[^$1]")
-    .replace(/\[(?![\]^])([^\]]*)\]/g, "[$1]");
-  return new RegExp(`^${re}$`).test(path);
-}
-
 function die(msg: string): never {
-  console.error(`gate: ${msg}`);
-  process.exit(2);
+  return fail("gate", msg, 2);
 }
 
 function git(worktree: string, args: string[]): string {
-  const res = spawnSync("git", args, { cwd: worktree, encoding: "utf8", maxBuffer: 1 << 30 });
+  const res = runCapture(["git", ...args], { cwd: worktree });
   if (res.status !== 0) die(`\`git ${args.join(" ")}\` failed: ${res.stderr.trim()}`);
   return res.stdout;
 }
@@ -73,10 +55,10 @@ function protectedChanges(worktree: string): string[] {
 
 function runChecks(worktree: string): { code: number; log: string; seconds: number } {
   const start = Date.now();
-  const res = spawnSync("bash", [CHECKS], { cwd: worktree, encoding: "utf8", maxBuffer: 1 << 30 });
+  const res = runCapture(["bash", CHECKS], { cwd: worktree, timeoutMs: 60 * 60 * 1000 });
   return {
     code: res.status ?? 1,
-    log: (res.stdout ?? "") + (res.stderr ?? ""),
+    log: res.stdout + res.stderr,
     seconds: Math.trunc((Date.now() - start) / 1000),
   };
 }

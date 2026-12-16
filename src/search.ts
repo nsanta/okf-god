@@ -14,11 +14,11 @@ export type SectionMap = ReadonlyMap<CatalogEntry, readonly Section[]>;
 
 export interface SearchOptions {
   /** Restrict results to one catalog kind. */
-  kind?: CatalogKind;
+  kind?: CatalogKind | undefined;
   /** Maximum number of matches returned. */
-  limit?: number;
+  limit?: number | undefined;
   /** An entry's sections, for `scope: "body"`; an entry with none, or absent, scores on its metadata alone. */
-  sections?: SectionMap;
+  sections?: SectionMap | undefined;
 }
 
 export const DEFAULT_SEARCH_LIMIT = 8;

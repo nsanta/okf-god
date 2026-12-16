@@ -264,7 +264,7 @@ export async function mapBundle(input: MapInput): Promise<MapResult> {
   let printed = blocks.length;
   for (;;) {
     // The first entry without its outline: the one the walk refused, or the first printed block dropped here.
-    const firstWithout = printed < blocks.length ? blocks[printed].index : refusedAt;
+    const firstWithout = printed < blocks.length ? blocks[printed]!.index : refusedAt;
     const left = total - firstWithout;
     const report =
       shown < total

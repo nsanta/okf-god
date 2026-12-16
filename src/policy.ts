@@ -21,7 +21,7 @@ export interface Replacement {
   /** True when the target is a cataloged concept. */
   resolved: boolean;
   /** The replacing concept, when resolved. */
-  entry?: CatalogEntry;
+  entry?: CatalogEntry | undefined;
 }
 
 /**

@@ -102,7 +102,7 @@ async function setup() {
   const mock = mockPi();
   okfGodExtension(mock.pi as any);
   // Production fires session_start before tools run; it sets the extension cwd.
-  mock.handlers.get("session_start")![0]({ type: "session_start", reason: "startup" }, mockCtx());
+  mock.handlers.get("session_start")![0]!({ type: "session_start", reason: "startup" }, mockCtx());
   return mock;
 }
 
@@ -313,7 +313,7 @@ describe("okf-god wiring", () => {
     const empty = mkdtempSync(join(tmpdir(), "okf-wiring-empty-"));
     mkdirSync(join(empty, ".pi"));
     writeFileSync(join(empty, ".pi/okf.json"), OKF_JSON, "utf8");
-    mock.handlers.get("session_start")![0](
+    mock.handlers.get("session_start")![0]!(
       { type: "session_start", reason: "startup" },
       mockCtx({ cwd: empty }),
     );
@@ -443,7 +443,7 @@ describe("okf-god wiring", () => {
 
   it("session_start restores usage from the branch and updates the widget only with UI", async () => {
     const { handlers } = await setup();
-    const sessionStart = handlers.get("session_start")![0];
+    const sessionStart = handlers.get("session_start")![0]!;
     const branch = [
       {
         type: "custom",
@@ -466,7 +466,7 @@ describe("okf-god wiring", () => {
 
   it("hides the widget when usage is zero", async () => {
     const { handlers } = await setup();
-    const sessionStart = handlers.get("session_start")![0];
+    const sessionStart = handlers.get("session_start")![0]!;
     const ctx = mockCtx({ hasUI: true });
     sessionStart({ type: "session_start", reason: "startup" }, ctx);
     expect(ctx.ui.setWidget).toHaveBeenCalledWith("okf-god", undefined, {
@@ -476,8 +476,8 @@ describe("okf-god wiring", () => {
 
   it("detects native reads of skills/agents and records skill usage", async () => {
     const { handlers, appended } = await setup();
-    const toolCall = handlers.get("tool_call")![0];
-    const toolResult = handlers.get("tool_result")![0];
+    const toolCall = handlers.get("tool_call")![0]!;
+    const toolResult = handlers.get("tool_result")![0]!;
     const ctx = mockCtx({ hasUI: true });
 
     toolCall(
@@ -510,7 +510,7 @@ describe("okf-god wiring", () => {
 
   it("records agent_spawn for subagent-shaped tool calls with an agent name", async () => {
     const { handlers, appended } = await setup();
-    const toolCall = handlers.get("tool_call")![0];
+    const toolCall = handlers.get("tool_call")![0]!;
     const ctx = mockCtx({ hasUI: false });
     toolCall(
       {
@@ -535,8 +535,8 @@ describe("okf-god wiring", () => {
 
   it("detects cataloged docs accessed via bash and records bash_read usage", async () => {
     const { handlers, appended } = await setup();
-    const toolCall = handlers.get("tool_call")![0];
-    const toolResult = handlers.get("tool_result")![0];
+    const toolCall = handlers.get("tool_call")![0]!;
+    const toolResult = handlers.get("tool_result")![0]!;
     const ctx = mockCtx({ hasUI: false });
 
     toolCall(
@@ -571,8 +571,8 @@ describe("okf-god wiring", () => {
 
   it("records nothing when a denylisted bash verb touches a cataloged doc", async () => {
     const { handlers, appended } = await setup();
-    const toolCall = handlers.get("tool_call")![0];
-    const toolResult = handlers.get("tool_result")![0];
+    const toolCall = handlers.get("tool_call")![0]!;
+    const toolResult = handlers.get("tool_result")![0]!;
     const ctx = mockCtx({ hasUI: false });
 
     toolCall(
@@ -602,8 +602,8 @@ describe("okf-god wiring", () => {
 
   it("detects native reads of cataloged docs and records doc_read usage", async () => {
     const { handlers, appended } = await setup();
-    const toolCall = handlers.get("tool_call")![0];
-    const toolResult = handlers.get("tool_result")![0];
+    const toolCall = handlers.get("tool_call")![0]!;
+    const toolResult = handlers.get("tool_result")![0]!;
     const ctx = mockCtx({ hasUI: false });
 
     toolCall(
@@ -639,9 +639,9 @@ describe("okf-god wiring", () => {
   it("ignores unknown event shapes without throwing", async () => {
     const { handlers } = await setup();
     const ctx = mockCtx();
-    expect(() => handlers.get("tool_call")![0]({ type: "tool_call" }, ctx)).not.toThrow();
-    expect(() => handlers.get("tool_result")![0]({ type: "tool_result" }, ctx)).not.toThrow();
-    expect(() => handlers.get("session_start")![0]({}, { hasUI: false })).not.toThrow();
+    expect(() => handlers.get("tool_call")![0]!({ type: "tool_call" }, ctx)).not.toThrow();
+    expect(() => handlers.get("tool_result")![0]!({ type: "tool_result" }, ctx)).not.toThrow();
+    expect(() => handlers.get("session_start")![0]!({}, { hasUI: false })).not.toThrow();
   });
 
   it("okf-reload invalidates caches and rescans", async () => {
@@ -701,7 +701,7 @@ describe("okf-god wiring", () => {
     await commands.get("okf-graph")!.handler("", ctx);
 
     expect(ctx.ui.notify).toHaveBeenCalledTimes(1);
-    const text = ctx.ui.notify.mock.calls[0][0] as string;
+    const text = ctx.ui.notify.mock.calls[0]![0] as string;
     expect(text).not.toContain("flowchart LR");
     // The fixture workspace always has the deploy ──▶ runbook link.
     expect(text).toContain("──▶");
@@ -791,7 +791,7 @@ describe("okf-god wiring", () => {
     });
     const mock = mockPi();
     okfGodExtension(mock.pi as any);
-    mock.handlers.get("session_start")![0](
+    mock.handlers.get("session_start")![0]!(
       { type: "session_start", reason: "startup" },
       mockCtx({ cwd: fresh }),
     );
@@ -880,7 +880,7 @@ describe("okf-god wiring", () => {
     const explicit = await read({ links: true });
     const [offText, onText, explicitText] = [off, on, explicit].map(
       (result) => result.content[0].text as string,
-    );
+    ) as [string, string, string];
 
     // links unset and links: true print the Links: line; links: false drops exactly that line.
     expect(onText).toMatch(/^Links: /m);
@@ -1031,11 +1031,11 @@ describe("okf-god wiring", () => {
     expect(ctx.ui.notify).toHaveBeenCalledWith(expect.stringContaining("Predicates:"), "info");
 
     await commands.get("okf-graph")!.handler("--mermaid", ctx);
-    const mermaid = ctx.ui.notify.mock.calls[1][0] as string;
+    const mermaid = ctx.ui.notify.mock.calls[1]![0] as string;
     expect(mermaid).toContain("-- depends_on -->");
 
     await commands.get("okf-types")!.handler("depends_on", ctx);
-    expect(ctx.ui.notify.mock.calls[2][0]).toContain("needs the target");
+    expect(ctx.ui.notify.mock.calls[2]![0]).toContain("needs the target");
   });
 
   // --- declared vocabulary (schema concepts) ---
@@ -1082,7 +1082,7 @@ describe("okf-god wiring", () => {
 
     const ctx = mockCtx();
     await commands.get("okf-types")!.handler("--check", ctx);
-    expect(ctx.ui.notify.mock.calls[0][0]).toContain("[direction-violation]");
+    expect(ctx.ui.notify.mock.calls[0]![0]).toContain("[direction-violation]");
   });
 
   // --- /okf-doctor: what the bundle asserts but does not declare ---
@@ -1091,7 +1091,7 @@ describe("okf-god wiring", () => {
     const fresh = freshWorkspace(); // deploy (no type) links runbook (Playbook) with a plain link
     const mock = mockPi();
     okfGodExtension(mock.pi as any);
-    mock.handlers.get("session_start")![0](
+    mock.handlers.get("session_start")![0]!(
       { type: "session_start", reason: "startup" },
       mockCtx({ cwd: fresh }),
     );
@@ -1103,7 +1103,7 @@ describe("okf-god wiring", () => {
 
     const whole = mockCtx({ cwd: fresh });
     await doctor.handler("", whole);
-    const text = whole.ui.notify.mock.calls[0][0] as string;
+    const text = whole.ui.notify.mock.calls[0]![0] as string;
     expect(whole.ui.notify).toHaveBeenCalledWith(
       expect.stringContaining("Untyped pairs (1 pair, 1 link)"),
       "warning",
@@ -1118,7 +1118,7 @@ describe("okf-god wiring", () => {
 
     const one = mockCtx({ cwd: fresh });
     await doctor.handler(" untyped-pairs ", one);
-    const section = one.ui.notify.mock.calls[0][0] as string;
+    const section = one.ui.notify.mock.calls[0]![0] as string;
     expect(one.ui.notify).toHaveBeenCalledWith(expect.stringContaining("Untyped pairs"), "warning");
     expect(section).toContain(
       "skill/deploy → doc/runbook — declare an Edge Type for this pair, or type the links",
@@ -1327,7 +1327,7 @@ describe("okf-god wiring", () => {
   function sessionIn(dir: string) {
     const mock = mockPi();
     okfGodExtension(mock.pi as any);
-    mock.handlers.get("session_start")![0](
+    mock.handlers.get("session_start")![0]!(
       { type: "session_start", reason: "startup" },
       mockCtx({ cwd: dir }),
     );
@@ -2437,7 +2437,7 @@ describe("okf-god wiring", () => {
       const ctx = mockCtx();
       await commands.get("okf-usage")!.handler("", ctx);
       const saved = counterfactual - returned;
-      expect(ctx.ui.notify.mock.calls[0][0].split("\n")[1]).toBe(
+      expect(ctx.ui.notify.mock.calls[0]![0].split("\n")[1]).toBe(
         `saved ${saved} / ${counterfactual} tokens (${Math.round((saved / counterfactual) * 100)}%)`,
       );
       // The credit is spent, as after a full read: a second view of the file is usage without numbers.
@@ -2865,11 +2865,11 @@ describe("okf-god wiring", () => {
     const tokens = Math.floor(readFileSync(path, "utf8").length / 4);
     const ctx = mockCtx({ hasUI: true });
 
-    await handlers.get("tool_call")![0](
+    await handlers.get("tool_call")![0]!(
       { type: "tool_call", toolCallId: "read-ledger", toolName: "read", input: { path } },
       ctx,
     );
-    handlers.get("tool_result")![0](
+    handlers.get("tool_result")![0]!(
       {
         type: "tool_result",
         toolCallId: "read-ledger",
@@ -2893,7 +2893,7 @@ describe("okf-god wiring", () => {
     // Without a UI the line sits directly under the counts, ahead of the recent events the cap can cut.
     const plain = mockCtx();
     await commands.get("okf-usage")!.handler("", plain);
-    expect(plain.ui.notify.mock.calls[0][0].split("\n")).toEqual([
+    expect(plain.ui.notify.mock.calls[0]![0].split("\n")).toEqual([
       "OKF usage — 0 skills · 1 docs · 0 agents",
       `saved 0 / ${tokens} tokens (0%)`,
       "doc/runbook (doc_read)",
@@ -2916,8 +2916,8 @@ describe("okf-god wiring", () => {
   it("a bash call records every file it names as one call; an errored call records nothing", async () => {
     const { handlers, appended } = await setup();
     write("docs/ledger-second.md", "---\ntype: Guide\n---\nSecond body.\n");
-    const toolCall = handlers.get("tool_call")![0];
-    const toolResult = handlers.get("tool_result")![0];
+    const toolCall = handlers.get("tool_call")![0]!;
+    const toolResult = handlers.get("tool_result")![0]!;
     const ctx = mockCtx({ hasUI: true });
 
     await toolCall(
@@ -2986,11 +2986,11 @@ describe("okf-god wiring", () => {
     const tokens = Math.floor(readFileSync(path, "utf8").length / 4);
     rmSync(path);
 
-    await handlers.get("tool_call")![0](
+    await handlers.get("tool_call")![0]!(
       { type: "tool_call", toolCallId: "read-gone", toolName: "read", input: { path } },
       mockCtx(),
     );
-    handlers.get("tool_result")![0](
+    handlers.get("tool_result")![0]!(
       {
         type: "tool_result",
         toolCallId: "read-gone",
@@ -3070,7 +3070,7 @@ describe("okf-god wiring", () => {
       // Malformed numbers: dropped, as any invalid payload.
       { type: "custom", customType: "okf-god:usage", data: { ...booked, tokensReturned: 1.5 } },
     ];
-    const sessionStart = handlers.get("session_start")![0];
+    const sessionStart = handlers.get("session_start")![0]!;
     const withUi = mockCtx({ hasUI: true, sessionManager: { getBranch: () => branch } });
     sessionStart({ type: "session_start", reason: "resume" }, withUi);
     expect(appended).toHaveLength(0);
@@ -3083,7 +3083,7 @@ describe("okf-god wiring", () => {
     const usageText = async (): Promise<string[]> => {
       const plain = mockCtx();
       await commands.get("okf-usage")!.handler("", plain);
-      return plain.ui.notify.mock.calls[0][0].split("\n");
+      return plain.ui.notify.mock.calls[0]![0].split("\n");
     };
     const afterReplay = await usageText();
     expect(afterReplay).toEqual([
@@ -3118,13 +3118,13 @@ describe("okf-god wiring", () => {
         data: { kind: "doc", name: "runbook", path: "/x", source: "doc_read", ts: 1 },
       },
     ];
-    handlers.get("session_start")![0](
+    handlers.get("session_start")![0]!(
       { type: "session_start", reason: "resume" },
       mockCtx({ sessionManager: { getBranch: () => branch } }),
     );
     const ctx = mockCtx();
     await commands.get("okf-usage")!.handler("", ctx);
-    expect(ctx.ui.notify.mock.calls[0][0]).toBe(
+    expect(ctx.ui.notify.mock.calls[0]![0]).toBe(
       "OKF usage — 0 skills · 1 docs · 0 agents\ndoc/runbook (doc_read)",
     );
   });
@@ -3136,7 +3136,7 @@ describe("okf-god wiring", () => {
     const fresh = freshWorkspace({ "docs/usage-guide.md": USAGE_GUIDE });
     const mock = mockPi();
     okfGodExtension(mock.pi as any);
-    mock.handlers.get("session_start")![0](
+    mock.handlers.get("session_start")![0]!(
       { type: "session_start", reason: "startup" },
       mockCtx({ cwd: fresh }),
     );
@@ -3532,7 +3532,7 @@ describe("okf-god wiring", () => {
     });
     const mock = mockPi();
     okfGodExtension(mock.pi as any);
-    mock.handlers.get("session_start")![0](
+    mock.handlers.get("session_start")![0]!(
       { type: "session_start", reason: "startup" },
       mockCtx({ cwd: fresh }),
     );
@@ -3668,7 +3668,7 @@ describe("okf-god wiring", () => {
       counterfactual: Math.floor(readFileSync(path, "utf8").length / 4),
     });
     // The native-activity hooks see an `okf` call like any other: no shape matches, so the read is booked once, by its handler.
-    await handlers.get("tool_call")![0](
+    await handlers.get("tool_call")![0]!(
       {
         type: "tool_call",
         toolCallId: "okf-read",
@@ -3677,7 +3677,7 @@ describe("okf-god wiring", () => {
       },
       ctx,
     );
-    handlers.get("tool_result")![0](
+    handlers.get("tool_result")![0]!(
       {
         type: "tool_result",
         toolCallId: "okf-read",

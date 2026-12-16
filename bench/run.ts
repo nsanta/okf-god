@@ -603,9 +603,9 @@ export interface SummaryInfo {
   /** True when every invocation ran under `--warm` (cache-warm regime). */
   warm: boolean;
   /** True under `--guided`: the okf-god arm's prompt asked for the tool by name. */
-  guided?: boolean;
+  guided?: boolean | undefined;
   /** Label of the realistic fixture; unset for the synthetic one (size and seed are printed instead). */
-  fixture?: string;
+  fixture?: string | undefined;
 }
 
 function fmtPair(m: number | null, sd: number | null, digits: number): string {
@@ -757,11 +757,11 @@ export interface PlanInfo {
   inForce: number;
   negativeControl: number;
   /** Opt-in procedural suite (realistic fixture); 0 when not selected. */
-  procedural?: number;
+  procedural?: number | undefined;
   /** Opt-in hostile suite (realistic fixture); 0 when not selected. */
-  hostile?: number;
+  hostile?: number | undefined;
   /** Label of the realistic fixture; unset for the synthetic one. */
-  fixture?: string;
+  fixture?: string | undefined;
   /** True after fixture generation (exact task counts); false for pre-run estimates. */
   countsExact: boolean;
 }
