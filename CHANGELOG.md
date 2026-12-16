@@ -1,3 +1,13 @@
+## [Unreleased]
+
+### Security
+
+- Hardening pass (phase 1): a project's `.pi/okf.json` can no longer send `/okf-sync` credentials to an arbitrary or unencrypted remote host (the ArcadeDB URL must be `https://` unless loopback) or inject SQL through the database name (`[A-Za-z0-9_][A-Za-z0-9_.-]*`), every request carries a 10 s timeout, and a non-Latin-1 password no longer crashes the basic-auth header. `okf_scaffold` writes with `O_EXCL` (`flag: "wx"`) so an existing file or symlink is still refused if created after the proposal check; `/okf-export` refuses an existing file unless `--force` is passed. Documents over 2 MiB are bounded everywhere (`src/limits.ts`): the scan skips them, the reader cuts them with a marker, the section index stays empty, and `okf_check` reports `oversize-file`. The factory CLI scripts validate job ids (no path traversal in `job`/`gate`/dashboard listings) and `job check` verifies Node ≥ 22.18 for the type-stripped scripts.
+
+### Added
+
+- Tooling and CI: `oxlint` and `oxfmt` (`npm run lint`, `npm run format`, `npm run format:check`), both wired into `factory/checks.sh`, and a GitHub Actions workflow (`.github/workflows/ci.yml`) running typecheck, lint, format check, tests and the benchmark harness.
+
 ## [0.2.0] - 2026-12-09
 
 ### Added

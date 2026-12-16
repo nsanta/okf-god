@@ -19,7 +19,7 @@
  * Severity: `error` means the file is not a concept or would not be indexed
  * as one; `warning` means a consumer will misread it; `info` is advice.
  */
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { basename, dirname, join, relative } from "node:path";
 import type { BundleMeta } from "./bundle.ts";
 import {
@@ -38,6 +38,7 @@ import {
   parseLinkTitle,
 } from "./graph.ts";
 import { isHtmlPath, parseHtmlMeta } from "./htmlmeta.ts";
+import { MAX_DOC_BYTES, readTextBounded } from "./limits.ts";
 import { replacementFor } from "./policy.ts";
 import { normalizeStatus, normalizeVerifiedList, parseInstant } from "./trust.ts";
 import {
@@ -63,7 +64,7 @@ export interface CheckOptions {
   roots?: CatalogRoots;
   bundles?: readonly BundleMeta[];
   vocabulary?: Vocabulary;
-  /** File reader override (defaults to fs.readFile). */
+  /** File reader override (defaults to a capped UTF-8 read, `readTextBounded`). */
   read?: (path: string) => Promise<string>;
   now?: Date;
 }
@@ -75,7 +76,14 @@ type TargetState = "resolved" | "non-concept" | "missing";
 
 /** Read a draft and report what a consumer would trip over. Never throws. */
 export async function checkDocument(path: string, opts: CheckOptions): Promise<Finding[]> {
-  const read = opts.read ?? ((file: string) => readFile(file, "utf8"));
+  let truncatedBySize = false;
+  const read =
+    opts.read ??
+    (async (file: string): Promise<string> => {
+      const bounded = await readTextBounded(file);
+      truncatedBySize = bounded.truncated;
+      return bounded.text;
+    });
   let raw: string;
   try {
     raw = await read(path);
@@ -102,6 +110,13 @@ export async function checkDocument(path: string, opts: CheckOptions): Promise<F
       line === undefined ? { severity, code, message } : { severity, code, message, line },
     );
   };
+  if (truncatedBySize) {
+    add(
+      "warning",
+      "oversize-file",
+      `The file is larger than ${MAX_DOC_BYTES} bytes; only its first ${raw.length} characters were checked.`,
+    );
+  }
   const lineOf = (key: string): number | undefined =>
     lineOfKey(raw, html, key, newlinesBefore(raw, body));
 

@@ -2,6 +2,7 @@ import { readFile, readdir, stat } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { parseFrontmatter } from "./frontmatter.ts";
 import { extractHtmlHeadings, isHtmlPath, parseHtmlMeta } from "./htmlmeta.ts";
+import { MAX_DOC_BYTES } from "./limits.ts";
 import { deriveTrustTier, isStale, normalizeStatus } from "./trust.ts";
 
 /** Catalog resource kinds. */
@@ -178,6 +179,7 @@ async function indexFile(
   let currentStat: CatalogCacheStat;
   try {
     const info = await stat(path);
+    if (info.size > MAX_DOC_BYTES) return undefined; // oversize documents are never indexed or read
     currentStat = { mtimeMs: info.mtimeMs, size: info.size };
   } catch {
     return undefined;

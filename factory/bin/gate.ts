@@ -81,7 +81,10 @@ function runChecks(worktree: string): { code: number; log: string; seconds: numb
   };
 }
 
+const JOB_ID = /^[0-9A-Za-z][0-9A-Za-z._-]*$/;
+
 function loadJob(jobId: string): { round: number; worktree: string } {
+  if (!JOB_ID.test(jobId) || jobId.includes("..")) die(`invalid job id: ${JSON.stringify(jobId)}`);
   const path = join(FACTORY, "jobs", jobId, "job.json");
   if (!existsSync(path)) die(`no job ${jobId}`);
   const job = JSON.parse(readFileSync(path, "utf8"));

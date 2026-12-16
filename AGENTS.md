@@ -57,6 +57,9 @@ ships (`npx tsx`), never `node --experimental-strip-types` on an installed packa
 
 ## Software factory
 
+The factory's scripts in `factory/bin/` are run as TypeScript by Node itself and need Node ≥ 22.18
+(`job check` verifies it); the extension itself supports Node ≥ 20.
+
 `/factory run` builds every open GitHub issue labeled `factory` through
 intake → spec → build → gate → review → approve, one PR per issue. State is in
 `factory/jobs/` (gitignored); `factory/bin/job` is its only writer. Checks:

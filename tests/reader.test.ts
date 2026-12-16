@@ -1,4 +1,5 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { MAX_DOC_BYTES } from "../src/limits.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -31,6 +32,15 @@ function entryAt(fileName: string): CatalogEntry {
 }
 
 describe("readResource", () => {
+  it("bends at the read cap for an oversize file and says so", async () => {
+    const path = join(DIR, "oversize.md");
+    writeFileSync(path, "a".repeat(MAX_DOC_BYTES + 1), "utf8");
+    const result = await readResource(entryAt("oversize.md"));
+    expect(result.truncated).toBe(true);
+    expect(result.rawChars).toBeLessThanOrEqual(MAX_DOC_BYTES);
+    expect(result.text).toContain("read limit");
+  });
+
   it("returns the full text without truncation under the limit", async () => {
     const path = join(DIR, "small.md");
     writeFileSync(path, "a".repeat(100), "utf8");

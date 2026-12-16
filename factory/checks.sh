@@ -12,6 +12,8 @@ npm ci --prefer-offline --no-audit --no-fund
 
 # The extension and its tests (src/, tests/; see vitest.config.ts and tsconfig.json).
 npm run typecheck
+npm run lint
+npm run format:check
 npm test
 
 # The benchmark harness (bench/) keeps its own vitest config and tsconfig so the

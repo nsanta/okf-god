@@ -82,20 +82,85 @@ describe("readArcadeConfig (graph.backend in .pi/okf.json)", () => {
     ).toBeUndefined();
     expect(
       readArcadeConfig(
-        { graph: { backend: "arcadedb", url: "http://x:2480/", database: "okf" } },
+        { graph: { backend: "arcadedb", url: "https://arcade.example:2480/", database: "okf" } },
         {},
       )?.url,
-    ).toBe("http://x:2480");
+    ).toBe("https://arcade.example:2480");
     expect(
       readArcadeConfig(
-        { graph: { backend: "arcadedb", url: "http://x", database: "okf", create: false } },
+        { graph: { backend: "arcadedb", url: "https://x", database: "okf", create: false } },
         {},
       )?.create,
     ).toBe(false);
   });
+
+  it("refuses a project file that would send credentials to an unencrypted remote host or smuggle SQL", () => {
+    // Plain http is loopback only; a remote host must use https.
+    expect(
+      readArcadeConfig(
+        { graph: { backend: "arcadedb", url: "http://arcade.example:2480", database: "okf" } },
+        {},
+      ),
+    ).toBeUndefined();
+    expect(
+      readArcadeConfig(
+        { graph: { backend: "arcadedb", url: "ftp://localhost:2480", database: "okf" } },
+        {},
+      ),
+    ).toBeUndefined();
+    // A database name cannot carry SQL or path tricks.
+    for (const database of ["okf; drop database x", "okf/e", "okf db", "../okf"]) {
+      expect(
+        readArcadeConfig(
+          { graph: { backend: "arcadedb", url: "http://localhost:2480", database } },
+          {},
+        ),
+      ).toBeUndefined();
+    }
+    // Loopback https/http with a plain identifier is accepted.
+    expect(
+      readArcadeConfig(
+        { graph: { backend: "arcadedb", url: "http://127.0.0.1:2480", database: "okf-1_a.b" } },
+        {},
+      )?.database,
+    ).toBe("okf-1_a.b");
+  });
 });
 
 describe("syncToArcade", () => {
+  it("refuses an unsafe config before any request and bounds each request with a timeout", async () => {
+    const { fetch, calls } = fakeFetch([]);
+    const base = await input();
+    await expect(
+      syncToArcade(
+        base,
+        { url: "http://arcade.example:2480", database: "okf", token: "secret" },
+        { fetch: fetch as never },
+      ),
+    ).rejects.toThrow(/https:\/\/ unless the host is loopback/);
+    await expect(
+      syncToArcade(
+        base,
+        { url: "http://localhost:2480", database: "okf; DROP DATABASE x", token: "secret" },
+        { fetch: fetch as never },
+      ),
+    ).rejects.toThrow(/graph\.database/);
+    expect(calls).toHaveLength(0);
+
+    const ok = fakeFetch([
+      { status: 200, body: { result: true } },
+      { status: 200, body: { result: "ok" } },
+      { status: 200, body: { result: "ok" } },
+      { status: 200, body: { vertices: 3, edges: 1 } },
+    ]);
+    await syncToArcade(
+      base,
+      { url: "http://localhost:2480", database: "okf" },
+      { fetch: ok.fetch as never },
+    );
+    for (const call of ok.calls) expect(call.init.signal).toBeInstanceOf(AbortSignal);
+  });
+
   const config: ArcadeConfig = {
     url: "http://localhost:2480",
     database: "okf",

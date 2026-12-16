@@ -5,6 +5,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { readBundleMeta } from "../src/bundle.ts";
 import { scanCatalog, type CatalogRoots } from "../src/catalog.ts";
 import { checkDocument, describeFindings, type Finding } from "../src/check.ts";
+import { MAX_DOC_BYTES } from "../src/limits.ts";
 
 const FIXTURES = mkdtempSync(join(tmpdir(), "okf-check-"));
 afterAll(() => {
@@ -140,6 +141,12 @@ describe("checkDocument (gate before a draft enters the bundle)", () => {
     const findings = await check("docs/page.html");
     expect(codes(findings, "warning")).toEqual(["generated-by-missing", "link-broken"]);
     expect(codes(findings, "error")).toEqual([]);
+  });
+
+  it("warns when the draft is larger than the read cap instead of reading it all", async () => {
+    write("docs/oversize.md", "---\ntype: Playbook\n---\n" + "a".repeat(MAX_DOC_BYTES));
+    const findings = await check("docs/oversize.md");
+    expect(codes(findings)).toContain("oversize-file");
   });
 
   it("never throws on an unreadable file", async () => {

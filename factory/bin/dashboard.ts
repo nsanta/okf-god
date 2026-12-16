@@ -127,7 +127,7 @@ function serve(
   if (pathname === "/jobs/") return json(res, { jobs: jobIds() });
   if (pathname === "/jobs/_runs/") return json(res, { runs: runSummaries() });
   const job = /^\/jobs\/([^/]+)\/$/.exec(pathname);
-  if (job && !job[1].startsWith("..")) {
+  if (job && /^[0-9A-Za-z][0-9A-Za-z._-]*$/.test(job[1])) {
     const dir = join(JOBS, job[1]);
     if (!existsSync(dir)) return notFound(res, "such job");
     return json(res, { files: markdownFiles(dir) });

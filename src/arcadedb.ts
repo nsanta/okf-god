@@ -42,11 +42,50 @@ export interface ArcadeConfig {
 export const ARCADEDB_TOKEN_ENV = "OKF_ARCADEDB_TOKEN";
 export const ARCADEDB_PASSWORD_ENV = "OKF_ARCADEDB_PASSWORD";
 
+/** A database name that is safe inside the `create database <name>` statement and a URL path. */
+export const ARCADEDB_DATABASE_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
+
+/** Per-request timeout for every HTTP call to the server. */
+export const ARCADEDB_TIMEOUT_MS = 10_000;
+
+const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+
+/**
+ * Validate a server URL: `https://` anywhere, plain `http://` only on a
+ * loopback host (a remote server must be encrypted, since a bearer or basic
+ * credential travels on every call). Returns undefined when unusable.
+ */
+export function arcadeUrlProblem(url: string): string | undefined {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return "is not a valid URL";
+  }
+  if (parsed.protocol === "https:") return undefined;
+  if (parsed.protocol !== "http:") return `must be http:// or https://, not ${parsed.protocol}`;
+  if (LOOPBACK_HOSTS.has(parsed.hostname)) return undefined;
+  return "must use https:// unless the host is loopback (localhost, 127.0.0.1 or ::1)";
+}
+
+/** Why a config cannot be synced, or undefined when it is safe to send credentials to. */
+export function arcadeConfigProblem(config: ArcadeConfig): string | undefined {
+  const urlProblem = arcadeUrlProblem(config.url);
+  if (urlProblem) return `graph.url ${urlProblem}`;
+  if (!ARCADEDB_DATABASE_NAME.test(config.database)) {
+    return `graph.database "${config.database}" must match ${ARCADEDB_DATABASE_NAME.source}`;
+  }
+  return undefined;
+}
+
 /**
  * Read `graph.backend = "arcadedb"` out of `.pi/okf.json`. Returns undefined
- * when no ArcadeDB backend is configured or the url/database are missing.
- * `token` and `password` are ignored in the file: they come from the
- * environment (`OKF_ARCADEDB_TOKEN`, `OKF_ARCADEDB_PASSWORD`).
+ * when no ArcadeDB backend is configured, the url/database are missing, or
+ * either fails validation (`arcadeConfigProblem`): the project file is
+ * untrusted input, so it can never point a credentialed sync at an arbitrary
+ * host or smuggle SQL through the database name. `token` and `password` are
+ * ignored in the file: they come from the environment (`OKF_ARCADEDB_TOKEN`,
+ * `OKF_ARCADEDB_PASSWORD`).
  */
 export function readArcadeConfig(
   config: OkfConfig | undefined,
@@ -60,6 +99,7 @@ export function readArcadeConfig(
   const result: ArcadeConfig = { url, database, create: graph.create !== false };
   const user = typeof graph.user === "string" ? graph.user.trim() : "";
   if (user.length > 0) result.user = user;
+  if (arcadeConfigProblem(result)) return undefined;
   const password = env[ARCADEDB_PASSWORD_ENV];
   if (password) result.password = password;
   const token = env[ARCADEDB_TOKEN_ENV];
@@ -89,12 +129,16 @@ export async function syncToArcade(
   config: ArcadeConfig,
   deps: SyncDeps = {},
 ): Promise<SyncResult> {
+  const problem = arcadeConfigProblem(config);
+  if (problem) throw new Error(`Refusing to sync: ${problem}.`);
   const doFetch: Fetch =
     deps.fetch ?? ((input: string | URL, init?: RequestInit) => globalThis.fetch(input, init));
   const headers: Record<string, string> = { Accept: "application/json" };
   if (config.token) headers["Authorization"] = `Bearer ${config.token}`;
   else if (config.user && config.password) {
-    headers["Authorization"] = `Basic ${btoa(`${config.user}:${config.password}`)}`;
+    // Buffer, not btoa: a non-Latin-1 password must not crash the sync.
+    const credentials = Buffer.from(`${config.user}:${config.password}`, "utf8").toString("base64");
+    headers["Authorization"] = `Basic ${credentials}`;
   }
 
   const call = async (
@@ -103,7 +147,11 @@ export async function syncToArcade(
     body?: unknown,
     contentType?: string,
   ): Promise<unknown> => {
-    const init: RequestInit = { method, headers: { ...headers } };
+    const init: RequestInit = {
+      method,
+      headers: { ...headers },
+      signal: AbortSignal.timeout(ARCADEDB_TIMEOUT_MS),
+    };
     if (body !== undefined) {
       init.body = typeof body === "string" ? body : JSON.stringify(body);
       (init.headers as Record<string, string>)["Content-Type"] = contentType ?? "application/json";

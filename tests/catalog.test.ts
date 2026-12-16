@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { buildEntry, CatalogCache, scanCatalog, type CatalogKind } from "../src/catalog.ts";
+import { MAX_DOC_BYTES } from "../src/limits.ts";
 
 const FIXTURES = mkdtempSync(join(tmpdir(), "okf-catalog-"));
 afterAll(() => {
@@ -198,5 +199,28 @@ describe("scanCatalog", () => {
     const rescanned = sized(await scanCatalog(fixtureRoots(), { cache }));
     expect(rescanned?.description).toBe("Longer now.");
     expect(rescanned?.rawChars).toBe(second.length);
+  });
+});
+
+describe("oversize documents", () => {
+  it("are skipped at scan time", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "okf-catalog-big-"));
+    try {
+      mkdirSync(join(dir, "docs"), { recursive: true });
+      writeFileSync(
+        join(dir, "docs", "big.md"),
+        "---\ndescription: Big\ntags: []\n---\n" + "a".repeat(MAX_DOC_BYTES),
+        "utf8",
+      );
+      writeFileSync(
+        join(dir, "docs", "small.md"),
+        "---\ndescription: Small\ntags: []\n---\n",
+        "utf8",
+      );
+      const entries = await scanCatalog({ skill: [], doc: [join(dir, "docs")], agent: [] });
+      expect(entries.map((e) => e.name)).toEqual(["small"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

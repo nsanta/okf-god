@@ -1,4 +1,5 @@
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
+import { MAX_DOC_BYTES, readTextBounded } from "./limits.ts";
 import type { CatalogCacheStat, CatalogEntry } from "./catalog.ts";
 import { parseFrontmatter, type FrontmatterResult } from "./frontmatter.ts";
 import { extractHtmlHeadings, isHtmlPath, parseHtmlMeta } from "./htmlmeta.ts";
@@ -48,7 +49,7 @@ export async function readResource(
   entry: CatalogEntry,
   maxChars: number = DEFAULT_MAX_CHARS,
 ): Promise<ReadResult> {
-  const raw = await readFile(entry.path, "utf8");
+  const { text: raw, truncated: sizeCapped } = await readTextBounded(entry.path);
   let frontmatter: FrontmatterResult | undefined;
   let text: string;
   if (isHtmlPath(entry.path)) {
@@ -59,7 +60,17 @@ export async function readResource(
     frontmatter = parseFrontmatter(raw);
     text = frontmatter.ok ? frontmatter.body : raw;
   }
-  const result: ReadResult = { ...limitText(text, entry.path, maxChars), rawChars: raw.length };
+  const limited = limitText(text, entry.path, maxChars);
+  const result: ReadResult = sizeCapped
+    ? {
+        text:
+          limited.text +
+          `\n\n[... file exceeds the ${MAX_DOC_BYTES}-byte read limit; only its first ${raw.length} characters were read.]\n`,
+        truncated: true,
+        totalChars: limited.totalChars,
+        rawChars: raw.length,
+      }
+    : { ...limited, rawChars: raw.length };
   if (frontmatter) result.frontmatter = frontmatter;
   return result;
 }
@@ -211,9 +222,10 @@ export class SectionIndexCache {
       return cached.index;
     }
 
+    if (current.size > MAX_DOC_BYTES) return EMPTY_INDEX; // oversize: never indexed
     let raw: string;
     try {
-      raw = await readFile(entry.path, "utf8");
+      raw = await readTextBounded(entry.path).then((read) => read.text);
     } catch {
       return EMPTY_INDEX;
     }

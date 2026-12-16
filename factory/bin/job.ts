@@ -281,7 +281,11 @@ function stdin(): string {
 
 // ---- Job files -------------------------------------------------------------
 
+/** A job id as `job create` writes it (NNN-slug) or a legacy folder name: one safe path segment. */
+const JOB_ID = /^[0-9A-Za-z][0-9A-Za-z._-]*$/;
+
 function jobDir(jobId: string): string {
+  if (!JOB_ID.test(jobId) || jobId.includes("..")) die(`invalid job id: ${repr(jobId)}`);
   return join(JOBS, jobId);
 }
 
@@ -3021,6 +3025,15 @@ function cmdReportCheck(arg: string): void {
  * `adaptation pending:` line. */
 function cmdCheck(): void {
   const problems: string[] = [];
+  // The scripts in factory/bin are run as TypeScript by Node itself (type stripping).
+  const [nodeMajor, nodeMinor] = process.versions.node.split(".").map(Number);
+  if (nodeMajor < 22 || (nodeMajor === 22 && nodeMinor < 18)) {
+    problems.push(
+      `node ${process.versions.node}: the factory's scripts run TypeScript directly and need Node >= 22.18`,
+    );
+  } else if (!problems.length) {
+    console.log(`node ok (${process.versions.node})`);
+  }
   for (const key of [
     "concurrency",
     "max_rounds",

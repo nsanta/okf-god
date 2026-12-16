@@ -1162,6 +1162,18 @@ describe("okf-god wiring", () => {
     expect(doc.nodes.some((n: any) => n.name === "runbook")).toBe(true);
     expect(ctx.ui.notify).toHaveBeenCalledWith(expect.stringContaining(out), "info");
 
+    const before = readFileSync(out, "utf8");
+    const refused = mockCtx();
+    await commands.get("okf-export")!.handler(`json ${out}`, refused);
+    expect(refused.ui.notify).toHaveBeenCalledWith(
+      expect.stringMatching(/Refusing to overwrite/),
+      "warning",
+    );
+    expect(readFileSync(out, "utf8")).toBe(before);
+    const forced = mockCtx();
+    await commands.get("okf-export")!.handler(`json --force ${out}`, forced);
+    expect(forced.ui.notify).toHaveBeenCalledWith(expect.stringContaining(out), "info");
+
     const ctx2 = mockCtx();
     await commands.get("okf-export")!.handler("mermaid", ctx2);
     expect(existsSync(join(CWD, "okf-graph.mmd"))).toBe(true);

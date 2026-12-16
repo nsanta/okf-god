@@ -1395,7 +1395,16 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
         if (!params.write)
           return textResult([...head, ...blockLines, skeleton].join("\n"), resultDetails);
         await mkdir(dirname(proposal.path), { recursive: true });
-        await writeFile(proposal.path, skeleton, "utf8");
+        try {
+          // wx (O_EXCL): the file is created only when absent, closing the stat-then-write gap.
+          await writeFile(proposal.path, skeleton, { encoding: "utf8", flag: "wx" });
+        } catch (writeError) {
+          if ((writeError as NodeJS.ErrnoException).code === "EEXIST") {
+            const error = `Refusing to write ${proposal.path}: it already exists. okf-god never overwrites a concept.`;
+            return textResult(error, { ...resultDetails, error });
+          }
+          throw writeError;
+        }
         invalidateCaches();
         const wrote = `Wrote ${proposal.path} as a draft (unverified). Fill the body from sources, then run okf_check on it.`;
         return textResult([...head, ...blockLines, wrote].join("\n"), {
@@ -1715,10 +1724,13 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
 
   pi.registerCommand("okf-export", {
     description:
-      "Write the knowledge graph to a file: /okf-export [json|mermaid|jsonld|ntriples|arcadedb] [file]",
+      "Write the knowledge graph to a file: /okf-export [json|mermaid|jsonld|ntriples|arcadedb] [--force] [file]",
     handler: async (args, ctx) => {
       try {
-        const [formatArg, ...rest] = args.trim().split(/\s+/);
+        const tokens = args.trim().split(/\s+/).filter(Boolean);
+        const force = tokens.includes("--force");
+        const rest = tokens.filter((token) => token !== "--force");
+        const [formatArg, ...pathParts] = rest;
         const format = (formatArg || "json") as ExportFormat;
         if (!EXPORT_FORMATS.includes(format)) {
           ctx.ui.notify(
@@ -1730,8 +1742,13 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
         const state = await ensureCatalog();
         const ontology = await ensureOntology();
         const input: ExportInput = { graph: await ensureGraph(), ontology };
-        const target = rest.length > 0 ? rest.join(" ") : join(cwd, EXPORT_FILE_NAMES[format]);
+        const target =
+          pathParts.length > 0 ? pathParts.join(" ") : join(cwd, EXPORT_FILE_NAMES[format]);
         const file = isAbsolute(target) ? target : resolve(cwd, target);
+        if (!force && existsSync(file)) {
+          ctx.ui.notify(`Refusing to overwrite ${file}: pass --force to replace it.`, "warning");
+          return;
+        }
         await mkdir(dirname(file), { recursive: true });
         await writeFile(file, exportGraph(input, format), "utf8");
         ctx.ui.notify(
