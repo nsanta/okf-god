@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fnmatch, runCapture, splitlines } from "../factory/bin/lib.ts";
+import { fnmatch, runCapture, scrubEnv, splitlines } from "../factory/bin/lib.ts";
 
 describe("factory CLI lib", () => {
   it("splitlines matches Python's line boundaries", () => {
@@ -40,5 +40,34 @@ describe("factory CLI lib", () => {
     });
     expect(res.status).toBeNull();
     expect(res.error?.code).toBe("ETIMEDOUT");
+  });
+});
+
+describe("scrubEnv", () => {
+  it("drops credentials, agent sockets and any OKF_ARCADEDB_* variable", () => {
+    const env = {
+      PATH: "/usr/bin",
+      HOME: "/home/op",
+      GH_TOKEN: "ghp_secret",
+      GITHUB_TOKEN: "ghp_secret2",
+      SSH_AUTH_SOCK: "/tmp/ssh.sock",
+      OKF_ARCADEDB_TOKEN: "tok",
+      OKF_ARCADEDB_USER: "admin",
+      CI: "true",
+    };
+    expect(scrubEnv(env)).toEqual({ PATH: "/usr/bin", HOME: "/home/op", CI: "true" });
+  });
+
+  it("runCapture passes the given environment to the child instead of the parent's", () => {
+    const res = runCapture(
+      [
+        process.execPath,
+        "-e",
+        "process.stdout.write(`${process.env.GH_TOKEN ?? 'absent'}:${process.env.KEEP ?? ''}`)",
+      ],
+      { env: scrubEnv({ GH_TOKEN: "secret", KEEP: "yes" }, ["GH_TOKEN"]) },
+    );
+    expect(res.status).toBe(0);
+    expect(res.stdout).toBe("absent:yes");
   });
 });

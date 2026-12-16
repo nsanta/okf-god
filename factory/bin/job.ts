@@ -44,7 +44,6 @@
 // Run by Node directly (type stripping, erasable syntax only); `job` beside this
 // file is the launcher. A port of the Python script of 0.2.0, message for message.
 
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   constants as FS,
@@ -765,31 +764,28 @@ function resolveInherit(value: string): string | null {
 function liveModels(search: string | null = null): [string[] | null, string | null] {
   const piBin = process.env.FACTORY_PI ?? "pi";
   if (!piBin) return [null, "the live check is off (FACTORY_PI is empty)"];
-  const res = spawnSync(piBin, ["--list-models", ...(search ? [search] : [])], {
+  const res = runCapture([piBin, "--list-models", ...(search ? [search] : [])], {
     cwd: REPO,
-    encoding: "utf8",
     maxBuffer: 1 << 30,
-    timeout: PI_TIMEOUT * 1000,
-    stdio: ["ignore", "pipe", "pipe"],
+    timeoutMs: PI_TIMEOUT * 1000,
   });
   if (res.error) {
     return [
       null,
-      (res.error as { code?: string }).code === "ETIMEDOUT"
+      res.error.code === "ETIMEDOUT"
         ? `pi --list-models timed out after ${PI_TIMEOUT}s`
         : "pi not found on PATH; set FACTORY_PI=/path/to/pi",
     ];
   }
   if (res.status !== 0) {
-    const why = ((res.stderr || res.stdout) ?? "")
-      .replace(/\r\n?/g, "\n")
+    const why = res.stderr
       .trim()
       .split("\n")
       .filter((l) => l);
     return [null, `pi --list-models exited ${res.status}${why.length ? ": " + why[0] : ""}`];
   }
   let rows: string[] | null = null;
-  for (const line of splitlines((res.stdout ?? "").replace(/\r\n?/g, "\n"))) {
+  for (const line of splitlines(res.stdout)) {
     const parts = line.split(/\s+/).filter(Boolean);
     if (rows === null) {
       if (parts.slice(0, 2).join(",") === "provider,model") rows = [];
@@ -3258,23 +3254,20 @@ function labelCreate(name: string): string {
 
 /** `gh <args>`, read-only: its stdout, or why gh couldn't answer (missing, non-zero exit, timeout). */
 function ghRead(...args: string[]): [string | null, string | null] {
-  const res = spawnSync("gh", args, {
+  const res = runCapture(["gh", ...args], {
     cwd: REPO,
-    encoding: "utf8",
-    timeout: GH_TIMEOUT * 1000,
-    stdio: ["ignore", "pipe", "pipe"],
+    timeoutMs: GH_TIMEOUT * 1000,
   });
   if (res.error) {
     return [
       null,
-      (res.error as { code?: string }).code === "ETIMEDOUT"
+      res.error.code === "ETIMEDOUT"
         ? `gh ${args.slice(0, 2).join(" ")} timed out after ${GH_TIMEOUT}s`
         : "gh not found on PATH",
     ];
   }
   if (res.status !== 0) {
-    const why = ((res.stderr || res.stdout) ?? "")
-      .replace(/\r\n?/g, "\n")
+    const why = res.stderr
       .trim()
       .split("\n")
       .filter((l) => l);
@@ -3283,7 +3276,7 @@ function ghRead(...args: string[]): [string | null, string | null] {
       `gh ${args.slice(0, 2).join(" ")} exited ${res.status}${why.length ? ": " + why[0] : ""}`,
     ];
   }
-  return [res.stdout ?? "", null];
+  return [res.stdout, null];
 }
 
 /** The repo's label names from `gh label list` (every page: gh lists 30 by default), or why gh couldn't answer. */

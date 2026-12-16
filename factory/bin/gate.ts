@@ -20,7 +20,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { fail, fnmatch, runCapture, splitlines } from "./lib.ts";
+import { fail, fnmatch, runCapture, scrubEnv, SENSITIVE_ENV, splitlines } from "./lib.ts";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const FACTORY = join(REPO, "factory");
@@ -28,13 +28,15 @@ const CONFIG = JSON.parse(readFileSync(join(FACTORY, "config.json"), "utf8"));
 const CHECKS = join(FACTORY, "checks.sh");
 const TAIL = 80;
 const HOOK_TAIL = 40;
+/** The gate runs a job branch's code; it never passes the operator's credentials or agent socket. */
+const CHILD_ENV = scrubEnv(process.env, SENSITIVE_ENV);
 
 function die(msg: string): never {
   return fail("gate", msg, 2);
 }
 
 function git(worktree: string, args: string[]): string {
-  const res = runCapture(["git", ...args], { cwd: worktree });
+  const res = runCapture(["git", ...args], { cwd: worktree, env: CHILD_ENV });
   if (res.status !== 0) die(`\`git ${args.join(" ")}\` failed: ${res.stderr.trim()}`);
   return res.stdout;
 }
@@ -55,7 +57,11 @@ function protectedChanges(worktree: string): string[] {
 
 function runChecks(worktree: string): { code: number; log: string; seconds: number } {
   const start = Date.now();
-  const res = runCapture(["bash", CHECKS], { cwd: worktree, timeoutMs: 60 * 60 * 1000 });
+  const res = runCapture(["bash", CHECKS], {
+    cwd: worktree,
+    timeoutMs: 60 * 60 * 1000,
+    env: CHILD_ENV,
+  });
   return {
     code: res.status ?? 1,
     log: res.stdout + res.stderr,

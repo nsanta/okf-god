@@ -17,6 +17,8 @@
   `noImplicitOverride`, `verbatimModuleSyntax`, `noFallthroughCasesInSwitch`), with the resulting
   unchecked index and optional-property errors fixed across `src/`, `tests/` and `bench/`.
 
+- Hardening pass (phase 3): the factory gate runs untrusted branch code with a scrubbed environment (`factory/bin/lib.ts` `scrubEnv`: no `GH_TOKEN`/`GITHUB_TOKEN`, `OKF_ARCADEDB_*`, npm tokens or SSH agent socket) and `factory/checks.sh` installs with `npm ci --ignore-scripts`, so no dependency's install script runs with operator privileges. The remaining `spawnSync` calls in `factory/bin/job.ts` (`pi --list-models`, `ghRead`) go through the shared bounded `runCapture` helper. `docs/architecture.md` records the trust boundaries: `verified: human:*` tiers are self-declared (no signature), and issue text / branch code are untrusted inputs with the report validator, CSP and gate sandboxing as their controls.
+
 ### Added
 
 - Tooling and CI: `oxlint` and `oxfmt` (`npm run lint`, `npm run format`, `npm run format:check`), both wired into `factory/checks.sh`, and a GitHub Actions workflow (`.github/workflows/ci.yml`) running typecheck, lint, format check, tests and the benchmark harness.

@@ -63,6 +63,41 @@ export interface RunOptions {
   maxBuffer?: number | undefined;
   /** Normalize CRLF and lone CR to \n, as a Python text-mode subprocess does. */
   text?: boolean | undefined;
+  /** Environment for the child; defaults to inheriting the parent's. */
+  env?: NodeJS.ProcessEnv | undefined;
+}
+
+/**
+ * Credentials and agent sockets the factory's untrusted children (branch checks,
+ * git) must never inherit: the gate runs code from a job branch with the
+ * operator's privileges, and that code has no business reading GitHub, npm or
+ * ArcadeDB tokens.
+ */
+export const SENSITIVE_ENV = [
+  "GH_TOKEN",
+  "GITHUB_TOKEN",
+  "GH_ENTERPRISE_TOKEN",
+  "GITHUB_ENTERPRISE_TOKEN",
+  "OKF_ARCADEDB_TOKEN",
+  "OKF_ARCADEDB_PASSWORD",
+  "SSH_AUTH_SOCK",
+  "SSH_AGENT_PID",
+  "NPM_TOKEN",
+  "NODE_AUTH_TOKEN",
+] as const;
+
+/** A copy of `env` without the named variables (and without any `OKF_ARCADEDB_*`). */
+export function scrubEnv(
+  env: NodeJS.ProcessEnv,
+  names: readonly string[] = SENSITIVE_ENV,
+): NodeJS.ProcessEnv {
+  const deny = new Set(names);
+  const out: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (deny.has(key) || key.startsWith("OKF_ARCADEDB_")) continue;
+    if (value !== undefined) out[key] = value;
+  }
+  return out;
 }
 
 /** Run a command to completion, capturing its output under bounded time and memory. */
@@ -77,6 +112,7 @@ export function runCapture(cmd: readonly string[], opts: RunOptions = {}): RunRe
       maxBuffer: opts.maxBuffer ?? DEFAULT_MAX_BUFFER,
       timeout: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
       input: opts.input ?? "",
+      ...(opts.env !== undefined ? { env: opts.env } : {}),
     });
   } catch (error) {
     return {
