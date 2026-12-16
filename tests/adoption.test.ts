@@ -60,19 +60,22 @@ function workspace(files: Record<string, string>) {
     ui: { notify: vi.fn(), setWidget: vi.fn() },
     sessionManager: { getBranch: () => [] },
   };
-  handlers.get("session_start")![0]({ type: "session_start", reason: "startup" }, ctx);
+  handlers.get("session_start")![0]!({ type: "session_start", reason: "startup" }, ctx);
   return {
     cwd,
     ctx,
     handlers,
     /** Fire `before_agent_start` and return what the handler answered. */
     agentStart: async (): Promise<any> =>
-      handlers.get("before_agent_start")![0]({ type: "before_agent_start" }, ctx),
-    toolResult: async (event: any): Promise<any> => handlers.get("tool_result")![0](event, ctx),
+      handlers.get("before_agent_start")![0]!({ type: "before_agent_start" }, ctx),
+    toolResult: async (event: any): Promise<any> => handlers.get("tool_result")![0]!(event, ctx),
   };
 }
 
-const DOC = (type = "Service", body = "Body text.\n\n## Architecture\n\nDesign.\n\n## SLOs\n\nLatency.\n") =>
+const DOC = (
+  type = "Service",
+  body = "Body text.\n\n## Architecture\n\nDesign.\n\n## SLOs\n\nLatency.\n",
+) =>
   `---\ntype: ${type}\ntitle: Ledger\ndescription: The ledger.\ntags: [ledger]\nstatus: stable\n---\n\n# Ledger\n\n${body}`;
 
 const readEvent = (path: string, text: string) => ({
@@ -96,12 +99,20 @@ describe("the adoption hint at agent start", () => {
     // A session that used okf is not told to use it.
     const { tools } = { tools: new Map<string, any>() };
     expect(tools.size).toBe(0);
-    await ws.toolResult({ type: "tool_result", toolName: "okf", isError: false, input: {}, content: [] });
+    await ws.toolResult({
+      type: "tool_result",
+      toolName: "okf",
+      isError: false,
+      input: {},
+      content: [],
+    });
     expect(await ws.agentStart()).toBeUndefined();
   });
 
   it("stays quiet when the workspace has no documentation concept, and never scans the catalog", async () => {
-    const ws = workspace({ "skills/deploy/SKILL.md": "---\nname: deploy\ndescription: Deploys.\n---\nBody.\n" });
+    const ws = workspace({
+      "skills/deploy/SKILL.md": "---\nname: deploy\ndescription: Deploys.\n---\nBody.\n",
+    });
     const scanned = vi.spyOn(CatalogCache.prototype, "set");
     try {
       expect(await ws.agentStart()).toBeUndefined();
@@ -122,7 +133,9 @@ describe("the adoption hint after a native read", () => {
       const note = answer.content.at(-1).text as string;
       expect(note).toContain("docs/ledger.md is a cataloged Service concept");
       expect(note).toContain('Its sections: "Architecture", "SLOs".');
-      expect(note).toContain('okf { operation: "read", path: "docs/ledger.md", section: "<heading>" }');
+      expect(note).toContain(
+        'okf { operation: "read", path: "docs/ledger.md", section: "<heading>" }',
+      );
       expect(note).toContain('okf { operation: "find"');
       // The original result is kept: the note is appended, never a replacement.
       expect(answer.content[0].text).toBe(DOC());
@@ -140,10 +153,17 @@ describe("the adoption hint after a native read", () => {
       "notes/scratch.md": "# Scratch\n\nNo frontmatter.\n",
       "docs/plain.md": "# Plain\n\nNo frontmatter either.\n",
     });
-    expect(await ws.toolResult(readEvent("notes/scratch.md", "# Scratch\n\nNo frontmatter.\n"))).toBeUndefined();
-    expect(await ws.toolResult(readEvent("docs/plain.md", "# Plain\n\nNothing.\n"))).toBeUndefined();
+    expect(
+      await ws.toolResult(readEvent("notes/scratch.md", "# Scratch\n\nNo frontmatter.\n")),
+    ).toBeUndefined();
+    expect(
+      await ws.toolResult(readEvent("docs/plain.md", "# Plain\n\nNothing.\n")),
+    ).toBeUndefined();
     const already = await ws.toolResult(
-      readEvent("docs/ledger.md", `${DOC()}\n\nAsk for it with okf { operation: "read", section: "SLOs" }.`),
+      readEvent(
+        "docs/ledger.md",
+        `${DOC()}\n\nAsk for it with okf { operation: "read", section: "SLOs" }.`,
+      ),
     );
     expect(already).toBeUndefined();
     // None of those consumed the one-shot note.

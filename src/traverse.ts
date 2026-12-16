@@ -40,18 +40,18 @@ export const UNTYPED_LINKS = "link";
 
 export interface TraverseOptions {
   /** Predicate name; `"link"` for untyped links only; undefined for every edge. */
-  via?: string;
+  via?: string | undefined;
   /** Which edges to follow (default both). */
-  direction?: Direction;
+  direction?: Direction | undefined;
   /** Hops, 1–3 (default 1). */
-  depth?: number;
+  depth?: number | undefined;
   /** Keep only current concepts in the results (default true). */
-  current?: boolean;
+  current?: boolean | undefined;
   /** Keep only concepts whose OKF `type` is listed. */
-  types?: string[];
+  types?: string[] | undefined;
   /** Maximum results (default 20). */
-  max?: number;
-  vocabulary?: Vocabulary;
+  max?: number | undefined;
+  vocabulary?: Vocabulary | undefined;
 }
 
 /** A concept reached by traversal, with the hop count and the edge that reached it. */
@@ -132,7 +132,8 @@ export function neighborhood(
         if (seen.has(step.entry.path)) continue;
         seen.add(step.entry.path);
         next.push(step.entry);
-        if (passes(step.entry, opts)) result.push({ entry: step.entry, depth: hop, edge: step.edge });
+        if (passes(step.entry, opts))
+          result.push({ entry: step.entry, depth: hop, edge: step.edge });
       }
     }
     frontier = next;
@@ -155,7 +156,7 @@ export function shortestPaths(
   graph: LinkGraph,
   from: CatalogEntry,
   to: CatalogEntry,
-  opts: TraverseOptions & { max?: number } = {},
+  opts: TraverseOptions & { max?: number | undefined } = {},
 ): PathResult[] {
   if (from.path === to.path) return [{ nodes: [from], edges: [] }];
   const max = Math.max(1, Math.floor(opts.max ?? 3));
@@ -196,7 +197,10 @@ export function shortestPaths(
     }
     for (const predecessor of predecessors.get(node.path) ?? []) {
       if (distance.get(predecessor.entry.path) !== (distance.get(node.path) ?? 0) - 1) continue;
-      walk(predecessor.entry, { nodes: [node, ...tail.nodes], edges: [predecessor.edge, ...tail.edges] });
+      walk(predecessor.entry, {
+        nodes: [node, ...tail.nodes],
+        edges: [predecessor.edge, ...tail.edges],
+      });
     }
   };
   walk(to, { nodes: [], edges: [] });
@@ -211,7 +215,7 @@ export function shortestPaths(
 export function impact(
   graph: LinkGraph,
   from: CatalogEntry,
-  opts: Omit<TraverseOptions, "direction" | "depth"> & { depth?: number } = {},
+  opts: Omit<TraverseOptions, "direction" | "depth"> & { depth?: number | undefined } = {},
 ): Reach[] {
   return neighborhood(graph, from, { ...opts, direction: "in", depth: opts.depth ?? MAX_DEPTH });
 }
@@ -220,7 +224,7 @@ export interface TreeInfo {
   /** Root-relative directory of the concept; "" at the bundle root. */
   section: string;
   /** Directory above, when the concept sits in a subdirectory. */
-  parentSection?: string;
+  parentSection?: string | undefined;
   /** Concepts in the same section. */
   siblings: CatalogEntry[];
   /** Immediate subdirectories of the concept's section that hold concepts. */
@@ -244,7 +248,8 @@ export function treeAround(graph: LinkGraph, entry: CatalogEntry): TreeInfo {
     }
     if (other.startsWith(prefix)) {
       const rest = other.slice(prefix.length);
-      if (rest.length > 0) subsections.add(rest.includes("/") ? rest.slice(0, rest.indexOf("/")) : rest);
+      if (rest.length > 0)
+        subsections.add(rest.includes("/") ? rest.slice(0, rest.indexOf("/")) : rest);
     }
   }
   const slash = section.lastIndexOf("/");

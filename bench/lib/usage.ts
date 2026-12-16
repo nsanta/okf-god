@@ -81,7 +81,6 @@ const READ_TOOLS = new Set(["okf_read", "read"]);
 /** The one okf-god lookup; a result of its `read` operation is a document read, its other operations are not. */
 const OKF_TOOL = "okf";
 const OKF_READ_OPERATIONS: ReadonlySet<string> = new Set(["read", "find"]);
-const OKF_READ_OPERATION = "read";
 
 export function emptyStats(): PiRunStats {
   return {
@@ -157,7 +156,10 @@ function splitSegments(stdout: string): Record<string, unknown>[][] {
 }
 
 /** Count one tool-result message under its `toolName`, and return the length of its text. */
-function countToolResult(tools: Record<string, ToolStat>, message: Record<string, unknown>): number {
+function countToolResult(
+  tools: Record<string, ToolStat>,
+  message: Record<string, unknown>,
+): number {
   const toolName = message["toolName"];
   const name = typeof toolName === "string" ? toolName : "";
   const chars = textOfContent(message["content"]).length;
@@ -189,7 +191,11 @@ function rememberToolCalls(calls: Map<string, unknown>, content: unknown): void 
  * section read returns, one call earlier. A call that is unknown, or made with
  * another operation, is not a document read.
  */
-function isOkfRead(toolName: unknown, message: Record<string, unknown>, calls: ReadonlyMap<string, unknown>): boolean {
+function isOkfRead(
+  toolName: unknown,
+  message: Record<string, unknown>,
+  calls: ReadonlyMap<string, unknown>,
+): boolean {
   if (toolName !== OKF_TOOL) return false;
   const toolCallId = message["toolCallId"];
   const args = typeof toolCallId === "string" ? calls.get(toolCallId) : undefined;

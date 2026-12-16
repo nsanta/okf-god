@@ -228,6 +228,11 @@ export function buildManifest(spec: FixtureSpec, tasks: readonly TaskSpec[]): Ma
  * same locator the synthetic manifest uses, exported for the realistic fixture
  * (lib/realistic.ts), whose gold records are a checked-in table.
  */
-export function locateGoldSection(taskId: string, dir: string, file: string, sentence: string): GoldSection {
+export function locateGoldSection(
+  taskId: string,
+  dir: string,
+  file: string,
+  sentence: string,
+): GoldSection {
   return locateGold(taskId, dir, { sentence, file });
 }

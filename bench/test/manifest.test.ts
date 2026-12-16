@@ -168,7 +168,7 @@ describe("buildManifest", () => {
     }
   });
 
-  it("on --docs S the gold is the # Facts section, [title, \"Facts\"]; typed entries are the same on both flavours", () => {
+  it('on --docs S the gold is the # Facts section, [title, "Facts"]; typed entries are the same on both flavours', () => {
     for (const entry of entriesOf.S) {
       if (entry.gold === null) continue;
       expect(entry.gold.headingPath).toHaveLength(2);
@@ -206,7 +206,7 @@ describe("buildManifest", () => {
   it("fails naming the task and the file when the gold sentence is not found exactly once", () => {
     // Not on disk: the record points at a sentence the file does not hold.
     const { spec } = built.L;
-    const [first] = spec.facts;
+    const first = spec.facts[0]!;
     const task: TaskSpec = {
       id: `fact-qa-${first.conceptSlug}-${first.metric}`,
       suite: "fact-qa",
@@ -225,7 +225,7 @@ describe("buildManifest", () => {
     // Twice on disk: a second copy of the sentence in the expected file.
     const dir = join(ROOT, "twice");
     const copy = generateFixture({ size: "S", seed: 7, dir, docs: "L" });
-    const [copyFact] = copy.facts;
+    const copyFact = copy.facts[0]!;
     const copyTask: TaskSpec = {
       id: `fact-qa-${copyFact.conceptSlug}-${copyFact.metric}`,
       suite: "fact-qa",

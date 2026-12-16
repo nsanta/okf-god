@@ -129,7 +129,7 @@ export function resolveCatalogEntry(
     // The first ladder level with at least one match decides the outcome.
     for (const matchLevel of PATH_LADDER) {
       const matches = matchLevel(entries, trimmedPath);
-      if (matches.length === 1) return matches[0];
+      if (matches.length === 1) return matches[0]!;
       if (matches.length > 1) {
         return {
           error: `Path "${trimmedPath}" is ambiguous. Candidates:\n${listCandidates(matches)}\nPass a more specific path.`,
@@ -149,7 +149,7 @@ export function resolveCatalogEntry(
 
   if (trimmedName) {
     const matches = entries.filter((entry) => entry.name === trimmedName);
-    if (matches.length === 1) return matches[0];
+    if (matches.length === 1) return matches[0]!;
     if (matches.length > 1) {
       // An .md/.html slug collision resolves to the .html entry (rule 9);
       // anything else is a real ambiguity.

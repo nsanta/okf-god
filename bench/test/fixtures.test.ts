@@ -253,10 +253,7 @@ describe("typed fixture (typed-multihop, in-force, negative-control suites)", ()
         const spec = generateTypedFixture({ size, seed, dir });
         const typedDir = join(dir, "typed");
         const files = new Map(
-          readdirSync(typedDir).map((name) => [
-            name,
-            readFileSync(join(typedDir, name), "utf8"),
-          ]),
+          readdirSync(typedDir).map((name) => [name, readFileSync(join(typedDir, name), "utf8")]),
         );
         for (const chain of spec.chains) {
           const label = `${chain.id} (${size}, seed ${seed})`;

@@ -36,32 +36,32 @@ export interface PredicateDef {
   /** What the predicate means, written for people and agents. */
   description: string;
   /** True when A → B implies B → A (the edge is its own inverse). */
-  symmetric?: boolean;
+  symmetric?: boolean | undefined;
   /** Canonical predicate this one is the inverse of, when it is one. */
-  inverseOf?: string;
+  inverseOf?: string | undefined;
   /** IRI the predicate grounds to, when it has one. */
-  uri?: string;
+  uri?: string | undefined;
   source: PredicateSource;
   /** OKF types a source concept may have (declared edge types only; empty = any). */
-  from?: string[];
+  from?: string[] | undefined;
   /** OKF types a target concept may have (declared edge types only; empty = any). */
-  to?: string[];
+  to?: string[] | undefined;
   /** Schema concept that declared it. */
-  path?: string;
+  path?: string | undefined;
 }
 
 /** A concept class declared by a `type: Class` schema concept. */
 export interface ClassDef {
   name: string;
-  description?: string;
-  uri?: string;
+  description?: string | undefined;
+  uri?: string | undefined;
 }
 
 /** A problem found while reading a declared vocabulary; advisory, never blocking. */
 export interface VocabularyDiagnostic {
   code: "duplicate-declaration" | "inverse-unknown";
   message: string;
-  path?: string;
+  path?: string | undefined;
 }
 
 export interface Vocabulary {
@@ -99,8 +99,7 @@ const SPEC_PREDICATES: readonly PredicateDef[] = [
   },
   {
     name: "computation",
-    description:
-      "The target holds the sanctioned computation of an Attested Computation (§10).",
+    description: "The target holds the sanctioned computation of an Attested Computation (§10).",
     source: "okf-v0.3",
   },
   {
@@ -111,8 +110,7 @@ const SPEC_PREDICATES: readonly PredicateDef[] = [
   },
   {
     name: "attester",
-    description:
-      "The target inspects a receipt and returns a verdict (attester.resource, §10.2).",
+    description: "The target inspects a receipt and returns a verdict (attester.resource, §10.2).",
     source: "okf-v0.3",
   },
 ];

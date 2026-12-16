@@ -14,11 +14,11 @@ export type SectionMap = ReadonlyMap<CatalogEntry, readonly Section[]>;
 
 export interface SearchOptions {
   /** Restrict results to one catalog kind. */
-  kind?: CatalogKind;
+  kind?: CatalogKind | undefined;
   /** Maximum number of matches returned. */
-  limit?: number;
+  limit?: number | undefined;
   /** An entry's sections, for `scope: "body"`; an entry with none, or absent, scores on its metadata alone. */
-  sections?: SectionMap;
+  sections?: SectionMap | undefined;
 }
 
 export const DEFAULT_SEARCH_LIMIT = 8;
@@ -81,7 +81,8 @@ export function searchEntries(
     const metadata = scoreEntry(entry, tokens);
     const best = bestSection(opts.sections?.get(entry), tokens);
     const score = metadata + best.score;
-    if (score > 0) matches.push(best.section ? { entry, score, section: best.section } : { entry, score });
+    if (score > 0)
+      matches.push(best.section ? { entry, score, section: best.section } : { entry, score });
   }
 
   matches.sort((a, b) => b.score - a.score);
@@ -124,7 +125,8 @@ function scoreSection(section: Section, tokens: string[]): number {
   const leadTokens = tokenize(section.lead);
   let score = 0;
   for (const token of tokens) {
-    if (headingTokens.some((candidate) => candidate.startsWith(token))) score += WEIGHTS.sectionHeading;
+    if (headingTokens.some((candidate) => candidate.startsWith(token)))
+      score += WEIGHTS.sectionHeading;
     if (leadTokens.some((candidate) => candidate.startsWith(token))) score += WEIGHTS.sectionLead;
   }
   return score;

@@ -170,7 +170,8 @@ export class UsageRegistry {
       let next = event;
       if (isRead(event)) {
         reads += 1;
-        const book = reads <= LEDGER_MAX_FILES_PER_CALL && !surfaced.has(event.path) && hasLedger(event);
+        const book =
+          reads <= LEDGER_MAX_FILES_PER_CALL && !surfaced.has(event.path) && hasLedger(event);
         if (!book) next = withoutLedger(event);
         surfaced.add(event.path);
       }

@@ -1,4 +1,5 @@
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
+import { MAX_DOC_BYTES, readTextBounded } from "./limits.ts";
 import type { CatalogCacheStat, CatalogEntry } from "./catalog.ts";
 import { parseFrontmatter, type FrontmatterResult } from "./frontmatter.ts";
 import { extractHtmlHeadings, isHtmlPath, parseHtmlMeta } from "./htmlmeta.ts";
@@ -48,7 +49,7 @@ export async function readResource(
   entry: CatalogEntry,
   maxChars: number = DEFAULT_MAX_CHARS,
 ): Promise<ReadResult> {
-  const raw = await readFile(entry.path, "utf8");
+  const { text: raw, truncated: sizeCapped } = await readTextBounded(entry.path);
   let frontmatter: FrontmatterResult | undefined;
   let text: string;
   if (isHtmlPath(entry.path)) {
@@ -59,7 +60,17 @@ export async function readResource(
     frontmatter = parseFrontmatter(raw);
     text = frontmatter.ok ? frontmatter.body : raw;
   }
-  const result: ReadResult = { ...limitText(text, entry.path, maxChars), rawChars: raw.length };
+  const limited = limitText(text, entry.path, maxChars);
+  const result: ReadResult = sizeCapped
+    ? {
+        text:
+          limited.text +
+          `\n\n[... file exceeds the ${MAX_DOC_BYTES}-byte read limit; only its first ${raw.length} characters were read.]\n`,
+        truncated: true,
+        totalChars: limited.totalChars,
+        rawChars: raw.length,
+      }
+    : { ...limited, rawChars: raw.length };
   if (frontmatter) result.frontmatter = frontmatter;
   return result;
 }
@@ -123,7 +134,11 @@ export function resolveCap(view: ReadView | "find", maxChars: unknown, maxTokens
     isBound(maxChars) ? Math.floor(maxChars) : undefined,
     isBound(maxTokens) ? Math.floor(maxTokens * 4) : undefined,
   ].filter((cap): cap is number => cap !== undefined);
-  return caps.length > 0 ? Math.min(...caps) : view === "find" ? FIND_MAX_CHARS : VIEW_MAX_CHARS[view];
+  return caps.length > 0
+    ? Math.min(...caps)
+    : view === "find"
+      ? FIND_MAX_CHARS
+      : VIEW_MAX_CHARS[view];
 }
 
 /**
@@ -207,9 +222,10 @@ export class SectionIndexCache {
       return cached.index;
     }
 
+    if (current.size > MAX_DOC_BYTES) return EMPTY_INDEX; // oversize: never indexed
     let raw: string;
     try {
-      raw = await readFile(entry.path, "utf8");
+      raw = await readTextBounded(entry.path).then((read) => read.text);
     } catch {
       return EMPTY_INDEX;
     }
@@ -236,19 +252,38 @@ function indexEntry(path: string, raw: string): EntryIndex {
     const meta = parseHtmlMeta(raw);
     const headings = extractHtmlHeadings(meta.ok ? meta.body : "");
     // As in the full view: the reader returns no frontmatter block for .html, so the summary reads none.
-    return { text, firstLine: 1, sections: htmlSections(text, headings), data: {}, rawChars: raw.length };
+    return {
+      text,
+      firstLine: 1,
+      sections: htmlSections(text, headings),
+      data: {},
+      rawChars: raw.length,
+    };
   }
   // Markdown: the parsed block's body, numbered where it starts in the file
   // (the lines before it, plus one); a block that does not parse leaves the
   // whole file from line 1.
   const parsed = parseFrontmatter(raw);
-  if (!parsed.ok) return { text: raw, firstLine: 1, sections: parseSections(raw, 1), data: {}, rawChars: raw.length };
+  if (!parsed.ok)
+    return {
+      text: raw,
+      firstLine: 1,
+      sections: parseSections(raw, 1),
+      data: {},
+      rawChars: raw.length,
+    };
   const head = raw.length - parsed.body.length;
   let firstLine = 1;
   for (let i = 0; i < head; i++) {
     if (raw.charCodeAt(i) === 10) firstLine += 1;
   }
-  return { text: parsed.body, firstLine, sections: parseSections(parsed.body, firstLine), data: parsed.data, rawChars: raw.length };
+  return {
+    text: parsed.body,
+    firstLine,
+    sections: parseSections(parsed.body, firstLine),
+    data: parsed.data,
+    rawChars: raw.length,
+  };
 }
 
 /** Tags whose boundaries become newlines in readable text (block-level + br). */

@@ -32,8 +32,8 @@ export interface ClassInfo {
   name: string;
   count: number;
   declared: boolean;
-  description?: string;
-  uri?: string;
+  description?: string | undefined;
+  uri?: string | undefined;
 }
 
 export interface EdgeTypeInfo {
@@ -48,10 +48,10 @@ export interface EdgeTypeInfo {
   /** Observed target types with counts. */
   toTypes: Record<string, number>;
   declared: boolean;
-  description?: string;
-  uri?: string;
-  symmetric?: boolean;
-  inverseOf?: string;
+  description?: string | undefined;
+  uri?: string | undefined;
+  symmetric?: boolean | undefined;
+  inverseOf?: string | undefined;
 }
 
 export interface HubInfo {
@@ -84,10 +84,10 @@ export interface Ontology {
 }
 
 export interface DiscoverOptions {
-  bundles?: BundleMeta[];
-  vocabulary?: Vocabulary;
+  bundles?: BundleMeta[] | undefined;
+  vocabulary?: Vocabulary | undefined;
   /** How many hubs to list (default 5). */
-  maxHubs?: number;
+  maxHubs?: number | undefined;
 }
 
 const DEFAULT_MAX_HUBS = 5;
@@ -229,9 +229,9 @@ function subsectionOf(parent: string, child: string): string | undefined {
 
 export interface DescribeOptions {
   /** Name of one class (OKF `type`) or predicate to describe in detail. */
-  type?: string;
+  type?: string | undefined;
   /** How many class and predicate lines to print (default 25 each). */
-  maxLines?: number;
+  maxLines?: number | undefined;
 }
 
 /**
@@ -247,7 +247,10 @@ export function describeOntology(ontology: Ontology, opts: DescribeOptions = {})
     ontology.bundles.length === 0
       ? ""
       : ` (${ontology.bundles
-          .map((bundle) => `bundle ${bundle.title ? `"${bundle.title}"` : bundle.root}${bundle.okfVersion ? `, okf_version ${bundle.okfVersion}` : ""}`)
+          .map(
+            (bundle) =>
+              `bundle ${bundle.title ? `"${bundle.title}"` : bundle.root}${bundle.okfVersion ? `, okf_version ${bundle.okfVersion}` : ""}`,
+          )
           .join("; ")})`;
   const predicateCount = [...ontology.edgeTypes.values()].filter((info) => info.count > 0).length;
 
@@ -272,7 +275,9 @@ export function describeOntology(ontology: Ontology, opts: DescribeOptions = {})
   const used = predicates.filter((info) => info.count > 0);
   if (used.length === 0) lines.push("- (none)");
   for (const info of used.slice(0, max)) {
-    lines.push(`- ${info.name} (${info.count}) · ${info.carriers.join("+")} · ${flow(info)}${info.declared ? " [declared]" : ""}`);
+    lines.push(
+      `- ${info.name} (${info.count}) · ${info.carriers.join("+")} · ${flow(info)}${info.declared ? " [declared]" : ""}`,
+    );
   }
   const unused = predicates.filter((info) => info.count === 0).map((info) => info.name);
   if (unused.length > 0) lines.push(`- declared, not yet used: ${unused.join(", ")}`);
@@ -289,14 +294,18 @@ export function describeOntology(ontology: Ontology, opts: DescribeOptions = {})
   if (ontology.orphans.length === 0) lines.push("- (none)");
   else {
     const names = ontology.orphans.slice(0, max).map((entry) => `${entry.kind}/${entry.name}`);
-    lines.push(`- ${ontology.orphans.length}: ${names.join(", ")}${ontology.orphans.length > max ? " …" : ""}`);
+    lines.push(
+      `- ${ontology.orphans.length}: ${names.join(", ")}${ontology.orphans.length > max ? " …" : ""}`,
+    );
   }
 
   lines.push("Sections:");
   if (ontology.sections.length === 0) lines.push("- (none)");
   for (const section of ontology.sections.slice(0, max)) {
     const label = section.path === "" ? "(root)" : section.path;
-    lines.push(`- ${label} (${section.concepts})${section.subsections.length > 0 ? ` › ${section.subsections.join(", ")}` : ""}`);
+    lines.push(
+      `- ${label} (${section.concepts})${section.subsections.length > 0 ? ` › ${section.subsections.join(", ")}` : ""}`,
+    );
   }
 
   return lines.join("\n");
@@ -349,7 +358,7 @@ export interface Diagnostic {
   message: string;
   /** Edges or declarations the diagnostic refers to. */
   count: number;
-  path?: string;
+  path?: string | undefined;
 }
 
 export interface DiagnoseOptions {

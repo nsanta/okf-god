@@ -22,7 +22,6 @@
  *
  * Secrets come from the environment only; nothing here is written to disk.
  */
-import { join } from "node:path";
 import { loadConfig, resolveRoots } from "../src/roots.ts";
 import { scanCatalog } from "../src/catalog.ts";
 import { readBundleMetaAll } from "../src/bundle.ts";
@@ -54,7 +53,9 @@ async function command(database: string, language: string, command: string): Pro
   });
   const body = (await response.json()) as Record<string, unknown>;
   if (!response.ok) {
-    throw new Error(`${language} ${command.slice(0, 60)} -> ${response.status} ${JSON.stringify(body)}`);
+    throw new Error(
+      `${language} ${command.slice(0, 60)} -> ${response.status} ${JSON.stringify(body)}`,
+    );
   }
   return body["result"] ?? body;
 }
@@ -65,11 +66,16 @@ async function server(commandText: string): Promise<void> {
     headers,
     body: JSON.stringify({ command: commandText, language: "sql" }),
   });
-  if (!response.ok) throw new Error(`${commandText} -> ${response.status} ${await response.text()}`);
+  if (!response.ok)
+    throw new Error(`${commandText} -> ${response.status} ${await response.text()}`);
 }
 
 async function edgeCounts(database: string): Promise<string> {
-  const rows = (await command(database, "cypher", "MATCH ()-[r]->() RETURN type(r) AS t, count(*) AS n")) as Array<{
+  const rows = (await command(
+    database,
+    "cypher",
+    "MATCH ()-[r]->() RETURN type(r) AS t, count(*) AS n",
+  )) as Array<{
     t: string;
     n: number;
   }>;
@@ -85,15 +91,23 @@ const vocabulary = await loadVocabulary(entries, bundles);
 const graph = await buildLinkGraph(entries, { roots, bundles, vocabulary });
 const input = { graph, ontology: discoverOntology(entries, graph, { bundles, vocabulary }) };
 const proj = projection(input);
-console.log(`workspace ${workspace}: ${entries.length} concepts, ${proj.edges.length} projection edges, types: ${proj.types.join(", ") || "(none)"}`);
+console.log(
+  `workspace ${workspace}: ${entries.length} concepts, ${proj.edges.length} projection edges, types: ${proj.types.join(", ") || "(none)"}`,
+);
 
 await server("drop database okf-smoke").catch(() => undefined);
 const first = await syncToArcade(input, config);
 const summary = first.summary as Record<string, unknown> | undefined;
-console.log(`sync #1: ${first.vertices} vertices, ${first.edges} edges, created=${first.created}, linesSkipped=${summary?.["linesSkipped"] ?? "?"}`);
+console.log(
+  `sync #1: ${first.vertices} vertices, ${first.edges} edges, created=${first.created}, linesSkipped=${summary?.["linesSkipped"] ?? "?"}`,
+);
 const second = await syncToArcade(input, config);
-console.log(`sync #2 (replace): ${second.vertices} vertices, ${second.edges} edges, created=${second.created}`);
-const verticesInServer = ((await command("okf-smoke", "sql", "SELECT count() as n FROM `Concept`")) as Array<{ n: number }>)[0]!.n;
+console.log(
+  `sync #2 (replace): ${second.vertices} vertices, ${second.edges} edges, created=${second.created}`,
+);
+const verticesInServer = (
+  (await command("okf-smoke", "sql", "SELECT count() as n FROM `Concept`")) as Array<{ n: number }>
+)[0]!.n;
 const edgesInServer = await edgeCounts("okf-smoke");
 console.log(`server: ${verticesInServer} vertices in Concept, edges ${edgesInServer}`);
 
@@ -101,10 +115,19 @@ await server("drop database okf-sql").catch(() => undefined);
 await server("create database okf-sql");
 const script = exportGraph(input, "arcadedb");
 await command("okf-sql", "sqlscript", script.replace(/^--.*$/gm, "").replace(/\n{2,}/g, "\n"));
-const verticesInSql = ((await command("okf-sql", "sql", "SELECT count() as n FROM `Concept`")) as Array<{ n: number }>)[0]!.n;
+const verticesInSql = (
+  (await command("okf-sql", "sql", "SELECT count() as n FROM `Concept`")) as Array<{ n: number }>
+)[0]!.n;
 const edgesInSql = await edgeCounts("okf-sql");
 console.log(`sql export: ${verticesInSql} vertices, edges ${edgesInSql}`);
 
-const ok = verticesInServer === first.vertices && verticesInSql === first.vertices && edgesInServer === edgesInSql;
-console.log(ok ? "OK: the live projection and the SQL export match the source graph" : "MISMATCH between the projections and the source graph");
+const ok =
+  verticesInServer === first.vertices &&
+  verticesInSql === first.vertices &&
+  edgesInServer === edgesInSql;
+console.log(
+  ok
+    ? "OK: the live projection and the SQL export match the source graph"
+    : "MISMATCH between the projections and the source graph",
+);
 process.exit(ok ? 0 : 1);

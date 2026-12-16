@@ -151,7 +151,7 @@ describe("OKF v0.2 field extraction at scan time", () => {
   });
 
   it("keeps a comma inside one tag value as one tag (v0.3 §11.2 rule 2)", async () => {
-    write("docs/comma-tags.md", "---\ntype: Reference\ntags: \"sales, orders\"\n---\n");
+    write("docs/comma-tags.md", '---\ntype: Reference\ntags: "sales, orders"\n---\n');
     const entries = await scanCatalog(fixtureRoots());
     expect(entries.find((entry) => entry.name === "comma-tags")?.tags).toEqual(["sales, orders"]);
   });

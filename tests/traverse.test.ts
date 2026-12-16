@@ -17,22 +17,27 @@ function write(relPath: string, content: string): void {
   writeFileSync(full, content, "utf8");
 }
 
-let built: Promise<{ root: string; graph: LinkGraph; byName: Map<string, CatalogEntry> }> | undefined;
+let built:
+  | Promise<{ root: string; graph: LinkGraph; byName: Map<string, CatalogEntry> }>
+  | undefined;
 
 async function fixture() {
   if (!built) {
     const root = join(FIXTURES, "docs");
     // a depends_on b and links c (untyped); b depends_on d; d supersedes e;
     // e is deprecated and superseded_by d; f depends_on b.
-    write("docs/a.md", "---\ntype: Service\n---\n[b](/b.md \"{type: depends_on}\") and [c](/c.md).\n");
-    write("docs/b.md", "---\ntype: Service\n---\n[d](/d.md \"{type: depends_on}\")\n");
-    write("docs/c.md", "---\ntype: Reference\n---\n");
-    write("docs/d.md", "---\ntype: Table\nrelations:\n  - { type: supersedes, target: /e.md }\n---\n");
     write(
-      "docs/e.md",
-      "---\ntype: Table\nstatus: deprecated\nsuperseded_by: /d.md\n---\n",
+      "docs/a.md",
+      '---\ntype: Service\n---\n[b](/b.md "{type: depends_on}") and [c](/c.md).\n',
     );
-    write("docs/f.md", "---\ntype: Service\n---\n[b](/b.md \"{type: depends_on}\")\n");
+    write("docs/b.md", '---\ntype: Service\n---\n[d](/d.md "{type: depends_on}")\n');
+    write("docs/c.md", "---\ntype: Reference\n---\n");
+    write(
+      "docs/d.md",
+      "---\ntype: Table\nrelations:\n  - { type: supersedes, target: /e.md }\n---\n",
+    );
+    write("docs/e.md", "---\ntype: Table\nstatus: deprecated\nsuperseded_by: /d.md\n---\n");
+    write("docs/f.md", '---\ntype: Service\n---\n[b](/b.md "{type: depends_on}")\n');
     write("docs/sub/x.md", "---\ntype: Reference\n---\n[a](../a.md)\n");
     write("docs/island.md", "---\ntype: Reference\n---\nNo links at all.\n");
     const roots: Record<CatalogKind, string[]> = { skill: [], doc: [root], agent: [] };
@@ -65,31 +70,44 @@ describe("neighborhood", () => {
 
   it("'link' means untyped links only", async () => {
     const { graph, byName } = await fixture();
-    expect(names(neighborhood(graph, byName.get("a")!, { via: "link", direction: "out" }))).toEqual(["c"]);
+    expect(names(neighborhood(graph, byName.get("a")!, { via: "link", direction: "out" }))).toEqual(
+      ["c"],
+    );
   });
 
   it("direction in answers 'who points at me with this predicate'", async () => {
     const { graph, byName } = await fixture();
-    expect(names(neighborhood(graph, byName.get("b")!, { via: "depends_on", direction: "in" })).sort()).toEqual([
-      "a",
-      "f",
-    ]);
+    expect(
+      names(neighborhood(graph, byName.get("b")!, { via: "depends_on", direction: "in" })).sort(),
+    ).toEqual(["a", "f"]);
     // An inverse predicate is the same fact seen from the other end:
     // d supersedes e means e is superseded_by d. (e is deprecated, so ask for it.)
     expect(
       names(
-        neighborhood(graph, byName.get("d")!, { via: "superseded_by", direction: "in", current: false }),
+        neighborhood(graph, byName.get("d")!, {
+          via: "superseded_by",
+          direction: "in",
+          current: false,
+        }),
       ),
     ).toEqual(["e"]);
     expect(
       names(
-        neighborhood(graph, byName.get("e")!, { via: "superseded_by", direction: "out", current: false }),
+        neighborhood(graph, byName.get("e")!, {
+          via: "superseded_by",
+          direction: "out",
+          current: false,
+        }),
       ),
     ).toEqual(["d"]);
     // And the declared inverse works the other way round too.
     expect(
       names(
-        neighborhood(graph, byName.get("e")!, { via: "supersedes", direction: "in", current: false }),
+        neighborhood(graph, byName.get("e")!, {
+          via: "supersedes",
+          direction: "in",
+          current: false,
+        }),
       ),
     ).toEqual(["d"]);
   });
@@ -116,7 +134,13 @@ describe("neighborhood", () => {
 
   it("never throws on an empty graph or an unknown concept", async () => {
     const graph = await buildLinkGraph([]);
-    const ghost = { kind: "doc", name: "ghost", description: "", tags: [], path: "/nowhere.md" } as CatalogEntry;
+    const ghost = {
+      kind: "doc",
+      name: "ghost",
+      description: "",
+      tags: [],
+      path: "/nowhere.md",
+    } as CatalogEntry;
     const other = { ...ghost, name: "other", path: "/other.md" } as CatalogEntry;
     expect(neighborhood(graph, ghost)).toEqual([]);
     expect(shortestPaths(graph, ghost, other)).toEqual([]);
@@ -139,7 +163,9 @@ describe("shortestPaths", () => {
     const [path] = shortestPaths(graph, byName.get("a")!, byName.get("e")!);
     expect(path?.nodes.map((n) => n.name)).toEqual(["a", "b", "d", "e"]);
     // a → e only through depends_on edges: no route (the last hop is supersedes).
-    expect(shortestPaths(graph, byName.get("a")!, byName.get("e")!, { via: "depends_on" })).toEqual([]);
+    expect(shortestPaths(graph, byName.get("a")!, byName.get("e")!, { via: "depends_on" })).toEqual(
+      [],
+    );
     // e → a exists going backwards along the links.
     expect(shortestPaths(graph, byName.get("e")!, byName.get("a")!)[0]?.nodes).toHaveLength(4);
   });

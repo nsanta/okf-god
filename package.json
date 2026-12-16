@@ -34,23 +34,32 @@
   ],
   "main": "src/index.ts",
   "pi": {
-    "extensions": ["./src/index.ts"]
+    "extensions": [
+      "./src/index.ts"
+    ]
   },
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint src tests factory/bin scripts bench",
+    "format": "oxfmt src tests factory/bin scripts bench",
+    "format:check": "oxfmt --check src tests factory/bin scripts bench",
+    "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
     "yaml": "^2.6.0"
   },
   "peerDependencies": {
-    "@earendil-works/pi-tui": "*",
-    "typebox": "*"
+    "@earendil-works/pi-tui": "^1.7.0",
+    "typebox": "^1.0.0"
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "1.7.0",
     "@types/node": "^22.10.0",
+    "@vitest/coverage-v8": "^2.1.9",
+    "oxfmt": "^0.83.0",
+    "oxlint": "^1.98.0",
     "typescript": "^5.7.0",
     "vitest": "^2.1.0"
   }

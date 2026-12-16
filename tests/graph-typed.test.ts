@@ -66,7 +66,10 @@ describe("typed link titles", () => {
 
   it("treats a brace-leading title that does not parse as an ordinary title: baseline link, no kind", async () => {
     write("badjson/t.md", FM);
-    write("badjson/s.md", `${FM}[t](/t.md "{not: yaml: here") and [t again](/t.md "{type: 42}").\n`);
+    write(
+      "badjson/s.md",
+      `${FM}[t](/t.md "{not: yaml: here") and [t again](/t.md "{type: 42}").\n`,
+    );
     const edges = (await buildBundle("badjson")).edgeFrom("s.md");
     expect(edges).toHaveLength(2);
     expect(edges.every((edge) => edge.kind === undefined && !edge.broken)).toBe(true);
@@ -80,7 +83,11 @@ describe("typed link titles", () => {
       `${FM}[t](/t.md "joins-with: on id") then [t](/t.md "Figure: the schema") then [t](/t.md "Acme Corporation").\n`,
     );
     const edges = (await buildBundle("token")).edgeFrom("s.md");
-    expect(edges[0]).toMatchObject({ kind: "joins_with", kindSource: "title", props: { context: "on id" } });
+    expect(edges[0]).toMatchObject({
+      kind: "joins_with",
+      kindSource: "title",
+      props: { context: "on id" },
+    });
     expect(edges[1]?.kind).toBeUndefined();
     expect(edges[2]?.kind).toBeUndefined();
     expect(edges[2]?.title).toBe("Acme Corporation");
@@ -95,7 +102,12 @@ describe("HTML rel", () => {
       '<html><body><a href="/t.html" rel="nofollow depends_on">T</a> <a href="t.html" rel="tag">tag</a> <a href="/t.html">bare</a></body></html>',
     );
     const edges = (await buildBundle("rel")).edgeFrom("s.html");
-    expect(edges[0]).toMatchObject({ carrier: "html", kind: "depends_on", kindSource: "rel", rel: "nofollow depends_on" });
+    expect(edges[0]).toMatchObject({
+      carrier: "html",
+      kind: "depends_on",
+      kindSource: "rel",
+      rel: "nofollow depends_on",
+    });
     expect(edges[1]).toMatchObject({ kind: undefined, rel: "tag" });
     expect(edges[2]).toMatchObject({ kind: undefined, rel: undefined });
   });
@@ -120,7 +132,9 @@ describe("relations list in frontmatter (OKF #11 shape)", () => {
     );
     const { edgeFrom } = await buildBundle("relations");
     const edges = edgeFrom("metric.md");
-    expect(edges.map((edge) => [edge.carrier, edge.kind, edge.kindSource, edge.field, edge.entry?.name])).toEqual([
+    expect(
+      edges.map((edge) => [edge.carrier, edge.kind, edge.kindSource, edge.field, edge.entry?.name]),
+    ).toEqual([
       ["frontmatter", "supported_by", "entry", "relations", "margin"],
       ["frontmatter", "references", "entry", "relations", "notes"],
       ["link", undefined, undefined, undefined, "margin"],
@@ -131,9 +145,17 @@ describe("relations list in frontmatter (OKF #11 shape)", () => {
 
   it("keeps unresolved relation targets as broken edges, never dropping the assertion", async () => {
     write("unresolved/a.md", `${FM}\n`);
-    write("unresolved/b.md", "---\ntype: Reference\nrelations:\n  - { type: depends_on, target: /nowhere.md }\n---\n");
+    write(
+      "unresolved/b.md",
+      "---\ntype: Reference\nrelations:\n  - { type: depends_on, target: /nowhere.md }\n---\n",
+    );
     const [edge] = (await buildBundle("unresolved")).edgeFrom("b.md");
-    expect(edge).toMatchObject({ carrier: "frontmatter", kind: "depends_on", broken: true, targetState: "missing" });
+    expect(edge).toMatchObject({
+      carrier: "frontmatter",
+      kind: "depends_on",
+      broken: true,
+      targetState: "missing",
+    });
   });
 
   it("ignores entries without a usable target and tolerates garbage", async () => {
@@ -147,9 +169,17 @@ describe("relations list in frontmatter (OKF #11 shape)", () => {
 
   it("accepts the relationships spelling and a single mapping (§11.2 rule 2)", async () => {
     write("spelling/t.md", FM);
-    write("spelling/s.md", "---\ntype: Reference\nrelationships: { predicate: derived_from, target: /t.md }\n---\n");
+    write(
+      "spelling/s.md",
+      "---\ntype: Reference\nrelationships: { predicate: derived_from, target: /t.md }\n---\n",
+    );
     const [edge] = (await buildBundle("spelling")).edgeFrom("s.md");
-    expect(edge).toMatchObject({ carrier: "frontmatter", kind: "derived_from", field: "relationships", broken: false });
+    expect(edge).toMatchObject({
+      carrier: "frontmatter",
+      kind: "derived_from",
+      field: "relationships",
+      broken: false,
+    });
   });
 
   it("reads relations from OKF-HTML metas (repeated okf:relations names accumulate)", async () => {

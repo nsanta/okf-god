@@ -26,20 +26,20 @@ export interface BundleMeta {
   /** The reserved file the metadata was read from. */
   path: string;
   /** `okf_version`, as written. */
-  okfVersion?: string;
+  okfVersion?: string | undefined;
   /** Display name for the bundle. */
-  title?: string;
+  title?: string | undefined;
   /** One sentence about the bundle's scope, written for routing. */
-  description?: string;
+  description?: string | undefined;
   /** SPDX expression or a path to a license file. */
-  license?: string;
+  license?: string | undefined;
   /** The complete frontmatter mapping, extension keys included (§4.1). */
   data: Record<string, unknown>;
 }
 
 export interface BundleMetaOptions {
   /** File reader override (defaults to fs.readFile); useful for tests. */
-  read?: (path: string) => Promise<string>;
+  read?: ((path: string) => Promise<string>) | undefined;
 }
 
 const OKF_META_TAG = /<meta\b[^>]*\bname\s*=\s*(?:"okf:|'okf:|okf:)/i;

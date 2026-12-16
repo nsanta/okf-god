@@ -77,7 +77,9 @@ export function parseSections(text: unknown, firstLine = 1): Section[] {
   if (typeof text !== "string") return [];
   const rawLines = text.split("\n");
   const lines = rawLines.map((line) => line.replace(/\r$/, ""));
-  const masked = maskCode(text).split("\n").map((line) => line.replace(/\r$/, ""));
+  const masked = maskCode(text)
+    .split("\n")
+    .map((line) => line.replace(/\r$/, ""));
 
   // Detected on the mask (a fenced `#` line is blank there) and confirmed on
   // the original line (code blanked to spaces cannot open a heading); the
@@ -95,13 +97,26 @@ export function parseSections(text: unknown, firstLine = 1): Section[] {
   const preambleStart = firstNonBlank(lines, 0, firstHeading);
   if (preambleStart !== -1) {
     const end = lastNonBlank(lines, preambleStart, firstHeading);
-    sections.push(sectionOf(rawLines, lines, masked, [], 0, preambleStart, end, preambleStart, end + 1, base(firstLine)));
+    sections.push(
+      sectionOf(
+        rawLines,
+        lines,
+        masked,
+        [],
+        0,
+        preambleStart,
+        end,
+        preambleStart,
+        end + 1,
+        base(firstLine),
+      ),
+    );
   }
 
   // Stack walk: a heading of level L closes every open section of level ≥ L.
   // Same-text headings under one parent get #2, #3… appended to their text.
-  const ends: number[] = new Array(headings.length).fill(-1);
-  const labelPaths: string[][] = new Array(headings.length).fill([]);
+  const ends: number[] = Array.from({ length: headings.length }, () => -1);
+  const labelPaths: string[][] = Array.from({ length: headings.length }, () => []);
   const ordinals = new Map<string, number>();
   const open: number[] = []; // indices into `headings`
   for (let k = 0; k < headings.length; k++) {
@@ -176,7 +191,9 @@ export function htmlSections(text: unknown, headings: readonly string[] = []): S
   const preambleStart = firstNonBlank(lines, 0, firstMark);
   if (preambleStart !== -1) {
     const end = lastNonBlank(lines, preambleStart, firstMark);
-    sections.push(sectionOf(rawLines, lines, lines, [], 0, preambleStart, end, preambleStart, end + 1, 1));
+    sections.push(
+      sectionOf(rawLines, lines, lines, [], 0, preambleStart, end, preambleStart, end + 1, 1),
+    );
   }
   const ordinals = new Map<string, number>();
   marks.forEach((mark, k) => {
@@ -185,7 +202,9 @@ export function htmlSections(text: unknown, headings: readonly string[] = []): S
     ordinals.set(mark.text, count);
     const labelPath = [count === 1 ? mark.text : `${mark.text}#${count}`];
     const end = lastNonBlank(lines, mark.index, next);
-    sections.push(sectionOf(rawLines, lines, lines, labelPath, 1, mark.index, end, mark.index + 1, next, 1));
+    sections.push(
+      sectionOf(rawLines, lines, lines, labelPath, 1, mark.index, end, mark.index + 1, next, 1),
+    );
   });
   return sections;
 }
@@ -214,7 +233,10 @@ export function findSection(sections: Section[], query: unknown): SectionLookup 
 /** A section's own lines of the index text, joined with newlines. */
 export function sliceSection(index: SectionIndex, section: Section): string {
   const offset = index.firstLine - 1;
-  return index.text.split("\n").slice(section.firstLine - 1 - offset, section.lastLine - offset).join("\n");
+  return index.text
+    .split("\n")
+    .slice(section.firstLine - 1 - offset, section.lastLine - offset)
+    .join("\n");
 }
 
 /**
@@ -247,7 +269,7 @@ const LIST_ITEM = /^(\s*)(?:[-+*]|\d{1,9}[.)])(\s+)(.*)$/;
 /** Three or more of one `-`, `*` or `_`, spaces allowed between. */
 const THEMATIC_BREAK = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 /** A table separator row: dashes, colons, pipes and spaces, with at least one dash. */
-const SEPARATOR_ROW = /^[\s|:\-]+$/;
+const SEPARATOR_ROW = /^[\s|:-]+$/;
 /** A link reference definition on its own line. */
 const REFERENCE_DEFINITION = /^ {0,3}\[[^\]]+\]:[ \t]*\S/;
 
@@ -372,7 +394,11 @@ export function skeletonLines(index: SectionIndex, options: SkeletonOptions = {}
     } else if (line.trimStart().startsWith("|")) {
       // A table: only a header row (the next line a separator row) is kept; separator and body rows yield nothing.
       flush();
-      if (lines[i + 1] !== undefined && SEPARATOR_ROW.test(lines[i + 1]!) && lines[i + 1]!.includes("-")) {
+      if (
+        lines[i + 1] !== undefined &&
+        SEPARATOR_ROW.test(lines[i + 1]!) &&
+        lines[i + 1]!.includes("-")
+      ) {
         out.push({ text: line.trim(), line: baseLine + i });
       }
       continuing = false;
@@ -390,7 +416,12 @@ export function skeletonLines(index: SectionIndex, options: SkeletonOptions = {}
 /** Whether `line` closes `fence`, as `maskCode` reads it: the same character, at least as long, no info text. */
 function closesFence(line: string, fence: { char: string; length: number }): boolean {
   const marker = FENCE_LINE.exec(line);
-  return marker !== null && marker[1]![0] === fence.char && marker[1]!.length >= fence.length && !marker[2]!.trim();
+  return (
+    marker !== null &&
+    marker[1]![0] === fence.char &&
+    marker[1]!.length >= fence.length &&
+    !marker[2]!.trim()
+  );
 }
 
 // --- internals -------------------------------------------------------------
@@ -483,8 +514,11 @@ function dropMarkers(line: string): string {
  */
 function stripInline(text: string): string {
   const plain = text
-    .replace(/(!?)\[((?:\\.|[^\\\[\]])*)\]\([ \t]*(<[^>]*>|(?:\\.|[^\s()\\]|\([^)]*\))*)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*\)/g, "$2")
-    .replace(/(!?)\[((?:\\.|[^\\\[\]])*)\](?:\[[^\]]*\])?/g, "$2")
+    .replace(
+      /(!?)\[((?:\\.|[^\\[\]])*)\]\([ \t]*(<[^>]*>|(?:\\.|[^\s()\\]|\([^)]*\))*)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*\)/g,
+      "$2",
+    )
+    .replace(/(!?)\[((?:\\.|[^\\[\]])*)\](?:\[[^\]]*\])?/g, "$2")
     .replace(/<[^>]*>/g, "")
     .replace(/\*{1,3}|~~|`/g, "")
     .replace(/(?<![\w\\])_+|_+(?![\w])/g, "");

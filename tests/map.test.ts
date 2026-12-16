@@ -14,7 +14,12 @@ import type { Section } from "../src/sections.ts";
 import type { UsageEvent, UsageSource } from "../src/usage.ts";
 
 function entry(partial: Partial<CatalogEntry> & Pick<CatalogEntry, "kind" | "name">): CatalogEntry {
-  return { description: "", tags: [], path: `/bundle/${partial.kind}/${partial.name}.md`, ...partial };
+  return {
+    description: "",
+    tags: [],
+    path: `/bundle/${partial.kind}/${partial.name}.md`,
+    ...partial,
+  };
 }
 
 /** A heading section of one line and one character, without a lead unless given. */
@@ -45,7 +50,8 @@ interface MapOptions {
 /** A map over `entries` with no events, degrees or sections unless given; `lookup` records the entries asked for sections. */
 async function mapOf(entries: readonly CatalogEntry[], options: MapOptions = {}) {
   const lookup = vi.fn(
-    async (entry: CatalogEntry): Promise<readonly Section[]> => options.sections?.[entry.path] ?? [],
+    async (entry: CatalogEntry): Promise<readonly Section[]> =>
+      options.sections?.[entry.path] ?? [],
   );
   const result = await mapBundle({
     entries,
@@ -65,10 +71,25 @@ const LINE = (kind: string, name: string, uses = 0): string =>
 
 describe("rankForMap", () => {
   const used = entry({ kind: "doc", name: "used", path: "/b/doc/used.md" });
-  const gamma = entry({ kind: "agent", name: "gamma", path: "/b/agent/gamma.md", trustTier: "human-reviewed" });
-  const delta = entry({ kind: "doc", name: "delta", path: "/b/doc/delta.md", trustTier: "machine-confirmed" });
+  const gamma = entry({
+    kind: "agent",
+    name: "gamma",
+    path: "/b/agent/gamma.md",
+    trustTier: "human-reviewed",
+  });
+  const delta = entry({
+    kind: "doc",
+    name: "delta",
+    path: "/b/doc/delta.md",
+    trustTier: "machine-confirmed",
+  });
   const beta = entry({ kind: "doc", name: "beta", path: "/b/doc/beta.md" });
-  const retired = entry({ kind: "doc", name: "epsilon", path: "/b/doc/epsilon.md", status: "deprecated" });
+  const retired = entry({
+    kind: "doc",
+    name: "epsilon",
+    path: "/b/doc/epsilon.md",
+    status: "deprecated",
+  });
   const alphaHtml = entry({ kind: "agent", name: "alpha", path: "/b/agent/alpha.html" });
   const alphaMd = entry({ kind: "agent", name: "alpha", path: "/b/agent/alpha.md" });
   const zeta = entry({ kind: "doc", name: "zeta", path: "/b/doc/zeta.md" });
@@ -102,18 +123,23 @@ describe("rankForMap", () => {
       use(zeta.path, "bash_read", 2),
       use(used.path, "okf_read", 3),
     ];
-    expect(rankForMap(entries, events, degreeOf).slice(0, 2).map((candidate) => candidate.path)).toEqual([
-      zeta.path,
-      used.path,
-    ]);
+    expect(
+      rankForMap(entries, events, degreeOf)
+        .slice(0, 2)
+        .map((candidate) => candidate.path),
+    ).toEqual([zeta.path, used.path]);
   });
 });
 
 describe("the map's lines", () => {
   it("is kind/name · status · trust, with stable and unverified for what is absent and the status as written", () => {
-    expect(describeEntry(entry({ kind: "skill", name: "deploy" }))).toBe("skill/deploy · stable · unverified");
+    expect(describeEntry(entry({ kind: "skill", name: "deploy" }))).toBe(
+      "skill/deploy · stable · unverified",
+    );
     expect(
-      describeEntry(entry({ kind: "doc", name: "runbook", status: "stable", trustTier: "human-reviewed" })),
+      describeEntry(
+        entry({ kind: "doc", name: "runbook", status: "stable", trustTier: "human-reviewed" }),
+      ),
     ).toBe("doc/runbook · stable · human-reviewed");
     expect(describeEntry(entry({ kind: "doc", name: "old", status: "deprecated" }))).toBe(
       "doc/old · deprecated · unverified", // no "(not current)" here: only okf_read's summary adds it
@@ -135,15 +161,31 @@ describe("the map's lines", () => {
   });
 
   it("prints a section's label, range and size, then its lead unless it is empty", () => {
-    const bare: Section = { labelPath: [], label: "(preamble)", level: 0, firstLine: 9, lastLine: 9, chars: 13, lead: "" };
+    const bare: Section = {
+      labelPath: [],
+      label: "(preamble)",
+      level: 0,
+      firstLine: 9,
+      lastLine: 9,
+      chars: 13,
+      lead: "",
+    };
     expect(sectionLine(bare)).toBe("(preamble) · L9-9 · 13 chars");
-    expect(sectionLine({ ...bare, lead: "Runbook body." })).toBe("(preamble) · L9-9 · 13 chars · Runbook body.");
+    expect(sectionLine({ ...bare, lead: "Runbook body." })).toBe(
+      "(preamble) · L9-9 · 13 chars · Runbook body.",
+    );
   });
 
   it("caps a list at n lines, then names how many were dropped", () => {
     expect(capped(["a", "b", "c"], 5)).toEqual({ lines: ["a", "b", "c"], dropped: 0 });
-    expect(capped(["a", "b", "c"], 2)).toEqual({ lines: ["a", "b", "… and 1 more section"], dropped: 1 });
-    expect(capped(["a", "b", "c"], 1)).toEqual({ lines: ["a", "… and 2 more sections"], dropped: 2 });
+    expect(capped(["a", "b", "c"], 2)).toEqual({
+      lines: ["a", "b", "… and 1 more section"],
+      dropped: 1,
+    });
+    expect(capped(["a", "b", "c"], 1)).toEqual({
+      lines: ["a", "… and 2 more sections"],
+      dropped: 2,
+    });
   });
 });
 
@@ -157,7 +199,9 @@ describe("mapBundle", () => {
     const { text, lines, details, lookup } = await mapOf(concepts(128));
     expect(lines[0]).toBe("OKF map — 128 concepts, 128 shown (budget 1500 tokens):");
     // Equal on every signal, so in code-unit order by name: concept-1 before concept-10 before concept-2.
-    const ranked = concepts(128).map((candidate) => candidate.name).sort();
+    const ranked = concepts(128)
+      .map((candidate) => candidate.name)
+      .sort();
     expect(ranked.slice(0, 4)).toEqual(["concept-0", "concept-1", "concept-10", "concept-100"]);
     expect(lines.slice(1)).toEqual(ranked.map((name) => LINE("doc", name)));
     expect(lines.filter((line) => line.startsWith("truncated:"))).toEqual([]);
@@ -172,7 +216,9 @@ describe("mapBundle", () => {
     const { text, lines, details, lookup } = await mapOf(concepts(128), { maxTokens: 1200 });
     expect(lines[0]).toBe("OKF map — 128 concepts, 125 shown (budget 1200 tokens):");
     // Equal on every signal, so in code-unit order by name: concept-1 before concept-10 before concept-2.
-    const ranked = concepts(128).map((candidate) => candidate.name).sort();
+    const ranked = concepts(128)
+      .map((candidate) => candidate.name)
+      .sort();
     expect(lines.slice(1, -2)).toEqual(ranked.slice(0, 125).map((name) => LINE("doc", name)));
     expect(lines.at(-2)).toBe("");
     expect(lines.at(-1)).toBe(
@@ -186,11 +232,23 @@ describe("mapBundle", () => {
   });
 
   it("outlines whole blocks of the top entries in rank order, and when the report needs room drops blocks before any concept line", async () => {
-    const entries = Array.from({ length: 10 }, (_, index) => entry({ kind: "doc", name: `c${index}` }));
-    const sections = Object.fromEntries(entries.map((candidate) => [candidate.path, [section("S")]]));
+    const entries = Array.from({ length: 10 }, (_, index) =>
+      entry({ kind: "doc", name: `c${index}` }),
+    );
+    const sections = Object.fromEntries(
+      entries.map((candidate) => [candidate.path, [section("S")]]),
+    );
     const { text, lines, details, lookup } = await mapOf(entries, { sections, maxTokens: 150 });
     // c0–c6 are read and their blocks fit the walk; c7 is refused without a read, the rest never asked.
-    expect(lookup.mock.calls.map(([candidate]) => candidate.name)).toEqual(["c0", "c1", "c2", "c3", "c4", "c5", "c6"]);
+    expect(lookup.mock.calls.map(([candidate]) => candidate.name)).toEqual([
+      "c0",
+      "c1",
+      "c2",
+      "c3",
+      "c4",
+      "c5",
+      "c6",
+    ]);
     expect(lines.slice(0, 11)).toEqual([
       "OKF map — 10 concepts, 10 shown (budget 150 tokens):",
       ...entries.map((candidate) => LINE("doc", candidate.name)),
@@ -282,7 +340,10 @@ describe("mapBundle", () => {
   it("spells the singular for one concept when the walk reads its index and the remainder refuses its block", async () => {
     const long = entry({ kind: "doc", name: "long" });
     const headings = Array.from({ length: 7 }, (_, index) => section(`H${index + 1}`));
-    const { lines, details, lookup } = await mapOf([long], { sections: { [long.path]: headings }, maxTokens: 54 });
+    const { lines, details, lookup } = await mapOf([long], {
+      sections: { [long.path]: headings },
+      maxTokens: 54,
+    });
     expect(lines).toEqual([
       "OKF map — 1 concept, 1 shown (budget 54 tokens):",
       "doc/long · stable · unverified",
@@ -314,7 +375,13 @@ describe("mapBundle", () => {
       chars: 42,
       lead: "first option",
     };
-    const tail: Section = { ...section("Tail"), firstLine: 16, lastLine: 17, chars: 26, lead: "third option" };
+    const tail: Section = {
+      ...section("Tail"),
+      firstLine: 16,
+      lastLine: 17,
+      chars: 26,
+      lead: "third option",
+    };
     const { text, lines, details } = await mapOf([a, b], {
       sections: { [a.path]: [preamble, options], [b.path]: [tail] },
     });
@@ -359,9 +426,17 @@ describe("mapBundle", () => {
   });
 
   it("never throws on a hand-built entry, and maps an empty catalog to one line", async () => {
-    const bare: CatalogEntry = { kind: "doc", name: "bare", description: "", tags: [], path: "/b/doc/bare.md" };
+    const bare: CatalogEntry = {
+      kind: "doc",
+      name: "bare",
+      description: "",
+      tags: [],
+      path: "/b/doc/bare.md",
+    };
     const { text, details } = await mapOf([bare]); // no status, no trustTier, no degree
-    expect(text).toBe("OKF map — 1 concept, 1 shown (budget 1500 tokens):\ndoc/bare · stable · unverified");
+    expect(text).toBe(
+      "OKF map — 1 concept, 1 shown (budget 1500 tokens):\ndoc/bare · stable · unverified",
+    );
     expect(details).toEqual({ concepts: 1, shown: 1, omitted: 0, truncated: false });
     const empty = await mapOf([]);
     expect(empty.text).toBe("The OKF catalog is empty.");

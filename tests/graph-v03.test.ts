@@ -125,7 +125,7 @@ describe("extractHtmlLinkOccurrences (OKF-HTML v0.1)", () => {
   it("captures href, rel tokens, and line for every anchor; legacy view stays deduped", () => {
     const body = [
       '<p><a href="/x.html" rel="depends_on nofollow">X</a></p>',
-      "<p><a data-type=\"owns\" href='./y.html'>Y</a> <a href=\"/x.html\">again</a></p>",
+      '<p><a data-type="owns" href=\'./y.html\'>Y</a> <a href="/x.html">again</a></p>',
       '<a href="https://e.example/x.html">ext</a> <a href="#top">top</a> <a href="plain">plain</a>',
     ].join("\n");
     expect(extractHtmlLinkOccurrences(body)).toEqual([
@@ -254,9 +254,9 @@ describe("graph path-field edges (OKF v0.3 §6.4)", () => {
       "sources.resource",
     ]);
     // Neighbors stay deduped: the legacy doc reaches gross-margin by two carriers.
-    expect(graph.neighbors(join(root, "metrics/gross-margin-legacy.md")).map((e) => e.name)).toEqual(
-      ["gross-margin"],
-    );
+    expect(
+      graph.neighbors(join(root, "metrics/gross-margin-legacy.md")).map((e) => e.name),
+    ).toEqual(["gross-margin"]);
   });
 
   it("creates no edge for path fields that do not resolve (only resolved path fields are edges)", async () => {

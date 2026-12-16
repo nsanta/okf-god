@@ -17,10 +17,10 @@
 //
 // Run by Node directly (type stripping); `gate` beside this file is the launcher.
 
-import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { fail, fnmatch, runCapture, scrubEnv, SENSITIVE_ENV, splitlines } from "./lib.ts";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const FACTORY = join(REPO, "factory");
@@ -28,26 +28,15 @@ const CONFIG = JSON.parse(readFileSync(join(FACTORY, "config.json"), "utf8"));
 const CHECKS = join(FACTORY, "checks.sh");
 const TAIL = 80;
 const HOOK_TAIL = 40;
-
-/** Python's str.splitlines(): \n, \r, \r\n, \v, \f, \x1c-\x1e, \x85, \u2028, \u2029. */
-function splitlines(text: string): string[] {
-  return text.split(/\r\n|\n|\r|\v|\f|\x1c|\x1d|\x1e|\x85|\u2028|\u2029/);
-}
-
-/** Python's fnmatch.fnmatch: `*` matches anything including `/`, `?` one character, `[seq]`/`[!seq]` classes. */
-function fnmatch(path: string, pattern: string): boolean {
-  const re = pattern.replace(/([.+^${}()|[\]\\])/g, "\\$1").replace(/\*/g, ".*").replace(/\?/g, ".")
-    .replace(/\[!(.*?)\]/g, "[^$1]").replace(/\[(?![\]^])([^\]]*)\]/g, "[$1]");
-  return new RegExp(`^${re}$`).test(path);
-}
+/** The gate runs a job branch's code; it never passes the operator's credentials or agent socket. */
+const CHILD_ENV = scrubEnv(process.env, SENSITIVE_ENV);
 
 function die(msg: string): never {
-  console.error(`gate: ${msg}`);
-  process.exit(2);
+  return fail("gate", msg, 2);
 }
 
 function git(worktree: string, args: string[]): string {
-  const res = spawnSync("git", args, { cwd: worktree, encoding: "utf8", maxBuffer: 1 << 30 });
+  const res = runCapture(["git", ...args], { cwd: worktree, env: CHILD_ENV });
   if (res.status !== 0) die(`\`git ${args.join(" ")}\` failed: ${res.stderr.trim()}`);
   return res.stdout;
 }
@@ -58,20 +47,33 @@ function protectedChanges(worktree: string): string[] {
   const hits: string[] = [];
   for (const line of splitlines(diff)) {
     const [status, ...paths] = line.split("\t");
-    if (status.startsWith("A")) continue;
+    if (status === undefined || status.startsWith("A")) continue;
     const old = paths[0]; // for renames and copies, the original path
-    if ((CONFIG.protected_paths as string[]).some((pattern) => fnmatch(old, pattern))) hits.push(`${status[0]} ${old}`);
+    if (old === undefined) continue;
+    if ((CONFIG.protected_paths as string[]).some((pattern) => fnmatch(old, pattern)))
+      hits.push(`${status[0]!} ${old}`);
   }
   return hits;
 }
 
 function runChecks(worktree: string): { code: number; log: string; seconds: number } {
   const start = Date.now();
-  const res = spawnSync("bash", [CHECKS], { cwd: worktree, encoding: "utf8", maxBuffer: 1 << 30 });
-  return { code: res.status ?? 1, log: (res.stdout ?? "") + (res.stderr ?? ""), seconds: Math.trunc((Date.now() - start) / 1000) };
+  const res = runCapture(["bash", CHECKS], {
+    cwd: worktree,
+    timeoutMs: 60 * 60 * 1000,
+    env: CHILD_ENV,
+  });
+  return {
+    code: res.status ?? 1,
+    log: res.stdout + res.stderr,
+    seconds: Math.trunc((Date.now() - start) / 1000),
+  };
 }
 
+const JOB_ID = /^[0-9A-Za-z][0-9A-Za-z._-]*$/;
+
 function loadJob(jobId: string): { round: number; worktree: string } {
+  if (!JOB_ID.test(jobId) || jobId.includes("..")) die(`invalid job id: ${JSON.stringify(jobId)}`);
   const path = join(FACTORY, "jobs", jobId, "job.json");
   if (!existsSync(path)) die(`no job ${jobId}`);
   const job = JSON.parse(readFileSync(path, "utf8"));
@@ -95,12 +97,16 @@ function gate(jobId: string, merge: boolean): never {
     `Protected paths: ${protectedPaths.length ? "changed: " + protectedPaths.join(", ") : "none changed"}`,
     `Commit ${commit.slice(0, 7)}${merge ? `, synced with the latest ${CONFIG.base_branch} before merging` : ""}`,
   ];
-  writeFileSync(join(roundDir, `${name}.md`),
-    `GATE: ${verdict}\nCOMMIT: ${commit}\n\n## Summary\n${summary.map((s) => `- ${s}`).join("\n")}\n\n`
-    + `## Protected paths\n${protectedPaths.length ? protectedPaths.map((p) => `- ${p}`).join("\n") : "None changed."}`
-    + `\n\n## checks.sh\nExit ${code} in ${seconds}s. Last ${TAIL} lines of ${name}.log:\n\n\`\`\`\n${tail}\n\`\`\`\n`);
-  console.log(`GATE: ${verdict} (${jobId} round ${job.round}, checks.sh exit ${code} in ${seconds}s`
-    + `${protectedPaths.length ? `, protected paths changed: ${protectedPaths.join(", ")}` : ""})`);
+  writeFileSync(
+    join(roundDir, `${name}.md`),
+    `GATE: ${verdict}\nCOMMIT: ${commit}\n\n## Summary\n${summary.map((s) => `- ${s}`).join("\n")}\n\n` +
+      `## Protected paths\n${protectedPaths.length ? protectedPaths.map((p) => `- ${p}`).join("\n") : "None changed."}` +
+      `\n\n## checks.sh\nExit ${code} in ${seconds}s. Last ${TAIL} lines of ${name}.log:\n\n\`\`\`\n${tail}\n\`\`\`\n`,
+  );
+  console.log(
+    `GATE: ${verdict} (${jobId} round ${job.round}, checks.sh exit ${code} in ${seconds}s` +
+      `${protectedPaths.length ? `, protected paths changed: ${protectedPaths.join(", ")}` : ""})`,
+  );
   process.exit(verdict === "PASS" ? 0 : 1);
 }
 
@@ -127,9 +133,11 @@ branch modifies or deletes a file matching config.json \`protected_paths\`
 (fnmatch patterns, where \`*\` also matches \`/\`). Adding new files is fine.`;
 
 function main(argv: string[]): void {
-  if (argv.length === 2 && argv[0] === "--hook") hook(argv[1]);
-  else if (argv.length === 1 && !argv[0].startsWith("-")) gate(argv[0], false);
-  else if (argv.length === 2 && argv[1] === "--merge") gate(argv[0], true);
+  const first = argv[0];
+  const second = argv[1];
+  if (argv.length === 2 && first === "--hook" && second !== undefined) hook(second);
+  else if (argv.length === 1 && first !== undefined && !first.startsWith("-")) gate(first, false);
+  else if (argv.length === 2 && first !== undefined && second === "--merge") gate(first, true);
   else die(USAGE);
 }
 

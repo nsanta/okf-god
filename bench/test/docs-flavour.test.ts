@@ -227,6 +227,7 @@ describe("generateFixture with --docs", () => {
         const smallShape = analyze(readFileSync(join(small.dir, concept.file), "utf8"));
 
         // chars: the JS string length of the whole file, frontmatter included.
+        // oxlint-disable-next-line eslint/no-control-regex -- ASCII check
         expect(raw, `${label}: ASCII`).toMatch(/^[\x00-\x7F]*$/);
         expect(Buffer.byteLength(raw, "utf8"), `${label}: bytes = chars`).toBe(raw.length);
         expect(raw.length, `${label}: chars`).toBeGreaterThanOrEqual(6_000);
@@ -301,7 +302,9 @@ describe("generateFixture with --docs", () => {
 
         // The two base-fact H3s are siblings under one H2 (the same H2 title above
         // each): same lines but the fact line.
-        const [first, second] = concept.facts.filter((fact) => fact.kind === "base");
+        const baseFacts = concept.facts.filter((fact) => fact.kind === "base");
+        const first = baseFacts[0]!;
+        const second = baseFacts[1]!;
         const firstLines = sectionLines(shape, factHeadings[0]!);
         const secondLines = sectionLines(shape, factHeadings[1]!);
         const h2Above = (headingIndex: number) => shape.headings[headingIndex - 1]!;
@@ -311,14 +314,16 @@ describe("generateFixture with --docs", () => {
         expect(secondLines, `${label}: sibling line count`).toHaveLength(firstLines.length);
         const differing = firstLines.flatMap((line, k) => (line === secondLines[k] ? [] : [k]));
         expect(differing, `${label}: siblings differ in the fact line only`).toHaveLength(1);
-        expect(firstLines[differing[0]]).toBe(first.sentence);
-        expect(secondLines[differing[0]]).toBe(second.sentence);
+        expect(firstLines[differing[0]!]).toBe(first.sentence);
+        expect(secondLines[differing[0]!]).toBe(second.sentence);
 
         // Links: exactly the --docs S body's links, verbatim, and nothing else to follow.
         const text = body(shape);
         const smallBody = body(smallShape);
         expect(links(text).sort(), `${label}: links`).toEqual(links(smallBody).sort());
-        const pointerLines = smallBody.split("\n").filter((line) => /\]\(\.\/[^)]+\.md\)\.$/.test(line));
+        const pointerLines = smallBody
+          .split("\n")
+          .filter((line) => /\]\(\.\/[^)]+\.md\)\.$/.test(line));
         for (const pointer of pointerLines) {
           expect(text, `${label}: pointer sentence`).toContain(`\n${pointer}\n`);
         }

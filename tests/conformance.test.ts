@@ -82,7 +82,9 @@ function clauseOfHeading(section: Section): string | undefined {
 
 /** The `## ` heading (level 2) that names `clause`, by its 0-based line. */
 function topHeadingLine(headings: Section[], clause: string): number {
-  const index = headings.findIndex((section) => section.level === 2 && clauseOfHeading(section) === clause);
+  const index = headings.findIndex(
+    (section) => section.level === 2 && clauseOfHeading(section) === clause,
+  );
   expect(index, `the fixture's "## ${clause}" heading`).toBeGreaterThanOrEqual(0);
   return headings[index]!.firstLine - 1;
 }
@@ -127,7 +129,7 @@ function extractSentences(spec: string): Sentence[] {
 
   // The clause in effect at each 0-based line. A heading names its clause when
   // its label has one of the four forms; a heading of any other form leaves it.
-  const clauseAt: Array<string | undefined> = new Array(lines.length).fill(undefined);
+  const clauseAt: Array<string | undefined> = Array.from({ length: lines.length }, () => undefined);
   let clause: string | undefined;
   headings.forEach((section, k) => {
     const named = clauseOfHeading(section);
@@ -162,7 +164,13 @@ function extractSentences(spec: string): Sentence[] {
 
 // --- the matrix --------------------------------------------------------------
 
-const STATUSES: readonly string[] = ["implemented", "partial", "not implemented", "deferred by §12.2", "not applicable"];
+const STATUSES: readonly string[] = [
+  "implemented",
+  "partial",
+  "not implemented",
+  "deferred by §12.2",
+  "not applicable",
+];
 
 const HEADER = ["Clause", "Sentence", "Rule", "Status", "Where / why", "Test"];
 
@@ -234,9 +242,13 @@ function readMatrix(text: string): MatrixSection[] {
 /** The `it(` names of every test file: `tests/<file>.test.ts` → the names as its source writes them. */
 function readTestNames(): Map<string, Set<string>> {
   const names = new Map<string, Set<string>>();
-  for (const file of readdirSync(TESTS).filter((name) => name.endsWith(".test.ts")).sort()) {
+  for (const file of readdirSync(TESTS)
+    .filter((name) => name.endsWith(".test.ts"))
+    .sort()) {
     const found = new Set<string>();
-    for (const match of readFileSync(join(TESTS, file), "utf8").matchAll(/^\s*it\(\s*(["'])(.*?)\1/gm)) {
+    for (const match of readFileSync(join(TESTS, file), "utf8").matchAll(
+      /^\s*it\(\s*(["'])(.*?)\1/gm,
+    )) {
       found.add(match[2]!);
     }
     names.set(`tests/${file}`, found);
@@ -251,7 +263,8 @@ function sectionTitles(spec: string): string[] {
     if (section.level !== 2) continue;
     const clause = clauseOfHeading(section);
     const number = /^§(\d+)$/.exec(clause ?? "");
-    if (!(clause === "Appendix B" || (number && Number(number[1]) >= 3 && Number(number[1]) <= 12))) continue;
+    if (!(clause === "Appendix B" || (number && Number(number[1]) >= 3 && Number(number[1]) <= 12)))
+      continue;
     const label = section.labelPath[section.labelPath.length - 1] ?? "";
     titled.push(`${clause} — ${label.replace(/^(?:\d+\.|Appendix [A-Z]:) /, "")}`);
   }
@@ -262,9 +275,15 @@ function sectionTitles(spec: string): string[] {
  * Every way the matrix falls short of the spec's sentences, each named by
  * its line, its clause or its sentence. An empty list is a whole matrix.
  */
-function audit(sentences: Sentence[], sections: MatrixSection[], tests: Map<string, Set<string>>): string[] {
+function audit(
+  sentences: Sentence[],
+  sections: MatrixSection[],
+  tests: Map<string, Set<string>>,
+): string[] {
   const problems: string[] = [];
-  const byKey = new Map(sentences.map((sentence) => [`${sentence.clause}\u0000${sentence.text}`, sentence]));
+  const byKey = new Map(
+    sentences.map((sentence) => [`${sentence.clause}\u0000${sentence.text}`, sentence]),
+  );
   const seen = new Set<string>();
   const ordered: Sentence[] = [];
 
@@ -301,10 +320,14 @@ function audit(sentences: Sentence[], sections: MatrixSection[], tests: Map<stri
         if (!existsSync(join(ROOT, path))) problems.push(`${at}: ${path} does not exist`);
       }
       if (status === "partial" || status === "not implemented") {
-        if (!FOLLOW_UP.test(where)) problems.push(`${at}: ${status} row names no follow-up: read or follow-up: gate`);
+        if (!FOLLOW_UP.test(where))
+          problems.push(`${at}: ${status} row names no follow-up: read or follow-up: gate`);
       }
 
-      const citations = test.split("<br>").map((part) => part.trim()).filter((part) => part.length > 0);
+      const citations = test
+        .split("<br>")
+        .map((part) => part.trim())
+        .filter((part) => part.length > 0);
       if (citations.length === 0) problems.push(`${at}: the Test cell is empty`);
       let cites = 0;
       for (const citation of citations) {
@@ -329,7 +352,9 @@ function audit(sentences: Sentence[], sections: MatrixSection[], tests: Map<stri
 
   for (const sentence of sentences) {
     if (!seen.has(`${sentence.clause}\u0000${sentence.text}`)) {
-      problems.push(`no row for ${sentence.clause} (fixture line ${sentence.line}): "${sentence.text}"`);
+      problems.push(
+        `no row for ${sentence.clause} (fixture line ${sentence.line}): "${sentence.text}"`,
+      );
     }
   }
   // With a whole bijection, the rows are in the spec's order or they are not.
@@ -350,7 +375,9 @@ describe("OKF v0.3 conformance (docs/okf-v0.3-conformance.md)", () => {
 
   it("pins SPEC.md and its license byte for byte at the vendored commit", () => {
     for (const [name, digest] of Object.entries(DIGESTS)) {
-      const hash = createHash("sha256").update(readFileSync(join(FIXTURES, name))).digest("hex");
+      const hash = createHash("sha256")
+        .update(readFileSync(join(FIXTURES, name)))
+        .digest("hex");
       expect(hash, `${name} at ${COMMIT}`).toBe(digest);
     }
   });
@@ -387,9 +414,10 @@ describe("OKF v0.3 conformance (docs/okf-v0.3-conformance.md)", () => {
       `Matrix: ${rows.length} rows — ${STATUSES.map((status) => `${status} ${tally[status] ?? 0}`).join(" · ")}`,
     );
 
-    expect(sections.map((section) => section.title), "the matrix's audited sections").toEqual(
-      sectionTitles(spec),
-    );
+    expect(
+      sections.map((section) => section.title),
+      "the matrix's audited sections",
+    ).toEqual(sectionTitles(spec));
     expect(audit(sentences, sections, readTestNames())).toEqual([]);
   });
 });

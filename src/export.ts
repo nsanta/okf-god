@@ -86,7 +86,10 @@ export interface Projection {
 /** The OKF Concept ID of an entry: bundle-relative path without its extension. */
 export function conceptId(entry: CatalogEntry): string {
   const rel = entry.root ? relative(entry.root, entry.path) : entry.path;
-  return rel.split("\\").join("/").replace(/\.(md|html)$/i, "");
+  return rel
+    .split("\\")
+    .join("/")
+    .replace(/\.(md|html)$/i, "");
 }
 
 /**
@@ -121,7 +124,13 @@ export function uniqueConceptIds(entries: readonly CatalogEntry[]): Map<CatalogE
   if ([...seen.values()].every((count) => count === 1)) return result;
   for (const [entry, id] of result) {
     if (seen.get(id) === 1) continue;
-    result.set(entry, relative(common, entry.path).split("\\").join("/").replace(/\.(md|html)$/i, ""));
+    result.set(
+      entry,
+      relative(common, entry.path)
+        .split("\\")
+        .join("/")
+        .replace(/\.(md|html)$/i, ""),
+    );
   }
   return result;
 }
@@ -187,11 +196,19 @@ export function projection(input: ExportInput): Projection {
   }
 
   const sortedEdges = [...edges.values()].sort(
-    (a, b) => a.from.localeCompare(b.from) || a.kind.localeCompare(b.kind) || a.to.localeCompare(b.to),
+    (a, b) =>
+      a.from.localeCompare(b.from) || a.kind.localeCompare(b.kind) || a.to.localeCompare(b.to),
   );
-  const types = [...new Set(vertices.map((vertex) => vertex.type).filter((type) => type.length > 0))].sort();
+  const types = [
+    ...new Set(vertices.map((vertex) => vertex.type).filter((type) => type.length > 0)),
+  ].sort();
   const kinds = [...new Set(sortedEdges.map((edge) => edge.kind))].sort();
-  return { vertices: vertices.sort((a, b) => a.id.localeCompare(b.id)), edges: sortedEdges, types, kinds };
+  return {
+    vertices: vertices.sort((a, b) => a.id.localeCompare(b.id)),
+    edges: sortedEdges,
+    types,
+    kinds,
+  };
 }
 
 /** Render the graph in one of the export formats. */
@@ -208,7 +225,9 @@ export function exportGraph(input: ExportInput, format: ExportFormat): string {
     case "arcadedb":
       return exportArcadeSql(input);
     default:
-      throw new Error(`Unknown export format "${String(format)}". Known: ${EXPORT_FORMATS.join(", ")}.`);
+      throw new Error(
+        `Unknown export format "${String(format)}". Known: ${EXPORT_FORMATS.join(", ")}.`,
+      );
   }
 }
 
@@ -236,7 +255,7 @@ function exportJson(input: ExportInput): string {
   }));
   const edges = graph.edges().map((edge) => ({
     from: byId.get(edge.sourcePath) ?? edge.sourcePath,
-    to: edge.entry ? byId.get(edge.entry.path) ?? null : null,
+    to: edge.entry ? (byId.get(edge.entry.path) ?? null) : null,
     rawTarget: edge.rawTarget,
     carrier: edge.carrier,
     kind: edge.kind ?? null,
@@ -256,12 +275,24 @@ function exportJson(input: ExportInput): string {
       description: bundle.description ?? null,
     })),
     ontology: {
-      classes: [...ontology.classes.values()].map((info) => ({ name: info.name, count: info.count })),
+      classes: [...ontology.classes.values()].map((info) => ({
+        name: info.name,
+        count: info.count,
+      })),
       predicates: [...ontology.edgeTypes.values()]
         .filter((info) => info.count > 0)
-        .map((info) => ({ name: info.name, count: info.count, carriers: info.carriers, uri: info.uri ?? null })),
+        .map((info) => ({
+          name: info.name,
+          count: info.count,
+          carriers: info.carriers,
+          uri: info.uri ?? null,
+        })),
       untyped: ontology.untyped,
-      hubs: ontology.hubs.map((hub) => ({ id: ids.get(hub.entry)!, inDegree: hub.inDegree, outDegree: hub.outDegree })),
+      hubs: ontology.hubs.map((hub) => ({
+        id: ids.get(hub.entry)!,
+        inDegree: hub.inDegree,
+        outDegree: hub.outDegree,
+      })),
       orphans: ontology.orphans.map((entry) => ids.get(entry)!),
     },
     nodes: listed,
@@ -368,17 +399,24 @@ function exportNTriples(input: ExportInput): string {
     const subject = ntIri(`${vertex.base}${vertex.id}`);
     const entry = vertex.entry;
     lines.push(`${subject} ${ntIri(RDF_TYPE)} ${ntIri(classIri(vertex.type, vocabulary))} .`);
-    if (entry.title) lines.push(`${subject} ${ntIri("https://schema.org/name")} ${ntLiteral(entry.title)} .`);
+    if (entry.title)
+      lines.push(`${subject} ${ntIri("https://schema.org/name")} ${ntLiteral(entry.title)} .`);
     if (entry.description) {
-      lines.push(`${subject} ${ntIri("https://schema.org/description")} ${ntLiteral(entry.description)} .`);
+      lines.push(
+        `${subject} ${ntIri("https://schema.org/description")} ${ntLiteral(entry.description)} .`,
+      );
     }
-    if (entry.status) lines.push(`${subject} ${ntIri(`${OKF_VOCAB}status`)} ${ntLiteral(entry.status)} .`);
-    for (const tag of entry.tags) lines.push(`${subject} ${ntIri(`${OKF_VOCAB}tags`)} ${ntLiteral(tag)} .`);
+    if (entry.status)
+      lines.push(`${subject} ${ntIri(`${OKF_VOCAB}status`)} ${ntLiteral(entry.status)} .`);
+    for (const tag of entry.tags)
+      lines.push(`${subject} ${ntIri(`${OKF_VOCAB}tags`)} ${ntLiteral(tag)} .`);
   }
   for (const edge of proj.edges) {
     const from = proj.vertices.find((vertex) => vertex.id === edge.from)!;
     const to = proj.vertices.find((vertex) => vertex.id === edge.to)!;
-    lines.push(`${ntIri(`${from.base}${from.id}`)} ${ntIri(predicateIri(edge.kind, vocabulary))} ${ntIri(`${to.base}${to.id}`)} .`);
+    lines.push(
+      `${ntIri(`${from.base}${from.id}`)} ${ntIri(predicateIri(edge.kind, vocabulary))} ${ntIri(`${to.base}${to.id}`)} .`,
+    );
   }
   return `${lines.join("\n")}\n`;
 }

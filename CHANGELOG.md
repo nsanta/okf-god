@@ -1,3 +1,30 @@
+## [Unreleased]
+
+### Security
+
+- Hardening pass (phase 1): a project's `.pi/okf.json` can no longer send `/okf-sync` credentials to an arbitrary or unencrypted remote host (the ArcadeDB URL must be `https://` unless loopback) or inject SQL through the database name (`[A-Za-z0-9_][A-Za-z0-9_.-]*`), every request carries a 10 s timeout, and a non-Latin-1 password no longer crashes the basic-auth header. `okf_scaffold` writes with `O_EXCL` (`flag: "wx"`) so an existing file or symlink is still refused if created after the proposal check; `/okf-export` refuses an existing file unless `--force` is passed. Documents over 2 MiB are bounded everywhere (`src/limits.ts`): the scan skips them, the reader cuts them with a marker, the section index stays empty, and `okf_check` reports `oversize-file`. The factory CLI scripts validate job ids (no path traversal in `job`/`gate`/dashboard listings) and `job check` verifies Node ≥ 22.18 for the type-stripped scripts.
+
+- Hardening pass (phase 2): a project's `.pi/okf.json` can no longer widen scan roots outside the
+  working directory (`resolveRoots` confines them to `cwd`, symlinks included; the user-level
+  config, or `OKF_ALLOW_OUTSIDE_ROOTS=1` for the operator, lifts the confinement). The factory
+  dashboard rejects foreign `Host`/`Origin` headers (DNS rebinding), serves files only through
+  `realpath`-checked containment, no longer follows symlinks in job listings, and sends CSP,
+  `nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer` on every response (the
+  generated reports run sandboxed in an opaque origin). Shared factory CLI helpers
+  (`factory/bin/lib.ts`) bound every subprocess with a 30-minute default timeout (the gate's checks
+  60 minutes) and a 64 MiB capture cap, and fix `fnmatch` character classes (`[!seq]`).
+- TypeScript is stricter (`noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`,
+  `noImplicitOverride`, `verbatimModuleSyntax`, `noFallthroughCasesInSwitch`), with the resulting
+  unchecked index and optional-property errors fixed across `src/`, `tests/` and `bench/`.
+
+- Hardening pass (phase 3): the factory gate runs untrusted branch code with a scrubbed environment (`factory/bin/lib.ts` `scrubEnv`: no `GH_TOKEN`/`GITHUB_TOKEN`, `OKF_ARCADEDB_*`, npm tokens or SSH agent socket) and `factory/checks.sh` installs with `npm ci --ignore-scripts`, so no dependency's install script runs with operator privileges. The remaining `spawnSync` calls in `factory/bin/job.ts` (`pi --list-models`, `ghRead`) go through the shared bounded `runCapture` helper. `docs/architecture.md` records the trust boundaries: `verified: human:*` tiers are self-declared (no signature), and issue text / branch code are untrusted inputs with the report validator, CSP and gate sandboxing as their controls.
+
+- Architecture and practices pass: pure view helpers moved out of `src/index.ts` into `src/view.ts` (fixing an extension-less `superseded_by` that never probed `.md` after trying `.html`), the factory's difflib helpers moved into `factory/bin/difflib.ts`, and `factory/bin/` plus `scripts/` are now included in `tsconfig.json` typechecking (zero strict errors). Coverage thresholds (`vitest --coverage`: 90% statements/lines, 85% branches, 90% functions over `src/`) now run in CI and `factory/checks.sh`; CI audits production dependencies (`npm audit --omit=dev --audit-level=high`) and Dependabot keeps npm and Actions current; peer dependency ranges are pinned to `@earendil-works/pi-tui ^1.7.0` and `typebox ^1.0.0`.
+
+### Added
+
+- Tooling and CI: `oxlint` and `oxfmt` (`npm run lint`, `npm run format`, `npm run format:check`), both wired into `factory/checks.sh`, and a GitHub Actions workflow (`.github/workflows/ci.yml`) running typecheck, lint, format check, tests and the benchmark harness.
+
 ## [0.2.0] - 2026-12-09
 
 ### Added

@@ -66,7 +66,7 @@ describe("readResource: OKF-HTML entries", () => {
         "  <nav>",
         "    <button>Dusk Spectrum</button>",
         "    <select><option>Dark</option><option>Light</option></select>",
-        '  <svg><text>icon glyph</text></svg>',
+        "  <svg><text>icon glyph</text></svg>",
         "  </nav>",
         "  <main><h1>Real Content</h1><p>Body text.</p></main>",
         "</body>",

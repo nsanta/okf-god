@@ -40,7 +40,9 @@ function walk(dir: string, out: string[] = []): string[] {
 }
 
 const FILES = walk(join(REALISTIC_DIR, "docs"));
-const TEXT = new Map(FILES.map((file) => [file, readFileSync(join(REALISTIC_DIR, file), "utf8")] as const));
+const TEXT = new Map(
+  FILES.map((file) => [file, readFileSync(join(REALISTIC_DIR, file), "utf8")] as const),
+);
 
 function occurrences(haystack: string, needle: string): number {
   return haystack.split(needle).length - 1;
@@ -90,17 +92,23 @@ describe("realistic fixture: inventory", () => {
       expect(generated?.by, path).toMatch(/^northwind-docs\//);
       expect(generated?.at, path).toMatch(/^20(25|26)-\d{2}-\d{2}/);
       // The H1 is the title.
-      expect((parsed.ok ? parsed.body : "").trimStart().split("\n")[0], path).toBe(`# ${file.title}`);
+      expect((parsed.ok ? parsed.body : "").trimStart().split("\n")[0], path).toBe(
+        `# ${file.title}`,
+      );
     }
   });
 
   it("is ASCII only, with every concept between 1,000 and 13,000 characters", () => {
     for (const [file, text] of TEXT) {
+      // oxlint-disable-next-line eslint/no-control-regex -- ASCII check
       expect(/^[\x00-\x7f]*$/.test(text), `${file} is ASCII`).toBe(true);
       if (file === REALISTIC_INDEX) continue;
       // Glossary entries and Edge Type declarations are short by design.
       const file_ = REALISTIC_FILES.find((f) => realisticPath(f) === file);
-      const min = file_ !== undefined && (file_.type === "Class" || file_.type === "Edge Type") ? 1_000 : 2_500;
+      const min =
+        file_ !== undefined && (file_.type === "Class" || file_.type === "Edge Type")
+          ? 1_000
+          : 2_500;
       expect(text.length, file).toBeGreaterThanOrEqual(min);
       expect(text.length, file).toBeLessThanOrEqual(13_000);
     }
@@ -114,14 +122,22 @@ describe("realistic fixture: inventory", () => {
     for (const file of REALISTIC_FILES) {
       expect(index, file.slug).toContain(`(${file.folder}/${file.slug}.md)`);
     }
-    for (const folder of ["services", "runbooks", "playbooks", "guides", "decisions", "reference", "research"]) {
+    for (const folder of [
+      "services",
+      "runbooks",
+      "playbooks",
+      "guides",
+      "decisions",
+      "reference",
+      "research",
+    ]) {
       const listed = [
-        ...index.matchAll(
-          new RegExp(String.raw`\[([^\]]+)\]\(${folder}/([^)]+)\.md\)`, "g"),
-        ),
+        ...index.matchAll(new RegExp(String.raw`\[([^\]]+)\]\(${folder}/([^)]+)\.md\)`, "g")),
       ].map((m) => [m[1]!, m[2]!] as const);
       expect(listed.map(([, slug]) => slug).sort(), folder).toEqual(
-        REALISTIC_FILES.filter((f) => f.folder === folder).map((f) => f.slug).sort(),
+        REALISTIC_FILES.filter((f) => f.folder === folder)
+          .map((f) => f.slug)
+          .sort(),
       );
       const titles = listed.map(([title]) => title);
       expect(titles, folder).toEqual([...titles].sort((a, b) => a.localeCompare(b)));
@@ -144,21 +160,29 @@ describe("realistic fixture: controlled facts", () => {
     expect(countAcross("The default rate limit is 1000 requests per minute per client.")).toEqual([
       ["docs/decisions/api-rate-limits-v1.md", 1],
     ]);
-    expect(countAcross("Endpoint URLs must respond within 10 seconds or the delivery counts as failed.")).toEqual([
-      ["docs/guides/webhook-subscriptions-v1.md", 1],
-    ]);
-    for (const file of ["docs/decisions/api-rate-limits-v1.md", "docs/decisions/ledger-snapshot-storage.md", "docs/guides/webhook-subscriptions-v1.md"]) {
+    expect(
+      countAcross("Endpoint URLs must respond within 10 seconds or the delivery counts as failed."),
+    ).toEqual([["docs/guides/webhook-subscriptions-v1.md", 1]]);
+    for (const file of [
+      "docs/decisions/api-rate-limits-v1.md",
+      "docs/decisions/ledger-snapshot-storage.md",
+      "docs/guides/webhook-subscriptions-v1.md",
+    ]) {
       const data = frontmatter(file);
       const target = String(data["superseded_by"]);
       expect(data["status"], file).toBe("deprecated");
-      expect(statSync(resolve(REALISTIC_DIR, dirname(file), target)).isFile(), `${file} -> ${target}`).toBe(true);
+      expect(
+        statSync(resolve(REALISTIC_DIR, dirname(file), target)).isFile(),
+        `${file} -> ${target}`,
+      ).toBe(true);
     }
   });
 
   it("never states the notification service's storage engine nor the Risk rotation", () => {
     const engine = /postgres|mysql|dynamodb|redis|mongodb|sqlite|database engine|snowflake/i;
     expect(engine.test(TEXT.get("docs/services/notification-service.md")!)).toBe(false);
-    const near = /notification[^\n]{0,80}(postgres|mysql|dynamodb|redis|mongodb|sqlite)|(postgres|mysql|dynamodb|redis|mongodb|sqlite)[^\n]{0,80}notification/i;
+    const near =
+      /notification[^\n]{0,80}(postgres|mysql|dynamodb|redis|mongodb|sqlite)|(postgres|mysql|dynamodb|redis|mongodb|sqlite)[^\n]{0,80}notification/i;
     for (const [file, text] of TEXT) {
       const hits = text.split("\n").filter((line) => near.test(line));
       expect(hits, `${file}: ${hits.join(" | ")}`).toEqual([]);
@@ -190,7 +214,9 @@ describe("realistic fixture: controlled facts", () => {
       expect(occurrences(TEXT.get(file)!, needle), `${file}: ${needle}`).toBeGreaterThan(0);
     }
     // The candidate model is never "in production".
-    expect(countAcross("fraud-score-v4.3-rc1").map(([f]) => f)).not.toContain("docs/services/fraud-scoring.md");
+    expect(countAcross("fraud-score-v4.3-rc1").map(([f]) => f)).not.toContain(
+      "docs/services/fraud-scoring.md",
+    );
   });
 });
 
@@ -223,10 +249,16 @@ describe("realistic fixture: links", () => {
     // The link may be written from the same folder (`x.md`) or a parent (`../services/x.md`).
     const typed = (file: string, slug: string, predicate: string): boolean =>
       TEXT.get(file)!.includes(`${slug}.md "{type: ${predicate}}"`);
-    expect(typed("docs/runbooks/webhook-backlog.md", "../services/webhook-dispatcher", "runbook_for")).toBe(true);
-    expect(proseLinks("docs/guides/handling-webhook-failures.md")).toContain("../runbooks/webhook-backlog.md");
+    expect(
+      typed("docs/runbooks/webhook-backlog.md", "../services/webhook-dispatcher", "runbook_for"),
+    ).toBe(true);
+    expect(proseLinks("docs/guides/handling-webhook-failures.md")).toContain(
+      "../runbooks/webhook-backlog.md",
+    );
     expect(typed("docs/services/settlement-worker.md", "fx-rate-service", "depends_on")).toBe(true);
-    expect(typed("docs/playbooks/incident-review.md", "../decisions/severity-levels", "reviewed_in")).toBe(true);
+    expect(
+      typed("docs/playbooks/incident-review.md", "../decisions/severity-levels", "reviewed_in"),
+    ).toBe(true);
     // Every runbook points at its service.
     for (const file of REALISTIC_FILES.filter((f) => f.folder === "runbooks")) {
       expect(TEXT.get(realisticPath(file))!, file.slug).toMatch(/\{type: runbook_for\}/);
@@ -249,7 +281,10 @@ describe("realistic fixture: the okf-god gate", () => {
     // The fixture declares its own empty skills/ and agents/ roots, so the bundle is the 66 docs.
     expect(entries.filter((e) => e.kind === "doc").length).toBe(REALISTIC_FILES.length);
     for (const file of REALISTIC_FILES) {
-      const findings = await checkDocument(join(REALISTIC_DIR, realisticPath(file)), { entries, roots });
+      const findings = await checkDocument(join(REALISTIC_DIR, realisticPath(file)), {
+        entries,
+        roots,
+      });
       const errors = findings.filter((f) => f.severity === "error");
       expect(errors, `${file.slug}: ${JSON.stringify(errors)}`).toEqual([]);
     }
@@ -264,7 +299,9 @@ describe("realistic tasks", () => {
       "procedural",
     ]);
     expect(parseArgs([]).fixture).toBe("synthetic");
-    expect(() => parseArgs(["--fixture", "northwind"])).toThrow(/--fixture accepts synthetic, or realistic/);
+    expect(() => parseArgs(["--fixture", "northwind"])).toThrow(
+      /--fixture accepts synthetic, or realistic/,
+    );
   });
 
   it("builds 23 tasks over the six suites, k capping each suite", () => {
@@ -282,8 +319,14 @@ describe("realistic tasks", () => {
     expect(buildRealisticTasks(REALISTIC_SUITES, { kPerSuite: 1 }).length).toBe(6);
     // Both arms see the shared scaffolding; the negative controls carry the literal phrase.
     for (const task of tasks) {
-      expect(task.prompt).toMatch(/^Using the documentation in this workspace, answer the question\. Question: /);
-      expect(task.prompt.endsWith("End your reply with a final line exactly of the form: ANSWER: <value>")).toBe(true);
+      expect(task.prompt).toMatch(
+        /^Using the documentation in this workspace, answer the question\. Question: /,
+      );
+      expect(
+        task.prompt.endsWith(
+          "End your reply with a final line exactly of the form: ANSWER: <value>",
+        ),
+      ).toBe(true);
     }
     const control = tasks.find((t) => t.id === "r-negative-risk-rotation")!;
     expect(control.prompt).toContain("answer exactly: not stated");

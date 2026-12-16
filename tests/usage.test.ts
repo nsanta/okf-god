@@ -21,7 +21,12 @@ function event(partial: Partial<UsageEvent>): UsageEvent {
 }
 
 /** A booked read of `f<n>`: `returned` tokens for a file of `whole`. */
-function read(n: number, returned: number, whole: number, partial: Partial<UsageEvent> = {}): UsageEvent {
+function read(
+  n: number,
+  returned: number,
+  whole: number,
+  partial: Partial<UsageEvent> = {},
+): UsageEvent {
   return event({
     kind: "doc",
     name: `f${n}`,
@@ -92,7 +97,12 @@ describe("UsageRegistry.recordCall: the credit gate", () => {
     ]);
     expect(registry.events()).toHaveLength(2);
     expect(registry.events()[1]).toMatchObject({ tokensReturned: 80, counterfactual: 200 });
-    expect(registry.ledger()).toEqual({ tokensReturned: 80, counterfactual: 200, saved: 120, efficiencyRatio: 0.6 });
+    expect(registry.ledger()).toEqual({
+      tokensReturned: 80,
+      counterfactual: 200,
+      saved: 120,
+      efficiencyRatio: 0.6,
+    });
   });
 
   it("returns the call's events as recorded and keeps the registry newest first", () => {
@@ -107,18 +117,34 @@ describe("UsageRegistry.recordCall: the credit gate", () => {
   it("books exactly the first 8 reads of a call that lists 10, and records and counts all 10", () => {
     expect(LEDGER_MAX_FILES_PER_CALL).toBe(8);
     const registry = new UsageRegistry();
-    const recorded = registry.recordCall(Array.from({ length: 10 }, (_, i) => read(i + 1, 10, 100)));
+    const recorded = registry.recordCall(
+      Array.from({ length: 10 }, (_, i) => read(i + 1, 10, 100)),
+    );
 
     expect(recorded).toHaveLength(10);
-    expect(recorded.slice(0, 8).every((entry) => entry.tokensReturned === 10 && entry.counterfactual === 100)).toBe(true);
+    expect(
+      recorded
+        .slice(0, 8)
+        .every((entry) => entry.tokensReturned === 10 && entry.counterfactual === 100),
+    ).toBe(true);
     expect(recorded.slice(8).every((entry) => entry.tokensReturned === undefined)).toBe(true);
     expect(registry.totalEvents()).toBe(10);
     expect(registry.counts()).toEqual({ skill: 0, doc: 10, agent: 0 });
-    expect(registry.ledger()).toEqual({ tokensReturned: 80, counterfactual: 800, saved: 720, efficiencyRatio: 0.9 });
+    expect(registry.ledger()).toEqual({
+      tokensReturned: 80,
+      counterfactual: 800,
+      saved: 720,
+      efficiencyRatio: 0.9,
+    });
 
     // Beyond the cap, the path is surfaced all the same: never credited this session.
     registry.recordCall([read(9, 5, 100, { ts: 20 })]);
-    expect(registry.ledger()).toEqual({ tokensReturned: 80, counterfactual: 800, saved: 720, efficiencyRatio: 0.9 });
+    expect(registry.ledger()).toEqual({
+      tokensReturned: 80,
+      counterfactual: 800,
+      saved: 720,
+      efficiencyRatio: 0.9,
+    });
   });
 
   it("books the same path once within a call", () => {
@@ -132,12 +158,31 @@ describe("UsageRegistry.recordCall: the credit gate", () => {
 
   it("a whole-file read books saved 0 and takes the file's credit", () => {
     const registry = new UsageRegistry();
-    registry.recordCall([event({ kind: "doc", name: "f1", path: "/docs/f1.md", source: "doc_read", tokensReturned: 37, counterfactual: 37 })]);
-    expect(registry.ledger()).toEqual({ tokensReturned: 37, counterfactual: 37, saved: 0, efficiencyRatio: 0 });
+    registry.recordCall([
+      event({
+        kind: "doc",
+        name: "f1",
+        path: "/docs/f1.md",
+        source: "doc_read",
+        tokensReturned: 37,
+        counterfactual: 37,
+      }),
+    ]);
+    expect(registry.ledger()).toEqual({
+      tokensReturned: 37,
+      counterfactual: 37,
+      saved: 0,
+      efficiencyRatio: 0,
+    });
 
     // A later okf_read of the same file, cheaper than the file, is not credited.
     registry.recordCall([read(1, 10, 37, { ts: 2 })]);
-    expect(registry.ledger()).toEqual({ tokensReturned: 37, counterfactual: 37, saved: 0, efficiencyRatio: 0 });
+    expect(registry.ledger()).toEqual({
+      tokensReturned: 37,
+      counterfactual: 37,
+      saved: 0,
+      efficiencyRatio: 0,
+    });
   });
 
   it("never clamps saved: more text returned than the file holds is a negative saving", () => {
@@ -160,7 +205,12 @@ describe("UsageRegistry.recordCall: the credit gate", () => {
     const events = [read(1, 80, 200), read(2, 10, 100)];
     for (const item of events) registry.record(item);
     const before = registry.ledger();
-    expect(before).toEqual({ tokensReturned: 90, counterfactual: 300, saved: 210, efficiencyRatio: 0.7 });
+    expect(before).toEqual({
+      tokensReturned: 90,
+      counterfactual: 300,
+      saved: 210,
+      efficiencyRatio: 0.7,
+    });
 
     // A double replay: every entry again, copies identical.
     for (const item of events) registry.record(item);
@@ -176,11 +226,15 @@ describe("UsageRegistry.recordCall: the credit gate", () => {
   it("an event without numbers counts as usage, surfaces its path and blocks a later credit", () => {
     const registry = new UsageRegistry();
     // An entry written before the ledger existed.
-    registry.record(event({ kind: "doc", name: "legacy", path: "/docs/legacy.md", source: "skill_read", ts: 1 }));
+    registry.record(
+      event({ kind: "doc", name: "legacy", path: "/docs/legacy.md", source: "skill_read", ts: 1 }),
+    );
     expect(registry.counts()).toEqual({ skill: 0, doc: 1, agent: 0 });
     expect(registry.ledger()).toEqual(NOTHING);
 
-    const [recorded] = registry.recordCall([read(2, 80, 200, { name: "legacy", path: "/docs/legacy.md", ts: 2 })]);
+    const [recorded] = registry.recordCall([
+      read(2, 80, 200, { name: "legacy", path: "/docs/legacy.md", ts: 2 }),
+    ]);
     expect(recorded).not.toHaveProperty("tokensReturned");
     expect(recorded).not.toHaveProperty("counterfactual");
     expect(registry.ledger()).toEqual(NOTHING);
@@ -189,7 +243,13 @@ describe("UsageRegistry.recordCall: the credit gate", () => {
 
   it("a read of unknown length books nothing and is never credited later", () => {
     const registry = new UsageRegistry();
-    const unknown = event({ kind: "doc", name: "f1", path: "/docs/f1.md", source: "bash_read", ts: 1 });
+    const unknown = event({
+      kind: "doc",
+      name: "f1",
+      path: "/docs/f1.md",
+      source: "bash_read",
+      ts: 1,
+    });
     const [recorded] = registry.recordCall([unknown]);
     expect(recorded).toEqual(unknown);
     registry.recordCall([read(1, 80, 200, { ts: 2 })]);
@@ -222,7 +282,12 @@ describe("UsageRegistry.recordCall: the credit gate", () => {
         ts: 2,
       }),
     ]);
-    expect(registry.ledger()).toEqual({ tokensReturned: 30, counterfactual: 30, saved: 0, efficiencyRatio: 0 });
+    expect(registry.ledger()).toEqual({
+      tokensReturned: 30,
+      counterfactual: 30,
+      saved: 0,
+      efficiencyRatio: 0,
+    });
   });
 
   it("drops an invalid event and returns only what it recorded", () => {
@@ -252,18 +317,18 @@ describe("UsageRegistry.recordCall: the credit gate", () => {
 
 describe("ledgerLine", () => {
   it("formats the sums as saved X / Y tokens (Z%)", () => {
-    expect(ledgerLine({ tokensReturned: 80, counterfactual: 200, saved: 120, efficiencyRatio: 0.6 })).toBe(
-      "saved 120 / 200 tokens (60%)",
-    );
+    expect(
+      ledgerLine({ tokensReturned: 80, counterfactual: 200, saved: 120, efficiencyRatio: 0.6 }),
+    ).toBe("saved 120 / 200 tokens (60%)");
   });
 
   it("rounds the percent, negative included, and never clamps", () => {
-    expect(ledgerLine({ tokensReturned: 50, counterfactual: 30, saved: -20, efficiencyRatio: -20 / 30 })).toBe(
-      "saved -20 / 30 tokens (-67%)",
-    );
-    expect(ledgerLine({ tokensReturned: 80, counterfactual: 200, saved: 120, efficiencyRatio: 0.604 })).toBe(
-      "saved 120 / 200 tokens (60%)",
-    );
+    expect(
+      ledgerLine({ tokensReturned: 50, counterfactual: 30, saved: -20, efficiencyRatio: -20 / 30 }),
+    ).toBe("saved -20 / 30 tokens (-67%)");
+    expect(
+      ledgerLine({ tokensReturned: 80, counterfactual: 200, saved: 120, efficiencyRatio: 0.604 }),
+    ).toBe("saved 120 / 200 tokens (60%)");
   });
 
   it("is empty when nothing is booked", () => {
@@ -333,7 +398,12 @@ describe("isUsageEvent ledger numbers", () => {
     ]);
     const restored = UsageRegistry.deserialize(json);
     expect(restored.events().map((entry) => entry.name)).toEqual(["old", "f1"]);
-    expect(restored.ledger()).toEqual({ tokensReturned: 80, counterfactual: 200, saved: 120, efficiencyRatio: 0.6 });
+    expect(restored.ledger()).toEqual({
+      tokensReturned: 80,
+      counterfactual: 200,
+      saved: 120,
+      efficiencyRatio: 0.6,
+    });
     expect(restored.counts().doc).toBe(2);
   });
 });

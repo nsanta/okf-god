@@ -154,7 +154,12 @@ describe("UsagePopupComponent ledger line", () => {
     const rows = Array.from({ length: 17 }, (_, index) =>
       row({ name: `s${index}`, title: `Skill ${index}` }),
     );
-    const component = new UsagePopupComponent(rows, theme, () => {}, "saved -20 / 30 tokens (-67%)");
+    const component = new UsagePopupComponent(
+      rows,
+      theme,
+      () => {},
+      "saved -20 / 30 tokens (-67%)",
+    );
     const lines = component.render(72);
     expect(lines[16]).toContain(" ↑/↓ 1-15 of 17 ");
     expect(lines[17]).toContain("saved -20 / 30 tokens (-67%)");

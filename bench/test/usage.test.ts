@@ -381,7 +381,13 @@ describe("parseEventStream: segments", () => {
   const settled = line({ type: "agent_settled", aborted: false });
   // Segment A (the warm-up prompt under --warm): its own usage and tool results.
   const segmentA = [
-    line({ type: "session", version: 3, id: "s1", timestamp: "2026-01-01T00:00:00.000Z", cwd: "/f" }),
+    line({
+      type: "session",
+      version: 3,
+      id: "s1",
+      timestamp: "2026-01-01T00:00:00.000Z",
+      cwd: "/f",
+    }),
     line({ type: "agent_start" }),
     line({ type: "turn_start" }),
     line(toolResult("okf_read", "a".repeat(40))),
@@ -452,7 +458,9 @@ describe("parseEventStream: segments", () => {
   });
 
   it("a capture with no agent_settled is one segment: every record adds up as today", () => {
-    const stats = parseEventStream(segmentA.replace(settled, "") + segmentB.slice(0, -settled.length));
+    const stats = parseEventStream(
+      segmentA.replace(settled, "") + segmentB.slice(0, -settled.length),
+    );
     expect(stats.inputTokens).toBe(1040); // A + B
     expect(stats.modelCalls).toBe(2);
     expect(stats.toolCalls).toBe(3);
@@ -474,7 +482,10 @@ describe("parseEventStream: segments", () => {
 
   it("a warm-up segment's okf read does not count for the measured segment, whose own okf results count by their operation", () => {
     const warmUp = [
-      line({ type: "message_end", message: okfCalls([["w1", { operation: "read", name: "mock" }]]) }),
+      line({
+        type: "message_end",
+        message: okfCalls([["w1", { operation: "read", name: "mock" }]]),
+      }),
       line(toolResult("okf", "a".repeat(400), { toolCallId: "w1" })),
       line({ type: "message_end", message: assistantMessage({ stopReason: "stop" }) }),
       settled,

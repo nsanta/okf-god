@@ -76,6 +76,11 @@ Override roots per project or user with `.pi/okf.json` (cwd) or `~/.pi/agent/okf
 
 Relative paths resolve against cwd; `~` is expanded; missing roots are skipped silently.
 
+A project's `.pi/okf.json` is committed input: its roots are confined to the project directory
+(symlinks included), so a repo cannot point `okf_read`/`okf_search` at files outside it. Root
+overrides outside cwd work from the user-level `~/.pi/agent/okf.json`, or when the operator sets
+`OKF_ALLOW_OUTSIDE_ROOTS=1`.
+
 ## Model tools
 
 | Tool         | Parameters                                        | What it does                                                                                         |
@@ -140,7 +145,7 @@ statuses out.
 | `/okf-links <name>`| Graph neighbors for one entry, same resolution as the tool.           |
 | `/okf-types [name]`| The schema: types, predicates, hubs, orphans, sections; one type or predicate in detail; `--check` adds diagnostics. |
 | `/okf-doctor [section]` | Read-only report of what the bundle asserts but does not declare: untyped links by source type → target type, docs without a `type`, undescribed schema concepts, unused predicates, the diagnostics, orphaned docs, broken links, stale concepts. One section in full. |
-| `/okf-export [format] [file]` | Write the graph as json, mermaid, jsonld, ntriples or an ArcadeDB SQL script (default `./okf-graph.json`). |
+| `/okf-export [format] [--force] [file]` | Write the graph as json, mermaid, jsonld, ntriples or an ArcadeDB SQL script (default `./okf-graph.json`); an existing file is refused unless `--force`. |
 | `/okf-sync`      | Project the graph into the ArcadeDB server configured in `.pi/okf.json` (`graph.backend`). |
 | `/okf-check <file>` | Check a draft and print its findings (same as the tool). |
 | `/okf-graph`      | Bounded Mermaid `flowchart LR` of the bundle graph (degree-ranked; `--mermaid` labels typed edges). |
@@ -218,7 +223,8 @@ uri: ex:feedsInto
 
 ### Export and the ArcadeDB projection
 
-`/okf-export [json|mermaid|jsonld|ntriples|arcadedb] [file]` writes the graph: a JSON document
+`/okf-export [json|mermaid|jsonld|ntriples|arcadedb] [--force] [file]` writes the graph (an existing
+file is refused unless `--force`): a JSON document
 (nodes, every edge occurrence, bundles, ontology), typed Mermaid, JSON-LD with an inline context
 (`@vocab` okf, the bundle base, CURIE prefixes, every predicate grounded to its IRI), RDF
 N-Triples, or an ArcadeDB SQL script that rebuilds the projection from scratch.
@@ -228,6 +234,11 @@ N-Triples, or an ArcadeDB SQL script that rebuilds the projection from scratch.
 ```json
 { "graph": { "backend": "arcadedb", "url": "http://localhost:2480", "database": "okf" } }
 ```
+
+Because `.pi/okf.json` is committed input, the URL must be `https://` unless the host is loopback
+(`localhost`, `127.0.0.1`, `::1`) and the database name must be a plain identifier
+(`[A-Za-z0-9_][A-Za-z0-9_.-]*`); anything else is ignored and `/okf-sync` reports no configured
+backend.
 
 The API token or password come from the environment only (`OKF_ARCADEDB_TOKEN`,
 `OKF_ARCADEDB_PASSWORD`). The projection is replaced on every sync so it converges to the files;

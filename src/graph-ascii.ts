@@ -92,7 +92,9 @@ export function toAsciiGraph(graph: LinkGraph, opts: AsciiGraphOptions = {}): As
         targets.push(`${edge.rawTarget}${ASCII_BROKEN_MARK}`);
       } else if (edge.entry && selectedSet.has(edge.entry.path)) {
         // A typed edge names its predicate; a plain link stays bare.
-        targets.push(edge.kind ? `${labelFor(edge.entry.path)} (${edge.kind})` : labelFor(edge.entry.path));
+        targets.push(
+          edge.kind ? `${labelFor(edge.entry.path)} (${edge.kind})` : labelFor(edge.entry.path),
+        );
         drawnIncoming.add(edge.entry.path);
       }
     }

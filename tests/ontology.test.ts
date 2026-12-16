@@ -39,7 +39,7 @@ async function buildFixture(): Promise<{ root: string; graph: LinkGraph; ontolog
   // orders depends_on raw (typed title) and links customers (untyped).
   write(
     "docs/tables/orders.md",
-    "---\ntype: BigQuery Table\n---\nFrom [raw](/tables/raw.md \"{type: depends_on}\"). See [customers](/tables/customers.md).\n",
+    '---\ntype: BigQuery Table\n---\nFrom [raw](/tables/raw.md "{type: depends_on}"). See [customers](/tables/customers.md).\n',
   );
   write(
     "docs/metrics/old.md",
@@ -86,7 +86,10 @@ describe("discoverOntology (emergent ontology)", () => {
       carriers: ["link"],
       fromTypes: { "BigQuery Table": 1 },
     });
-    expect(ontology.edgeTypes.get("references")).toMatchObject({ count: 1, carriers: ["frontmatter"] });
+    expect(ontology.edgeTypes.get("references")).toMatchObject({
+      count: 1,
+      carriers: ["frontmatter"],
+    });
     expect(ontology.edgeTypes.get("superseded_by")).toMatchObject({
       count: 1,
       carriers: ["path-field"],
@@ -115,7 +118,10 @@ describe("discoverOntology (emergent ontology)", () => {
   it("builds the section tree from the directory layout (the only hierarchy, §2)", async () => {
     const { ontology } = await buildFixture();
     const byPath = new Map(ontology.sections.map((section) => [section.path, section]));
-    expect(byPath.get("")).toMatchObject({ concepts: 1, subsections: ["metrics", "policies", "tables"] });
+    expect(byPath.get("")).toMatchObject({
+      concepts: 1,
+      subsections: ["metrics", "policies", "tables"],
+    });
     expect(byPath.get("tables")?.concepts).toBe(3);
     expect(byPath.get("metrics")?.concepts).toBe(2);
     expect(byPath.get("policies")).toMatchObject({ concepts: 1, subsections: [] });

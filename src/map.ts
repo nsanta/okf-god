@@ -57,7 +57,10 @@ export function sectionLine(section: Section): string {
 }
 
 /** At most `cap` lines, then a last line naming how many were dropped. */
-export function capped(lines: readonly string[], cap: number): { lines: string[]; dropped: number } {
+export function capped(
+  lines: readonly string[],
+  cap: number,
+): { lines: string[]; dropped: number } {
   const shown = lines.slice(0, cap);
   const dropped = lines.length - shown.length;
   const unit = dropped === 1 ? "section" : "sections";
@@ -108,7 +111,11 @@ function byRank(
     if (byDegree !== 0) return byDegree;
     const byTrust = tierRank(b.trustTier) - tierRank(a.trustTier);
     if (byTrust !== 0) return byTrust;
-    return compareStrings(a.kind, b.kind) || compareStrings(a.name, b.name) || compareStrings(a.path, b.path);
+    return (
+      compareStrings(a.kind, b.kind) ||
+      compareStrings(a.name, b.name) ||
+      compareStrings(a.path, b.path)
+    );
   });
 }
 
@@ -187,14 +194,19 @@ function headerLine(total: number, shown: number, tokens: number): string {
 export async function mapBundle(input: MapInput): Promise<MapResult> {
   const total = input.entries.length;
   if (total === 0) {
-    return { text: EMPTY_CATALOG_TEXT, details: { concepts: 0, shown: 0, omitted: 0, truncated: false } };
+    return {
+      text: EMPTY_CATALOG_TEXT,
+      details: { concepts: 0, shown: 0, omitted: 0, truncated: false },
+    };
   }
 
   const cap = mapCap(input.maxTokens);
   const tokens = Math.floor(cap / 4);
   const uses = usesByPath(input.events);
   const ranked = byRank(input.entries, uses, input.degreeOf);
-  const conceptLines = ranked.map((entry) => `${describeEntry(entry)}${usedTail(uses.get(entry.path) ?? 0)}`);
+  const conceptLines = ranked.map(
+    (entry) => `${describeEntry(entry)}${usedTail(uses.get(entry.path) ?? 0)}`,
+  );
 
   // (1) The header is longest with every concept shown, so this is the fewest lines a shorter header would keep.
   const kept = cutLines(conceptLines, cap - headerLine(total, total, tokens).length - 1);
@@ -252,7 +264,7 @@ export async function mapBundle(input: MapInput): Promise<MapResult> {
   let printed = blocks.length;
   for (;;) {
     // The first entry without its outline: the one the walk refused, or the first printed block dropped here.
-    const firstWithout = printed < blocks.length ? blocks[printed].index : refusedAt;
+    const firstWithout = printed < blocks.length ? blocks[printed]!.index : refusedAt;
     const left = total - firstWithout;
     const report =
       shown < total

@@ -37,6 +37,15 @@ describe("replacementFor (OKF v0.3 §5.4)", () => {
     expect(replacementFor(old, [old, html])?.entry).toBe(html);
   });
 
+  it("probes .md for an extension-less value when no .html exists", () => {
+    const old = entry("old", {
+      type: "Metric",
+      status: "deprecated",
+      superseded_by: "/gross-margin",
+    });
+    expect(replacementFor(old, [...entries, old])?.entry).toBe(current);
+  });
+
   it("reports a declared replacement that is not in the catalog as unresolved", () => {
     const dangling = entry("dangling", {
       type: "Metric",

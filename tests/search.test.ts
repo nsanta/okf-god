@@ -98,9 +98,14 @@ describe("searchEntries: body scope", () => {
     "## Setup",
     "Re-run the installer to repair a broken cache.",
   ].join("\n");
-  const opsGuide = entry({ kind: "doc", name: "ops-guide", title: "Guide", description: "General notes." });
+  const opsGuide = entry({
+    kind: "doc",
+    name: "ops-guide",
+    title: "Guide",
+    description: "General notes.",
+  });
   const sections = parseSections(OPS_GUIDE_BODY, 4);
-  const [setup, rollback, troubleshooting, setup2] = sections;
+  const [, rollback, troubleshooting, setup2] = sections;
   /** Search `entries` with `given` sections per entry (ops-guide's by default). */
   const body = (
     query: string,
@@ -195,13 +200,26 @@ describe("searchEntries: body scope", () => {
       "",
       "More usage.",
     ].join("\n");
-    const setupPage = entry({ kind: "doc", name: "setup-page", headings: ["Page title", "Setup", "Usage", "Usage"] });
-    const page = (query: string) => body(query, [setupPage], new Map([[setupPage, htmlSections(PAGE_TEXT, setupPage.headings)]]))[0];
+    const setupPage = entry({
+      kind: "doc",
+      name: "setup-page",
+      headings: ["Page title", "Setup", "Usage", "Usage"],
+    });
+    const page = (query: string) =>
+      body(
+        query,
+        [setupPage],
+        new Map([[setupPage, htmlSections(PAGE_TEXT, setupPage.headings)]]),
+      )[0];
 
     // "title" is in a heading the catalog retains: ×1 alone, ×3 with the section's own heading.
     expect(searchEntries([setupPage], "title")[0]?.score).toBe(1);
     expect(page("title")?.score).toBe(3);
-    expect(page("title")?.section).toMatchObject({ label: "Page title", firstLine: 1, lastLine: 3 });
+    expect(page("title")?.section).toMatchObject({
+      label: "Page title",
+      firstLine: 1,
+      lastLine: 3,
+    });
     // "setup" is in the name (×2.5, which suppresses the heading's exact word) and in the Setup section twice.
     expect(searchEntries([setupPage], "setup")[0]?.score).toBe(2.5);
     expect(page("setup")?.score).toBe(5.5);
@@ -209,7 +227,12 @@ describe("searchEntries: body scope", () => {
     // "more" is only in the second Usage section's first sentence: invisible by default, found under its ordinal.
     expect(searchEntries([setupPage], "more")).toEqual([]);
     expect(page("more")?.score).toBe(1);
-    expect(page("more")?.section).toMatchObject({ labelPath: ["Usage#2"], label: "Usage#2", firstLine: 13, lastLine: 15 });
+    expect(page("more")?.section).toMatchObject({
+      labelPath: ["Usage#2"],
+      label: "Usage#2",
+      firstLine: 13,
+      lastLine: 15,
+    });
   });
 
   it("scores the preamble by its lead alone and names it `(preamble)`", () => {
@@ -217,6 +240,11 @@ describe("searchEntries: body scope", () => {
     const sections = parseSections("Before any heading.\n\n## Usage\nUse it gently.\n", 4);
     const match = body("before", [plainNotes], new Map([[plainNotes, sections]]))[0];
     expect(match?.score).toBe(1);
-    expect(match?.section).toMatchObject({ labelPath: [], label: "(preamble)", firstLine: 4, lastLine: 4 });
+    expect(match?.section).toMatchObject({
+      labelPath: [],
+      label: "(preamble)",
+      firstLine: 4,
+      lastLine: 4,
+    });
   });
 });
