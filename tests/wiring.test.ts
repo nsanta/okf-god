@@ -86,18 +86,6 @@ function mockCtx(overrides: Record<string, unknown> = {}) {
   };
 }
 
-/**
- * Poll until the async tool_call detection has recorded what a test expects.
- * Production awaits the handler before tool_result fires; a fixed sleep
- * loses that race under a loaded test runner, a bounded poll does not.
- */
-async function waitForRecorded(predicate: () => boolean, timeoutMs = 2000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!predicate() && Date.now() < deadline) {
-    await new Promise((resolveQueue) => setTimeout(resolveQueue, 10));
-  }
-}
-
 async function setup() {
   const mock = mockPi();
   okfGodExtension(mock.pi as any);
@@ -480,7 +468,7 @@ describe("okf-god wiring", () => {
     const toolResult = handlers.get("tool_result")![0]!;
     const ctx = mockCtx({ hasUI: true });
 
-    toolCall(
+    await toolCall(
       {
         type: "tool_call",
         toolCallId: "call1",
@@ -488,9 +476,6 @@ describe("okf-god wiring", () => {
         input: { path: join(CWD, "skills/deploy/SKILL.md") },
       },
       ctx,
-    );
-    await waitForRecorded(() =>
-      appended.some((entry) => (entry.data as any)?.source === "skill_read"),
     );
     toolResult(
       {
@@ -512,7 +497,7 @@ describe("okf-god wiring", () => {
     const { handlers, appended } = await setup();
     const toolCall = handlers.get("tool_call")![0]!;
     const ctx = mockCtx({ hasUI: false });
-    toolCall(
+    await toolCall(
       {
         type: "tool_call",
         toolCallId: "call2",
@@ -520,9 +505,6 @@ describe("okf-god wiring", () => {
         input: { agent: "reviewer" },
       },
       ctx,
-    );
-    await waitForRecorded(() =>
-      appended.some((entry) => (entry.data as any)?.source === "agent_spawn"),
     );
     const event = appended
       .map((entry) => entry.data)
@@ -539,7 +521,7 @@ describe("okf-god wiring", () => {
     const toolResult = handlers.get("tool_result")![0]!;
     const ctx = mockCtx({ hasUI: false });
 
-    toolCall(
+    await toolCall(
       {
         type: "tool_call",
         toolCallId: "bash1",
@@ -547,9 +529,6 @@ describe("okf-god wiring", () => {
         input: { command: "cat docs/runbook.md" },
       },
       ctx,
-    );
-    await waitForRecorded(() =>
-      appended.some((entry) => (entry.data as any)?.source === "bash_read"),
     );
     toolResult(
       {
@@ -575,7 +554,7 @@ describe("okf-god wiring", () => {
     const toolResult = handlers.get("tool_result")![0]!;
     const ctx = mockCtx({ hasUI: false });
 
-    toolCall(
+    await toolCall(
       {
         type: "tool_call",
         toolCallId: "bash2",
@@ -606,7 +585,7 @@ describe("okf-god wiring", () => {
     const toolResult = handlers.get("tool_result")![0]!;
     const ctx = mockCtx({ hasUI: false });
 
-    toolCall(
+    await toolCall(
       {
         type: "tool_call",
         toolCallId: "read1",
@@ -614,9 +593,6 @@ describe("okf-god wiring", () => {
         input: { path: join(CWD, "docs/runbook.md") },
       },
       ctx,
-    );
-    await waitForRecorded(() =>
-      appended.some((entry) => (entry.data as any)?.source === "doc_read"),
     );
     toolResult(
       {
