@@ -84,14 +84,14 @@ export interface DoctorReport {
   stats: GraphStats;
   "untyped-pairs": UntypedPair[];
   "missing-types": CatalogEntry[];
-  "undescribed": CatalogEntry[];
+  undescribed: CatalogEntry[];
   "unused-predicates": PredicateDef[];
   "undeclared-observed": Diagnostic[];
   "direction-violations": Diagnostic[];
   "declaration-problems": Diagnostic[];
-  "orphans": CatalogEntry[];
+  orphans: CatalogEntry[];
   "broken-links": BrokenLink[];
-  "stale": StaleConcept[];
+  stale: StaleConcept[];
 }
 
 /** The display form of a catalog entry every tool prints. */
@@ -148,15 +148,16 @@ export function doctorBundle(
     if (pair.examples.length < EXAMPLE_CAP) {
       const source = displayAt(edge.sourcePath);
       pair.examples.push(
-        edge.entry ? `${source} → ${display(edge.entry)}` : `${source} → ${edge.rawTarget} (${edge.targetState})`,
+        edge.entry
+          ? `${source} → ${display(edge.entry)}`
+          : `${source} → ${edge.rawTarget} (${edge.targetState})`,
       );
     }
     pairs.set(key, pair);
   }
 
   const diagnostics = diagnose({ vocabulary: ontology.vocabulary, ontology });
-  const withCode =
-    (...codes: Diagnostic["code"][]): Diagnostic[] =>
+  const withCode = (...codes: Diagnostic["code"][]): Diagnostic[] =>
     diagnostics.filter((diagnostic) => codes.includes(diagnostic.code));
 
   const stale: StaleConcept[] = [];
@@ -171,7 +172,7 @@ export function doctorBundle(
       (a, b) => b.count - a.count || a.from.localeCompare(b.from) || a.to.localeCompare(b.to),
     ),
     "missing-types": entries.filter((entry) => entry.kind === "doc" && !entry.okfType?.trim()),
-    "undescribed": entries.filter((entry) => isSchemaConcept(entry) && !entry.description?.trim()),
+    undescribed: entries.filter((entry) => isSchemaConcept(entry) && !entry.description?.trim()),
     "unused-predicates": [...ontology.vocabulary.predicates.values()].filter(
       (predicate) => (ontology.edgeTypes.get(predicate.name)?.count ?? 0) === 0,
     ),
@@ -222,7 +223,8 @@ function sectionView(
       return {
         count: `Unused predicates (${report["unused-predicates"].length})`,
         items: report["unused-predicates"].map(
-          (predicate) => `- ${predicate.name}${predicate.source === "declared" ? " [declared]" : ""}`,
+          (predicate) =>
+            `- ${predicate.name}${predicate.source === "declared" ? " [declared]" : ""}`,
         ),
       };
     case "undeclared-observed":

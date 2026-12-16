@@ -46,7 +46,14 @@ import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { chainCountFor, generateFixture, negativeControlCountFor, SIZE_CONCEPTS, supersededPairCountFor, typedChainCountFor } from "./lib/fixtures.ts";
+import {
+  chainCountFor,
+  generateFixture,
+  negativeControlCountFor,
+  SIZE_CONCEPTS,
+  supersededPairCountFor,
+  typedChainCountFor,
+} from "./lib/fixtures.ts";
 import { buildManifest } from "./lib/manifest.ts";
 import { buildTasks } from "./lib/tasks.ts";
 import { scoreRun } from "./lib/score.ts";
@@ -54,7 +61,6 @@ import { parseEventStream } from "./lib/usage.ts";
 import {
   REALISTIC_FILES,
   REALISTIC_SUITES,
-  REALISTIC_TASKS,
   buildRealisticManifest,
   buildRealisticTasks,
   copyRealisticFixture,
@@ -525,7 +531,9 @@ export interface CellSummary {
 }
 
 /** mean ± sample stddev over the values that are not null; null when there are none. */
-function nullableStats(values: readonly (number | null)[]): { mean: number; stddev: number } | null {
+function nullableStats(
+  values: readonly (number | null)[],
+): { mean: number; stddev: number } | null {
   const present = values.filter((v): v is number => v !== null);
   return present.length === 0 ? null : { mean: mean(present), stddev: stddev(present) };
 }
@@ -637,7 +645,9 @@ export function renderSummary(info: SummaryInfo, rows: readonly CellSummary[]): 
   lines.push(
     "| Arm | Suite | Runs | Completed | Timed out | Accuracy | Input tok | Output tok | CacheRead tok | Billed tok | Total tok | Wall ms (mean) | Content tok | Needed tok | Efficiency | Calls/run | Okf/run |",
   );
-  lines.push("| --- | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
+  lines.push(
+    "| --- | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+  );
   for (const r of rows) {
     lines.push(
       `| ${r.arm} | ${r.suite} | ${r.runs} | ${r.completed} | ${r.timedOut} | ` +
@@ -666,7 +676,9 @@ export function renderSummary(info: SummaryInfo, rows: readonly CellSummary[]): 
     lines.push(
       "| Suite | Accuracy | Input tok | Output tok | CacheRead tok | Billed tok | Total tok | Wall ms | Content tok | Needed tok | Efficiency | Calls/run | Okf/run |",
     );
-    lines.push("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
+    lines.push(
+      "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    );
     for (const suite of sharedSuites) {
       const std = byKey.get(`standard|${suite}`)!;
       const okf = byKey.get(`okf-god|${suite}`)!;
@@ -708,7 +720,7 @@ export function renderSummary(info: SummaryInfo, rows: readonly CellSummary[]): 
     "- `Content tok`, `Needed tok` and `Efficiency` are chars/4 estimates, not the provider's tokenizer.",
   );
   lines.push(
-    "- `Efficiency` is `—` when an invocation returned no document read (a `read` result, an `okf` result whose call had `operation: \"read\"`, or `okf_read` as in captures recorded before `okf` replaced it), or when needed tokens are unavailable. Document content fetched through `bash` or another tool is not counted in `Content tok`: it shows only in that tool's entry of the raw `tools` breakdown.",
+    '- `Efficiency` is `—` when an invocation returned no document read (a `read` result, an `okf` result whose call had `operation: "read"`, or `okf_read` as in captures recorded before `okf` replaced it), or when needed tokens are unavailable. Document content fetched through `bash` or another tool is not counted in `Content tok`: it shows only in that tool\'s entry of the raw `tools` breakdown.',
   );
   lines.push(
     "- `Needed tok` come from `manifest.json` (issue #3) and are unavailable (`—`) without it.",
@@ -900,7 +912,8 @@ function parseFixture(raw: string): FixtureKind {
 }
 
 function parseSuites(raw: string | undefined, fixture: FixtureKind = DEFAULTS.fixture): Suite[] {
-  if (raw === undefined) return fixture === "realistic" ? [...REALISTIC_SUITES] : [...DEFAULT_SUITES];
+  if (raw === undefined)
+    return fixture === "realistic" ? [...REALISTIC_SUITES] : [...DEFAULT_SUITES];
   const parts = raw
     .split(",")
     .map((s) => s.trim().toLowerCase())
@@ -1059,7 +1072,8 @@ interface RunOneOptions {
 async function runOne(o: RunOneOptions): Promise<RunRecord> {
   // `--guided` states the route the treatment asks for; it is part of the
   // treatment (the arm that has the tool), never of the task.
-  const prompt = o.guided && o.arm === "okf-god" ? `${o.task.prompt} ${GUIDED_INSTRUCTION}` : o.task.prompt;
+  const prompt =
+    o.guided && o.arm === "okf-god" ? `${o.task.prompt} ${GUIDED_INSTRUCTION}` : o.task.prompt;
   const args = buildPiArgs(
     o.arm,
     prompt,
@@ -1312,7 +1326,8 @@ async function main(argv: readonly string[]): Promise<number> {
   // file is written: a silent miss would be indistinguishable from a negative control.
   let manifest: Manifest;
   try {
-    manifest = spec === null ? buildRealisticManifest(tasks, workspaceDir) : buildManifest(spec, tasks);
+    manifest =
+      spec === null ? buildRealisticManifest(tasks, workspaceDir) : buildManifest(spec, tasks);
   } catch (err) {
     console.error(`fatal: ${err instanceof Error ? err.message : String(err)}`);
     return 2;
@@ -1340,7 +1355,12 @@ async function main(argv: readonly string[]): Promise<number> {
     extensionPath,
     fixture:
       opts.fixture === "realistic"
-        ? { kind: "realistic" as const, label: REALISTIC_LABEL, dir: workspaceDir, counts: fixtureCounts }
+        ? {
+            kind: "realistic" as const,
+            label: REALISTIC_LABEL,
+            dir: workspaceDir,
+            counts: fixtureCounts,
+          }
         : { kind: "synthetic" as const, dir: workspaceDir, counts: spec!.counts },
     alternation: "rep % 2 === 0 → standard→okf-god, rep % 2 === 1 → okf-god→standard",
     counts: { tasks: tasks.length, cells: totalCells, piInvocations: totalCells },

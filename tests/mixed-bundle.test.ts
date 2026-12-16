@@ -108,7 +108,7 @@ describe("mixed bundle integration (.md + .html)", () => {
   it("lets Markdown concepts link HTML concepts: mixed bundles are bidirectional (rule 6)", async () => {
     write(
       "docs/notes/from-md.md",
-      "---\ntype: Reference\n---\nSee [extra](./extra.md), [overview](../overview.html \"references: bundle\") and [pi html](/pi.html).\n",
+      '---\ntype: Reference\n---\nSee [extra](./extra.md), [overview](../overview.html "references: bundle") and [pi html](/pi.html).\n',
     );
     const { root, graph } = await buildMixedBundle();
     const out = graph.outgoing(join(root, "notes/from-md.md"));

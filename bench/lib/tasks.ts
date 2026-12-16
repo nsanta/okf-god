@@ -178,12 +178,14 @@ export function buildTasks(spec: FixtureSpec, opts: { kPerSuite: number }): Task
 
   const controlRng = createRng(spec.seed ^ 0x165667b1);
   const controlOrder = controlRng.shuffle(spec.typed.negativeControls);
-  const negativeControl = controlOrder.slice(0, Math.min(k, controlOrder.length)).map((control) => ({
-    id: `negative-control-${control.slug}`,
-    suite: "negative-control" as const,
-    prompt: render(NEGATIVE_CONTROL_PROMPT_TEMPLATE, negativeControlQuestion(control)),
-    gold: NOT_STATED,
-  }));
+  const negativeControl = controlOrder
+    .slice(0, Math.min(k, controlOrder.length))
+    .map((control) => ({
+      id: `negative-control-${control.slug}`,
+      suite: "negative-control" as const,
+      prompt: render(NEGATIVE_CONTROL_PROMPT_TEMPLATE, negativeControlQuestion(control)),
+      gold: NOT_STATED,
+    }));
 
   return { factQa, multiHop, typedMultihop, inForce, negativeControl, procedural: [], hostile: [] };
 }

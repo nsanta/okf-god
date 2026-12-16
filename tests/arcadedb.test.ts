@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -43,7 +43,7 @@ function fakeFetch(responses: Array<{ status: number; body: unknown }>) {
 /** A tiny graph: a depends_on b; c has no type and no edges. */
 async function input(): Promise<ExportInput> {
   return graphFrom({
-    "a.md": "---\ntype: Service\n---\n[b](/b.md \"{type: depends_on}\")\n",
+    "a.md": '---\ntype: Service\n---\n[b](/b.md "{type: depends_on}")\n',
     "b.md": "---\ntype: Table\n---\n",
     "c.md": "---\nstatus: draft\n---\n",
   });
@@ -56,7 +56,13 @@ describe("readArcadeConfig (graph.backend in .pi/okf.json)", () => {
     // A token placed in the file (it must not be) is ignored on purpose.
     const config = readArcadeConfig(
       {
-        graph: { backend: "arcadedb", url: "http://localhost:2480", database: "okf", user: "root", token: "nope" },
+        graph: {
+          backend: "arcadedb",
+          url: "http://localhost:2480",
+          database: "okf",
+          user: "root",
+          token: "nope",
+        },
       } as unknown as OkfConfig,
       { OKF_ARCADEDB_TOKEN: "secret-token", OKF_ARCADEDB_PASSWORD: "pw" },
     );
@@ -71,14 +77,30 @@ describe("readArcadeConfig (graph.backend in .pi/okf.json)", () => {
   });
 
   it("requires a url and a database, and trims the url's trailing slash", () => {
-    expect(readArcadeConfig({ graph: { backend: "arcadedb", database: "okf" } }, {})).toBeUndefined();
-    expect(readArcadeConfig({ graph: { backend: "arcadedb", url: "http://x:2480/", database: "okf" } }, {})?.url).toBe("http://x:2480");
-    expect(readArcadeConfig({ graph: { backend: "arcadedb", url: "http://x", database: "okf", create: false } }, {})?.create).toBe(false);
+    expect(
+      readArcadeConfig({ graph: { backend: "arcadedb", database: "okf" } }, {}),
+    ).toBeUndefined();
+    expect(
+      readArcadeConfig(
+        { graph: { backend: "arcadedb", url: "http://x:2480/", database: "okf" } },
+        {},
+      )?.url,
+    ).toBe("http://x:2480");
+    expect(
+      readArcadeConfig(
+        { graph: { backend: "arcadedb", url: "http://x", database: "okf", create: false } },
+        {},
+      )?.create,
+    ).toBe(false);
   });
 });
 
 describe("syncToArcade", () => {
-  const config: ArcadeConfig = { url: "http://localhost:2480", database: "okf", token: "secret-token" };
+  const config: ArcadeConfig = {
+    url: "http://localhost:2480",
+    database: "okf",
+    token: "secret-token",
+  };
 
   it("ensures the schema, clears the previous projection, then bulk-loads vertices before edges", async () => {
     const { fetch, calls } = fakeFetch([
@@ -88,7 +110,13 @@ describe("syncToArcade", () => {
       { status: 200, body: { vertices: 3, edges: 1 } }, // batch
     ]);
     const result = await syncToArcade(await input(), config, { fetch: fetch as never });
-    expect(result).toEqual({ database: "okf", vertices: 3, edges: 1, created: false, summary: { vertices: 3, edges: 1 } });
+    expect(result).toEqual({
+      database: "okf",
+      vertices: 3,
+      edges: 1,
+      created: false,
+      summary: { vertices: 3, edges: 1 },
+    });
 
     expect(calls.map((c) => `${c.init.method} ${c.url}`)).toEqual([
       "GET http://localhost:2480/api/v1/exists/okf",
@@ -97,14 +125,18 @@ describe("syncToArcade", () => {
       "POST http://localhost:2480/api/v1/batch/okf",
     ]);
     for (const call of calls) {
-      expect((call.init.headers as Record<string, string>)["Authorization"]).toBe("Bearer secret-token");
+      expect((call.init.headers as Record<string, string>)["Authorization"]).toBe(
+        "Bearer secret-token",
+      );
     }
 
     const schema = JSON.parse(String(calls[1]!.init.body));
     expect(schema.language).toBe("sqlscript");
     // ArcadeDB 26.x grammar: IF NOT EXISTS follows the type name.
     expect(schema.command).toContain("CREATE VERTEX TYPE `Concept` IF NOT EXISTS");
-    expect(schema.command).toContain("CREATE VERTEX TYPE `Service` IF NOT EXISTS EXTENDS `Concept`");
+    expect(schema.command).toContain(
+      "CREATE VERTEX TYPE `Service` IF NOT EXISTS EXTENDS `Concept`",
+    );
     expect(schema.command).toContain("CREATE VERTEX TYPE `Table` IF NOT EXISTS EXTENDS `Concept`");
     expect(schema.command).toContain("CREATE EDGE TYPE `depends_on` IF NOT EXISTS");
 
@@ -113,12 +145,29 @@ describe("syncToArcade", () => {
     expect(clear.command).toContain("DELETE FROM `Concept`");
 
     const batch = calls[3]!;
-    expect((batch.init.headers as Record<string, string>)["Content-Type"]).toBe("application/x-ndjson");
-    const lines = String(batch.init.body).split("\n").filter((line) => line.length > 0).map((line) => JSON.parse(line));
+    expect((batch.init.headers as Record<string, string>)["Content-Type"]).toBe(
+      "application/x-ndjson",
+    );
+    const lines = String(batch.init.body)
+      .split("\n")
+      .filter((line) => line.length > 0)
+      .map((line) => JSON.parse(line));
     expect(lines.map((l: any) => l["@type"])).toEqual(["vertex", "vertex", "vertex", "edge"]);
-    expect(lines[0]).toMatchObject({ "@class": "Service", "@id": "a", id: "a", name: "a", okf_type: "Service" });
+    expect(lines[0]).toMatchObject({
+      "@class": "Service",
+      "@id": "a",
+      id: "a",
+      name: "a",
+      okf_type: "Service",
+    });
     expect(lines[2]).toMatchObject({ "@class": "Concept", "@id": "c", okf_type: null });
-    expect(lines[3]).toMatchObject({ "@class": "depends_on", "@from": "a", "@to": "b", carrier: "link", kind_source: "title" });
+    expect(lines[3]).toMatchObject({
+      "@class": "depends_on",
+      "@from": "a",
+      "@to": "b",
+      carrier: "link",
+      kind_source: "title",
+    });
   });
 
   it("creates the database when missing and asked to", async () => {
@@ -129,10 +178,17 @@ describe("syncToArcade", () => {
       { status: 200, body: { result: "ok" } }, // clear
       { status: 200, body: {} }, // batch
     ]);
-    const result = await syncToArcade(await input(), { ...config, create: true }, { fetch: fetch as never });
+    const result = await syncToArcade(
+      await input(),
+      { ...config, create: true },
+      { fetch: fetch as never },
+    );
     expect(result.created).toBe(true);
     expect(calls[1]!.url).toBe("http://localhost:2480/api/v1/server");
-    expect(JSON.parse(String(calls[1]!.init.body))).toEqual({ command: "create database okf", language: "sql" });
+    expect(JSON.parse(String(calls[1]!.init.body))).toEqual({
+      command: "create database okf",
+      language: "sql",
+    });
   });
 
   it("does not create the database when create is false, and says so", async () => {
@@ -161,7 +217,8 @@ describe("syncToArcade", () => {
 
   it("aggregates repeated edges into one projection edge with an occurrence count", async () => {
     const input = await graphFrom({
-      "a.md": "---\ntype: Service\n---\n[b](/b.md \"{type: depends_on}\") [b again](/b.md \"depends_on: twice\")\n",
+      "a.md":
+        '---\ntype: Service\n---\n[b](/b.md "{type: depends_on}") [b again](/b.md "depends_on: twice")\n',
       "b.md": "---\ntype: Table\n---\n",
     });
     const { fetch, calls } = fakeFetch([
@@ -172,7 +229,10 @@ describe("syncToArcade", () => {
     ]);
     const result = await syncToArcade(input, config, { fetch: fetch as never });
     expect(result.edges).toBe(1);
-    const edge = String(calls[3]!.init.body).split("\n").filter((l) => l.includes("edge")).map((l) => JSON.parse(l))[0];
+    const edge = String(calls[3]!.init.body)
+      .split("\n")
+      .filter((l) => l.includes("edge"))
+      .map((l) => JSON.parse(l))[0];
     expect(edge).toMatchObject({ "@from": "a", "@to": "b", occurrences: 2 });
     // The SQL export aggregates the same way.
     const sql = exportGraph(input, "arcadedb");

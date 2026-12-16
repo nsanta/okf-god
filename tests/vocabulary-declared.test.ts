@@ -44,7 +44,7 @@ describe("loadVocabulary (declared vocabulary: schema concepts and bundle prefix
         "---",
         'okf_version: "0.3"',
         "x-okf-god-prefixes:",
-        "  ex: \"https://example.org/ontology#\"",
+        '  ex: "https://example.org/ontology#"',
         'x-okf-god-base: "https://acme.example/knowledge/"',
         "---",
         "# Index",
@@ -72,7 +72,7 @@ describe("loadVocabulary (declared vocabulary: schema concepts and bundle prefix
     // A service uses the declared predicate through a token: title and a flat key.
     write(
       "declared/docs/ingestion.md",
-      "---\ntype: Service\nfeeds_into: [/tables/events.md]\n---\nWrites [events](/tables/events.md \"feeds-into: hourly\").\n",
+      '---\ntype: Service\nfeeds_into: [/tables/events.md]\n---\nWrites [events](/tables/events.md "feeds-into: hourly").\n',
     );
     write("declared/docs/tables/events.md", "---\ntype: BigQuery Table\n---\n");
 
@@ -115,7 +115,7 @@ describe("loadVocabulary (declared vocabulary: schema concepts and bundle prefix
     write("dup/docs/a.md", "---\ntype: Edge Type\npredicate: owns\n---\n");
     write("dup/docs/b.md", "---\ntype: Edge Type\n---\n"); // slug b → predicate b
     write("dup/docs/owns.md", "---\ntype: Edge Type\n---\n"); // duplicate of a
-    const { vocabulary, entries, ontology } = await build("dup/docs");
+    const { vocabulary, ontology } = await build("dup/docs");
     expect(vocabulary.predicates.get("owns")?.source).toBe("declared");
     expect(vocabulary.predicates.get("b")?.source).toBe("declared");
     const diagnostics = diagnose({ vocabulary, ontology });
@@ -137,9 +137,9 @@ describe("loadVocabulary (declared vocabulary: schema concepts and bundle prefix
 describe("diagnose (advisory diagnostics over the built graph)", () => {
   it("flags predicates in use that nothing declares", async () => {
     write("unknown/docs/index.md", "---\ntitle: U\n---\n# Index\n");
-    write("unknown/docs/a.md", "---\ntype: Service\n---\n[b](/b.md \"{type: feeds_into}\")\n");
+    write("unknown/docs/a.md", '---\ntype: Service\n---\n[b](/b.md "{type: feeds_into}")\n');
     write("unknown/docs/b.md", "---\ntype: Table\n---\n");
-    const { vocabulary, ontology, entries } = await build("unknown/docs");
+    const { vocabulary, ontology } = await build("unknown/docs");
     const diagnostics = diagnose({ vocabulary, ontology });
     const unknown = diagnostics.find((d) => d.code === "unknown-predicate")!;
     expect(unknown.message).toMatch(/feeds_into/);
@@ -159,9 +159,9 @@ describe("diagnose (advisory diagnostics over the built graph)", () => {
   });
 
   it("reports a declared inverse that does not exist and nothing else on a clean bundle", async () => {
-    write("clean/docs/a.md", "---\ntype: Service\n---\n[b](/b.md \"{type: depends_on}\")\n");
+    write("clean/docs/a.md", '---\ntype: Service\n---\n[b](/b.md "{type: depends_on}")\n');
     write("clean/docs/b.md", "---\ntype: Table\n---\n");
-    const { vocabulary, ontology, entries } = await build("clean/docs");
+    const { vocabulary, ontology } = await build("clean/docs");
     expect(diagnose({ vocabulary, ontology })).toEqual([]);
     write("clean/docs/ontology/x.md", "---\ntype: Edge Type\ninverse_of: ghost\n---\n");
     const second = await build("clean/docs");

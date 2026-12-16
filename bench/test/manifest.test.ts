@@ -168,7 +168,7 @@ describe("buildManifest", () => {
     }
   });
 
-  it("on --docs S the gold is the # Facts section, [title, \"Facts\"]; typed entries are the same on both flavours", () => {
+  it('on --docs S the gold is the # Facts section, [title, "Facts"]; typed entries are the same on both flavours', () => {
     for (const entry of entriesOf.S) {
       if (entry.gold === null) continue;
       expect(entry.gold.headingPath).toHaveLength(2);

@@ -114,7 +114,9 @@ describe("resolveCatalogEntry path ladder", () => {
     expect(error).toContain("elusive/target");
     expect(error).toContain("doc/mock");
     expect(error).toContain("docs/mock.md");
-    expect(error).toContain('Use okf { operation: "search" } to find resources, or pass a resource name.');
+    expect(error).toContain(
+      'Use okf { operation: "search" } to find resources, or pass a resource name.',
+    );
     expect(error).not.toContain("okf_search");
   });
 
@@ -152,7 +154,9 @@ describe("resolveCatalogEntry name handling", () => {
   it("reports a missing name", () => {
     const error = expectError(resolveCatalogEntry(entries, { name: "ghost" }));
     expect(error).toContain("ghost");
-    expect(error).toBe('No catalog entry named "ghost". Try okf { operation: "search" } to find resource names.');
+    expect(error).toBe(
+      'No catalog entry named "ghost". Try okf { operation: "search" } to find resource names.',
+    );
   });
 
   it("falls through to the name when the path matches nothing", () => {

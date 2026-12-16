@@ -57,7 +57,8 @@ export function readArcadeConfig(
   const url = typeof graph.url === "string" ? graph.url.trim().replace(/\/+$/, "") : "";
   const database = typeof graph.database === "string" ? graph.database.trim() : "";
   if (url.length === 0 || database.length === 0) return undefined;
-  const result: ArcadeConfig = { url, database, create: graph.create !== false };  const user = typeof graph.user === "string" ? graph.user.trim() : "";
+  const result: ArcadeConfig = { url, database, create: graph.create !== false };
+  const user = typeof graph.user === "string" ? graph.user.trim() : "";
   if (user.length > 0) result.user = user;
   const password = env[ARCADEDB_PASSWORD_ENV];
   if (password) result.password = password;
@@ -96,12 +97,16 @@ export async function syncToArcade(
     headers["Authorization"] = `Basic ${btoa(`${config.user}:${config.password}`)}`;
   }
 
-  const call = async (method: string, path: string, body?: unknown, contentType?: string): Promise<unknown> => {
+  const call = async (
+    method: string,
+    path: string,
+    body?: unknown,
+    contentType?: string,
+  ): Promise<unknown> => {
     const init: RequestInit = { method, headers: { ...headers } };
     if (body !== undefined) {
       init.body = typeof body === "string" ? body : JSON.stringify(body);
-      (init.headers as Record<string, string>)["Content-Type"] =
-        contentType ?? "application/json";
+      (init.headers as Record<string, string>)["Content-Type"] = contentType ?? "application/json";
     }
     const response = await doFetch(`${config.url}${path}`, init);
     const text = await response.text();
@@ -114,10 +119,13 @@ export async function syncToArcade(
     if (!response.ok) {
       const detail =
         typeof parsed === "object" && parsed !== null
-          ? ((parsed as Record<string, unknown>)["error"] ?? (parsed as Record<string, unknown>)["detail"])
+          ? ((parsed as Record<string, unknown>)["error"] ??
+            (parsed as Record<string, unknown>)["detail"])
           : undefined;
       const message = typeof detail === "string" ? detail : text.slice(0, 200);
-      throw new Error(`ArcadeDB ${response.status} ${method} ${path}: ${message || response.statusText}`);
+      throw new Error(
+        `ArcadeDB ${response.status} ${method} ${path}: ${message || response.statusText}`,
+      );
     }
     return parsed;
   };
@@ -148,7 +156,9 @@ export async function syncToArcade(
   const schema = [
     // ArcadeDB 26.x grammar: IF NOT EXISTS follows the type name (verified on a live server).
     "CREATE VERTEX TYPE `Concept` IF NOT EXISTS;",
-    ...proj.types.map((type) => `CREATE VERTEX TYPE \`${arcadeTypeName(type)}\` IF NOT EXISTS EXTENDS \`Concept\`;`),
+    ...proj.types.map(
+      (type) => `CREATE VERTEX TYPE \`${arcadeTypeName(type)}\` IF NOT EXISTS EXTENDS \`Concept\`;`,
+    ),
     ...proj.kinds.map((kind) => `CREATE EDGE TYPE \`${arcadeEdgeTypeName(kind)}\` IF NOT EXISTS;`),
   ];
   await call("POST", `/api/v1/command/${encodeURIComponent(config.database)}`, {
@@ -167,7 +177,13 @@ export async function syncToArcade(
     batchLines(proj),
     "application/x-ndjson",
   );
-  return { database: config.database, vertices: proj.vertices.length, edges: proj.edges.length, created, summary };
+  return {
+    database: config.database,
+    vertices: proj.vertices.length,
+    edges: proj.edges.length,
+    created,
+    summary,
+  };
 }
 
 /** The NDJSON body of one batch load: vertices first, then edges. */

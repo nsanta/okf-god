@@ -62,7 +62,13 @@ import {
   type Section,
   type SectionLookup,
 } from "./sections.ts";
-import { EXPORT_FILE_NAMES, EXPORT_FORMATS, exportGraph, type ExportFormat, type ExportInput } from "./export.ts";
+import {
+  EXPORT_FILE_NAMES,
+  EXPORT_FORMATS,
+  exportGraph,
+  type ExportFormat,
+  type ExportInput,
+} from "./export.ts";
 import {
   proposeScaffold,
   renderScaffold,
@@ -266,7 +272,11 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
 
   // --- tools ---------------------------------------------------------------
 
-  const kindSchema = Type.Union([Type.Literal("skill"), Type.Literal("doc"), Type.Literal("agent")]);
+  const kindSchema = Type.Union([
+    Type.Literal("skill"),
+    Type.Literal("doc"),
+    Type.Literal("agent"),
+  ]);
 
   function textResult(text: string, details: unknown) {
     return { content: [{ type: "text" as const, text }], details };
@@ -326,7 +336,11 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
    * only, inside one budget (1500 tokens by default, so about 6000 characters).
    * Nothing is written and the text is booked in the ledger like any read.
    */
-  async function findView(params: FindParams, ctx: ExtensionContext, hints: LookupHints): Promise<TextResult> {
+  async function findView(
+    params: FindParams,
+    ctx: ExtensionContext,
+    hints: LookupHints,
+  ): Promise<TextResult> {
     try {
       const query = typeof params.query === "string" ? params.query.trim() : "";
       if (query.length === 0) {
@@ -339,7 +353,9 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
         kind: params.kind,
         sections: await poolSections(pool, query, params.kind),
       });
-      const withSections = matches.filter((match) => match.section !== undefined).slice(0, FIND_LIMIT);
+      const withSections = matches
+        .filter((match) => match.section !== undefined)
+        .slice(0, FIND_LIMIT);
       if (withSections.length === 0) {
         const text =
           matches.length === 0
@@ -402,31 +418,48 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     parameters: Type.Object({
       operation: Type.Union(
         [Type.Literal("find"), Type.Literal("search"), Type.Literal("read"), Type.Literal("list")],
-        { description: 'find, search, read or list; each reads only its own parameters' },
+        { description: "find, search, read or list; each reads only its own parameters" },
       ),
       query: Type.Optional(
-        Type.String({ description: 'find/search: the question or keywords; read: picks the answering section' }),
+        Type.String({
+          description: "find/search: the question or keywords; read: picks the answering section",
+        }),
       ),
       kind: Type.Optional(kindSchema),
-      current: Type.Optional(Type.Boolean({ description: "Leaves out deprecated and unknown statuses" })),
+      current: Type.Optional(
+        Type.Boolean({ description: "Leaves out deprecated and unknown statuses" }),
+      ),
       scope: Type.Optional(
         Type.Union([Type.Literal("frontmatter"), Type.Literal("body")], {
           description: "search: frontmatter (default) or body (also headings and first sentences)",
         }),
       ),
       path: Type.Optional(Type.String()),
-      name: Type.Optional(Type.String({ description: "Unique resource name, alternative to path" })),
+      name: Type.Optional(
+        Type.String({ description: "Unique resource name, alternative to path" }),
+      ),
       maxChars: Type.Optional(
         Type.Number({ description: "Characters (default 6000-20000, by view)" }),
       ),
       maxTokens: Type.Optional(
         Type.Number({ description: "Budget in tokens (chars/4); smaller of it and maxChars" }),
       ),
-      links: Type.Optional(Type.Boolean({ description: "Links: line (default: no on a section read)" })),
+      links: Type.Optional(
+        Type.Boolean({ description: "Links: line (default: no on a section read)" }),
+      ),
       view: Type.Optional(
         Type.Union(
-          [Type.Literal("auto"), Type.Literal("full"), Type.Literal("outline"), Type.Literal("skeleton"), Type.Literal("section")],
-          { description: "auto (default): outline and opening text; full; outline; skeleton; section" },
+          [
+            Type.Literal("auto"),
+            Type.Literal("full"),
+            Type.Literal("outline"),
+            Type.Literal("skeleton"),
+            Type.Literal("section"),
+          ],
+          {
+            description:
+              "auto (default): outline and opening text; full; outline; skeleton; section",
+          },
         ),
       ),
       section: Type.Optional(
@@ -464,7 +497,11 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
   let okfHintedThisSession = false;
 
   /** `okf_search` and `okf { operation: "search" }`: one search; the error names the calling tool's call. */
-  async function searchView(params: SearchParams, ctx: ExtensionContext, hints: LookupHints): Promise<TextResult> {
+  async function searchView(
+    params: SearchParams,
+    ctx: ExtensionContext,
+    hints: LookupHints,
+  ): Promise<TextResult> {
     try {
       const scope = scopeOf(params.scope);
       if (scope === "invalid") {
@@ -477,15 +514,14 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
       // the default never asks for an index, so no body is read.
       const matches = searchEntries(pool, params.query, {
         kind: params.kind,
-        sections: scope === "body" ? await poolSections(pool, params.query, params.kind) : undefined,
+        sections:
+          scope === "body" ? await poolSections(pool, params.query, params.kind) : undefined,
       });
       if (matches.length === 0) {
         return textResult(`No OKF resources match "${params.query}".`, { results: [] });
       }
       const lines = matches.map((match, index) => {
-        const desc = match.entry.description
-          ? ` — ${truncate(match.entry.description, 100)}`
-          : "";
+        const desc = match.entry.description ? ` — ${truncate(match.entry.description, 100)}` : "";
         const section = match.section ? ` › ${sectionRange(match.section)}` : "";
         return `${index + 1}. ${describeEntry(match.entry)}${section} · score ${match.score.toFixed(1)}${desc}`;
       });
@@ -532,7 +568,11 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
   });
 
   /** `okf_read` and `okf { operation: "read" }`: one read; every hint and error names the calling tool's call. */
-  async function readView(params: ReadParams, ctx: ExtensionContext, hints: LookupHints): Promise<TextResult> {
+  async function readView(
+    params: ReadParams,
+    ctx: ExtensionContext,
+    hints: LookupHints,
+  ): Promise<TextResult> {
     try {
       const view = viewOf(params.view, params.section);
       if (view === "invalid") {
@@ -579,19 +619,26 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
       // auto, outline, skeleton and section views: the lazy section index, one read per (re)build. Each
       // books the text it returns against the whole file, as the full view does.
       const index = await sectionIndexes.get(entry);
-      if (view === "section" || (view === "auto" && params.section === undefined && isQuery(params.query))) {
+      if (
+        view === "section" ||
+        (view === "auto" && params.section === undefined && isQuery(params.query))
+      ) {
         // A `query` on a read picks the section that answers it, so locating and
         // reading one section stay one call instead of two turns.
         const wanted = view === "section" ? params.section : undefined;
-        const found = isQuery(params.query) && wanted === undefined
-          ? bestSectionOf(index.sections, params.query!)
-          : findSection(index.sections, wanted);
+        const found =
+          isQuery(params.query) && wanted === undefined
+            ? bestSectionOf(index.sections, params.query!)
+            : findSection(index.sections, wanted);
         if (found.status !== "found") {
           // A miss carries the outline so the model self-corrects in one call; no usage.
-          const error = isQuery(params.query) && wanted === undefined
-            ? `No section of ${displayPath(entry.path, cwd)} matches "${params.query}". Outline:`
-            : sectionMiss(entry, params.section, found);
-          return textResult([error, "Outline:", ...outlineLines(index.sections).lines].join("\n"), { error });
+          const error =
+            isQuery(params.query) && wanted === undefined
+              ? `No section of ${displayPath(entry.path, cwd)} matches "${params.query}". Outline:`
+              : sectionMiss(entry, params.section, found);
+          return textResult([error, "Outline:", ...outlineLines(index.sections).lines].join("\n"), {
+            error,
+          });
         }
         const slice = cutSection(sliceSection(index, found.section), found.section, cap);
         const text = `${sectionRange(found.section)}\n\n${slice.text}`;
@@ -634,15 +681,26 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
       path: Type.Optional(Type.String()),
       name: Type.Optional(Type.String()),
       maxChars: Type.Optional(
-        Type.Number({ description: "Characters (default: 20000 full/outline/skeleton, 6000 auto, 12000 section)" }),
+        Type.Number({
+          description:
+            "Characters (default: 20000 full/outline/skeleton, 6000 auto, 12000 section)",
+        }),
       ),
       maxTokens: Type.Optional(
-        Type.Number({ description: "Budget in tokens (characters ÷ 4); the smaller of it and maxChars applies" }),
+        Type.Number({
+          description: "Budget in tokens (characters ÷ 4); the smaller of it and maxChars applies",
+        }),
       ),
       links: Type.Optional(Type.Boolean({ description: "Include the Links: line" })),
       view: Type.Optional(
         Type.Union(
-          [Type.Literal("auto"), Type.Literal("full"), Type.Literal("outline"), Type.Literal("skeleton"), Type.Literal("section")],
+          [
+            Type.Literal("auto"),
+            Type.Literal("full"),
+            Type.Literal("outline"),
+            Type.Literal("skeleton"),
+            Type.Literal("section"),
+          ],
           {
             description:
               "auto (default): outline plus the opening text; full: whole text; outline: one line per section; skeleton: headings, first sentences and list heads; section: one section's slice",
@@ -651,7 +709,8 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
       ),
       section: Type.Optional(
         Type.String({
-          description: "Heading path (\"Usage > Options\") or a heading text unique in the document; selects the section view",
+          description:
+            'Heading path ("Usage > Options") or a heading text unique in the document; selects the section view',
         }),
       ),
     }),
@@ -720,7 +779,9 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     promptSnippet: "Navigate the OKF link graph around a resource",
     parameters: Type.Object({
       path: Type.Optional(Type.String({ description: "Exact resource file path" })),
-      name: Type.Optional(Type.String({ description: "Unique resource name (alternative to path)" })),
+      name: Type.Optional(
+        Type.String({ description: "Unique resource name (alternative to path)" }),
+      ),
       direction: Type.Optional(
         Type.Union([Type.Literal("out"), Type.Literal("back"), Type.Literal("both")], {
           description: "Which links (default both)",
@@ -729,7 +790,8 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
       max: Type.Optional(Type.Number({ description: "Maximum per direction (default 10)" })),
       type: Type.Optional(
         Type.String({
-          description: "Predicate to keep (e.g. depends_on, superseded_by); \"link\" = untyped links only",
+          description:
+            'Predicate to keep (e.g. depends_on, superseded_by); "link" = untyped links only',
         }),
       ),
     }),
@@ -744,7 +806,11 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
         const graph = await ensureGraph();
         const direction = params.direction ?? "both";
         const cap = params.max ?? 10;
-        const wanted = params.type ? (params.type === "link" ? undefined : normalizePredicate(params.type)) : null;
+        const wanted = params.type
+          ? params.type === "link"
+            ? undefined
+            : normalizePredicate(params.type)
+          : null;
         const keep = (edge: LinkEdge): boolean => wanted === null || edge.kind === wanted;
 
         const lines: string[] = [`Links for ${entry.kind}/${entry.name} (${direction}):`];
@@ -796,7 +862,11 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
   });
 
   /** `okf_list` and `okf { operation: "list" }`: one table; the failure prefix names the calling tool's call. */
-  async function listView(params: ListParams, ctx: ExtensionContext, hints: LookupHints): Promise<TextResult> {
+  async function listView(
+    params: ListParams,
+    ctx: ExtensionContext,
+    hints: LookupHints,
+  ): Promise<TextResult> {
     try {
       const state = await ensureCatalog();
       const entries = params.kind
@@ -853,14 +923,16 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     // Deferred: not declared until activated (--tools +okf_map, defaultTools, tool_search).
     exposure: "deferred",
     description:
-      "One budgeted page of the whole OKF bundle: a line per concept (`kind/name · status · trust`, an okf { operation: \"read\" } path, " +
+      'One budgeted page of the whole OKF bundle: a line per concept (`kind/name · status · trust`, an okf { operation: "read" } path, ' +
       "then ` · used N time[s] this session` only for a concept this session used), ranked by this session's usage, then link degree, " +
       "then trust; then the heading outline of the top entries (each label is that call's `section` value); a last line names what " +
       "the budget left out.",
     promptSnippet: "See what an OKF bundle holds, ranked by what this session used",
     parameters: Type.Object({
       maxTokens: Type.Optional(
-        Type.Number({ description: "Budget in tokens for the whole page, 4 characters per token (default 1500)" }),
+        Type.Number({
+          description: "Budget in tokens for the whole page, 4 characters per token (default 1500)",
+        }),
       ),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -903,10 +975,15 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     promptSnippet: "Map the OKF knowledge base (types, predicates, hubs) before reading",
     parameters: Type.Object({
       type: Type.Optional(
-        Type.String({ description: "One OKF type or predicate to describe; omit for the overview" }),
+        Type.String({
+          description: "One OKF type or predicate to describe; omit for the overview",
+        }),
       ),
       diagnostics: Type.Optional(
-        Type.Boolean({ description: "Also list advisory diagnostics (undeclared predicates, direction violations)" }),
+        Type.Boolean({
+          description:
+            "Also list advisory diagnostics (undeclared predicates, direction violations)",
+        }),
       ),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -964,16 +1041,18 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     exposure: "deferred",
     description:
       "Query the OKF knowledge graph without reading bodies: what a concept reaches through a predicate (`from` + " +
-      "`via`; \"link\" = untyped, \"tree\" = hierarchy), the shortest chains between two " +
+      '`via`; "link" = untyped, "tree" = hierarchy), the shortest chains between two ' +
       "concepts (`from` + `to`), or what points at a concept (`impact`).",
     promptSnippet: "Traverse OKF relations by predicate instead of reading bodies",
     parameters: Type.Object({
       from: Type.Optional(Type.String({ description: "Start: path or name" })),
-      to: Type.Optional(Type.String({ description: "Second concept: with from, chains between them" })),
+      to: Type.Optional(
+        Type.String({ description: "Second concept: with from, chains between them" }),
+      ),
       via: Type.Optional(
         Type.String({
           description:
-            "Predicate (depends_on, superseded_by…); \"link\" = untyped; \"tree\" = hierarchy; omit = all",
+            'Predicate (depends_on, superseded_by…); "link" = untyped; "tree" = hierarchy; omit = all',
         }),
       ),
       direction: Type.Optional(
@@ -982,9 +1061,7 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
         }),
       ),
       depth: Type.Optional(Type.Number({ description: `Hops 1-${MAX_DEPTH} (default 1)` })),
-      current: Type.Optional(
-        Type.Boolean({ description: "Current concepts only (default true)" }),
-      ),
+      current: Type.Optional(Type.Boolean({ description: "Current concepts only (default true)" })),
       types: Type.Optional(Type.Array(Type.String(), { description: "Only these OKF types" })),
       max: Type.Optional(Type.Number({ description: "Max results (default 20)" })),
       impact: Type.Optional(Type.String({ description: "Concept: what points at it" })),
@@ -1006,9 +1083,12 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
         if (params.to) {
           // Two concepts: the shortest chains between them.
           if (!params.from) {
-            return textResult("`to` needs `from`: pass both concepts to find the chains between them.", {
-              error: "to requires from.",
-            });
+            return textResult(
+              "`to` needs `from`: pass both concepts to find the chains between them.",
+              {
+                error: "to requires from.",
+              },
+            );
           }
           const from = await resolveQuery(params.from);
           if (typeof from === "string") return textResult(from, { error: from });
@@ -1034,7 +1114,11 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
           });
           return textResult(lines.join("\n"), {
             paths: paths.map((path) => ({
-              nodes: path.nodes.map((node) => ({ kind: node.kind, name: node.name, path: node.path })),
+              nodes: path.nodes.map((node) => ({
+                kind: node.kind,
+                name: node.name,
+                path: node.path,
+              })),
               edges: path.edges.map((edge) => ({ kind: edge.kind ?? null, carrier: edge.carrier })),
             })),
           });
@@ -1089,9 +1173,12 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
             unfiltered.length > 0
               ? ` ${unfiltered.length} non-current concept${unfiltered.length === 1 ? " is" : "s are"} reachable but left out (current: false shows them).`
               : "";
-          return textResult(`No concepts reachable from ${from.kind}/${from.name} ${viaLabelText}.${hint}`, {
-            results: [],
-          });
+          return textResult(
+            `No concepts reachable from ${from.kind}/${from.name} ${viaLabelText}.${hint}`,
+            {
+              results: [],
+            },
+          );
         }
         return textResult([header, ...reached.map(reachLine)].join("\n"), {
           results: reached.map(reachDetails),
@@ -1168,7 +1255,9 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
       title: Type.String({ description: "Display title (file name when name is omitted)" }),
       type: Type.Optional(Type.String({ description: "OKF type; omit to follow neighbours" })),
       section: Type.Optional(Type.String({ description: "Directory in the doc root" })),
-      root: Type.Optional(Type.String({ description: "Doc root; omit = the one with most concepts" })),
+      root: Type.Optional(
+        Type.String({ description: "Doc root; omit = the one with most concepts" }),
+      ),
       name: Type.Optional(Type.String({ description: "File name without extension" })),
       format: Type.Optional(
         Type.Union([Type.Literal("md"), Type.Literal("html")], {
@@ -1186,7 +1275,9 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
           { description: "Links under Related: a name or path, or { target, predicate }" },
         ),
       ),
-      suggest: Type.Optional(Type.Integer({ description: "Typed links to suggest (default 5; 0 for none)" })),
+      suggest: Type.Optional(
+        Type.Integer({ description: "Typed links to suggest (default 5; 0 for none)" }),
+      ),
       actor: Type.Optional(Type.String({ description: "generated.by actor (default pi/<model>)" })),
       write: Type.Optional(Type.Boolean({ description: "Create the file; never overwrites" })),
     }),
@@ -1207,8 +1298,14 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
         };
         const proposal = proposeScaffold(state.entries, state.roots, state.bundles, request);
         if ("error" in proposal) {
-          const suggestions = proposal.suggestions?.length ? `\nSuggestions: ${proposal.suggestions.join(", ")}` : "";
-          return textResult(`${proposal.error}${suggestions}`, { error: proposal.error, suggestions: proposal.suggestions ?? [], written: false });
+          const suggestions = proposal.suggestions?.length
+            ? `\nSuggestions: ${proposal.suggestions.join(", ")}`
+            : "";
+          return textResult(`${proposal.error}${suggestions}`, {
+            error: proposal.error,
+            suggestions: proposal.suggestions ?? [],
+            written: false,
+          });
         }
 
         // Each entry's target resolves as before; an entry that resolves to nothing is listed and its predicate never read.
@@ -1266,32 +1363,51 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
           });
           if (graph) {
             const edges = siblingEdgesOf(state.entries, proposal, graph);
-            const set = suggestLinks(vocabulary, state.entries, proposal, request.description, edges, suggest);
+            const set = suggestLinks(
+              vocabulary,
+              state.entries,
+              proposal,
+              request.description,
+              edges,
+              suggest,
+            );
             block = suggestionBlock(set, proposal.type);
             suggested = set.links.map(suggestedLinkDetails);
           }
         }
-        const resultDetails = suggested === undefined ? details : { ...details, suggestedLinks: suggested };
+        const resultDetails =
+          suggested === undefined ? details : { ...details, suggestedLinks: suggested };
         const head = [
           `Proposed ${proposal.format === "html" ? "OKF-HTML" : "Markdown"} concept at ${proposal.path}`,
           `type: ${proposal.type} (${proposal.typeSource}) · section: ${proposal.section || "(root)"} · format: ${proposal.format}`,
           ...warnings.map((warning) => `note: ${warning}`),
-          ...(unresolvedLinks.length ? [`not linked (not in the catalog): ${unresolvedLinks.join(", ")}`] : []),
-          ...(params.write ? [] : ["(not written; pass write: true to create it, then fill the body)"]),
+          ...(unresolvedLinks.length
+            ? [`not linked (not in the catalog): ${unresolvedLinks.join(", ")}`]
+            : []),
+          ...(params.write
+            ? []
+            : ["(not written; pass write: true to create it, then fill the body)"]),
         ];
         // The block sits between two blank lines; a write keeps its blank line before `Wrote …` either way,
         // and a dry run without a block joins the skeleton to the header, as it always did.
         const blockLines = block.length > 0 ? ["", ...block, ""] : params.write ? [""] : [];
         const skeleton = renderScaffold(proposal, request, settled.links);
-        if (!params.write) return textResult([...head, ...blockLines, skeleton].join("\n"), resultDetails);
+        if (!params.write)
+          return textResult([...head, ...blockLines, skeleton].join("\n"), resultDetails);
         await mkdir(dirname(proposal.path), { recursive: true });
         await writeFile(proposal.path, skeleton, "utf8");
         invalidateCaches();
         const wrote = `Wrote ${proposal.path} as a draft (unverified). Fill the body from sources, then run okf_check on it.`;
-        return textResult([...head, ...blockLines, wrote].join("\n"), { ...resultDetails, written: true });
+        return textResult([...head, ...blockLines, wrote].join("\n"), {
+          ...resultDetails,
+          written: true,
+        });
       } catch (error) {
         warn(ctx, error);
-        return textResult(`okf_scaffold failed: ${error instanceof Error ? error.message : String(error)}`, { error: String(error) });
+        return textResult(
+          `okf_scaffold failed: ${error instanceof Error ? error.message : String(error)}`,
+          { error: String(error) },
+        );
       }
     },
   });
@@ -1308,7 +1424,9 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
       "nothing is modified.",
     promptSnippet: "Check an OKF draft before committing it",
     parameters: Type.Object({
-      path: Type.String({ description: "Draft file path (absolute or relative to the working directory)" }),
+      path: Type.String({
+        description: "Draft file path (absolute or relative to the working directory)",
+      }),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       try {
@@ -1327,7 +1445,10 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
         });
       } catch (error) {
         warn(ctx, error);
-        return textResult(`okf_check failed: ${error instanceof Error ? error.message : String(error)}`, { error: String(error) });
+        return textResult(
+          `okf_check failed: ${error instanceof Error ? error.message : String(error)}`,
+          { error: String(error) },
+        );
       }
     },
   });
@@ -1335,7 +1456,12 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
   async function checkText(fileArg: string): Promise<{ text: string; needsAttention: boolean }> {
     const [state, vocabulary] = await Promise.all([ensureCatalog(), ensureVocabulary()]);
     const file = isAbsolute(fileArg) ? fileArg : resolve(cwd, fileArg);
-    const findings = await checkDocument(file, { entries: state.entries, roots: state.roots, bundles: state.bundles, vocabulary });
+    const findings = await checkDocument(file, {
+      entries: state.entries,
+      roots: state.roots,
+      bundles: state.bundles,
+      vocabulary,
+    });
     return {
       text: describeFindings(displayPath(file, cwd), findings),
       needsAttention: findings.some((finding) => finding.severity !== "info"),
@@ -1510,7 +1636,8 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
   });
 
   pi.registerCommand("okf-types", {
-    description: "Show the OKF schema (types, predicates, hubs); /okf-types <name> describes one; --check adds diagnostics",
+    description:
+      "Show the OKF schema (types, predicates, hubs); /okf-types <name> describes one; --check adds diagnostics",
     handler: async (args, ctx) => {
       try {
         const ontology = await ensureOntology();
@@ -1518,10 +1645,16 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
         if (trimmed === "--check") {
           const diagnostics = diagnose({ vocabulary: ontology.vocabulary, ontology });
           const section = describeDiagnostics(diagnostics);
-          ctx.ui.notify(boundText(section || "OKF diagnostics: none."), section ? "warning" : "info");
+          ctx.ui.notify(
+            boundText(section || "OKF diagnostics: none."),
+            section ? "warning" : "info",
+          );
           return;
         }
-        ctx.ui.notify(boundText(describeOntology(ontology, { type: trimmed || undefined })), "info");
+        ctx.ui.notify(
+          boundText(describeOntology(ontology, { type: trimmed || undefined })),
+          "info",
+        );
       } catch (error) {
         warn(ctx, error);
       }
@@ -1530,7 +1663,9 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
 
   const doctorCompletions = (prefix: string) => {
     const filtered = DOCTOR_SECTIONS.filter((section) => section.startsWith(prefix));
-    return filtered.length > 0 ? filtered.map((section) => ({ value: section, label: section })) : null;
+    return filtered.length > 0
+      ? filtered.map((section) => ({ value: section, label: section }))
+      : null;
   };
 
   pi.registerCommand("okf-doctor", {
@@ -1579,7 +1714,8 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
   });
 
   pi.registerCommand("okf-export", {
-    description: "Write the knowledge graph to a file: /okf-export [json|mermaid|jsonld|ntriples|arcadedb] [file]",
+    description:
+      "Write the knowledge graph to a file: /okf-export [json|mermaid|jsonld|ntriples|arcadedb] [file]",
     handler: async (args, ctx) => {
       try {
         const [formatArg, ...rest] = args.trim().split(/\s+/);
@@ -1609,7 +1745,8 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
   });
 
   pi.registerCommand("okf-sync", {
-    description: "Project the knowledge graph into the configured ArcadeDB server (.pi/okf.json graph.backend)",
+    description:
+      "Project the knowledge graph into the configured ArcadeDB server (.pi/okf.json graph.backend)",
     handler: async (_args, ctx) => {
       try {
         const [state, ontology, graph] = await Promise.all([
@@ -1620,7 +1757,7 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
         const arcade = readArcadeConfig(state.config);
         if (!arcade) {
           ctx.ui.notify(
-            "No ArcadeDB backend configured: set graph.backend to \"arcadedb\" in .pi/okf.json, e.g. {\"graph\": {\"backend\": \"arcadedb\", \"url\": \"http://localhost:2480\", \"database\": \"okf\"}} (API token via OKF_ARCADEDB_TOKEN).",
+            'No ArcadeDB backend configured: set graph.backend to "arcadedb" in .pi/okf.json, e.g. {"graph": {"backend": "arcadedb", "url": "http://localhost:2480", "database": "okf"}} (API token via OKF_ARCADEDB_TOKEN).',
             "warning",
           );
           return;
@@ -1786,9 +1923,17 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
       const state = await ensureCatalog();
       if (!isCheckedWrite(file, state.entries, state.roots.doc)) return;
       const result = await checkText(file);
-      ctx.ui.notify(boundText(withoutInfoLines(result.text)), result.needsAttention ? "warning" : "info");
+      ctx.ui.notify(
+        boundText(withoutInfoLines(result.text)),
+        result.needsAttention ? "warning" : "info",
+      );
     } catch (error) {
-      warn(ctx, new Error(`could not check ${displayPath(file, cwd)}: ${error instanceof Error ? error.message : String(error)}`));
+      warn(
+        ctx,
+        new Error(
+          `could not check ${displayPath(file, cwd)}: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+      );
     }
   }
 
@@ -1860,7 +2005,8 @@ export default function okfGodExtension(pi: ExtensionAPI): void {
     const type = parsed.ok ? parsed.data["type"] : undefined;
     if (typeof type !== "string" || type.trim().length === 0) return undefined;
     const headings = outlineHeadings(text);
-    const named = headings.length > 0 ? ` Its sections: ${headings.map((h) => `"${h}"`).join(", ")}.` : "";
+    const named =
+      headings.length > 0 ? ` Its sections: ${headings.map((h) => `"${h}"`).join(", ")}.` : "";
     okfHintedThisSession = true;
     return (
       `\n\nnote: ${displayPath(file, cwd)} is a cataloged ${type.trim()} concept, and you just read ${text.length} characters of it.${named} ` +
@@ -1960,7 +2106,11 @@ function displayPath(file: string, cwd: string): string {
  * name. Skill and agent files are never checked: they carry no `type`, so the
  * check would report an error on every edit.
  */
-function isCheckedWrite(file: string, entries: readonly CatalogEntry[], docRoots: readonly string[]): boolean {
+function isCheckedWrite(
+  file: string,
+  entries: readonly CatalogEntry[],
+  docRoots: readonly string[],
+): boolean {
   if (entries.some((entry) => entry.kind === "doc" && entry.path === file)) return true;
   const name = basename(file);
   return (
@@ -2187,7 +2337,12 @@ function outlineLines(sections: Section[]): { lines: string[]; dropped: number }
  * contains `shownTo` (the cut's last kept line) says where its text stopped.
  * The two calls it names are the calling tool's (`hints`).
  */
-function leftOutReport(first: string, sections: Section[], hints: LookupHints, shownTo?: number): string[] {
+function leftOutReport(
+  first: string,
+  sections: Section[],
+  hints: LookupHints,
+  shownTo?: number,
+): string[] {
   return [
     `[... ${first} ask for it with ${hints.sectionRead("<label>")}:]`,
     ...capped(
@@ -2213,7 +2368,11 @@ function innermostSections(sections: Section[], lines: number[]): Section[] {
   for (const line of lines) {
     const inner = sections
       .filter((section) => section.firstLine <= line && line <= section.lastLine)
-      .reduce<Section | undefined>((deepest, section) => (!deepest || section.firstLine > deepest.firstLine ? section : deepest), undefined);
+      .reduce<Section | undefined>(
+        (deepest, section) =>
+          !deepest || section.firstLine > deepest.firstLine ? section : deepest,
+        undefined,
+      );
     if (inner) chosen.add(inner);
   }
   return sections.filter((section) => chosen.has(section));
@@ -2279,7 +2438,10 @@ function lineView(
           ? [
               leftOutReport(
                 `${dropped.length} lines of the skeleton left out (${dropped.map((line) => line.text).join("\n").length} characters). Each line below is a section whose lines were left out;`,
-                innermostSections(index.sections, dropped.map((line) => line.line)),
+                innermostSections(
+                  index.sections,
+                  dropped.map((line) => line.line),
+                ),
                 hints,
               ).join("\n"),
             ]
@@ -2306,7 +2468,11 @@ function lineView(
             : shortReport(included.leftChars, included.lastKept),
         ];
   return {
-    parts: [...(heading ? [outline.lines.join("\n")] : []), ...(included.text ? [included.text] : []), ...report],
+    parts: [
+      ...(heading ? [outline.lines.join("\n")] : []),
+      ...(included.text ? [included.text] : []),
+      ...report,
+    ],
     truncated: included.leftChars > 0 || outline.dropped > 0,
   };
 }

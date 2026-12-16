@@ -156,7 +156,10 @@ describe("toAsciiGraph", () => {
     const graph = await graphFrom([
       // A path field (frontmatter) and a typed title both carry a predicate.
       { name: "old", body: "Replaced by [current](./current.md)." },
-      { name: "svc", body: '[db](./db.md "{type: depends_on}") and [old](./old.md "references: prior design")' },
+      {
+        name: "svc",
+        body: '[db](./db.md "{type: depends_on}") and [old](./old.md "references: prior design")',
+      },
       { name: "db", body: "" },
       { name: "current", body: "" },
     ]);

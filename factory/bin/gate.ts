@@ -31,13 +31,18 @@ const HOOK_TAIL = 40;
 
 /** Python's str.splitlines(): \n, \r, \r\n, \v, \f, \x1c-\x1e, \x85, \u2028, \u2029. */
 function splitlines(text: string): string[] {
+  // oxlint-disable-next-line eslint/no-control-regex -- Python str.splitlines
   return text.split(/\r\n|\n|\r|\v|\f|\x1c|\x1d|\x1e|\x85|\u2028|\u2029/);
 }
 
 /** Python's fnmatch.fnmatch: `*` matches anything including `/`, `?` one character, `[seq]`/`[!seq]` classes. */
 function fnmatch(path: string, pattern: string): boolean {
-  const re = pattern.replace(/([.+^${}()|[\]\\])/g, "\\$1").replace(/\*/g, ".*").replace(/\?/g, ".")
-    .replace(/\[!(.*?)\]/g, "[^$1]").replace(/\[(?![\]^])([^\]]*)\]/g, "[$1]");
+  const re = pattern
+    .replace(/([.+^${}()|[\]\\])/g, "\\$1")
+    .replace(/\*/g, ".*")
+    .replace(/\?/g, ".")
+    .replace(/\[!(.*?)\]/g, "[^$1]")
+    .replace(/\[(?![\]^])([^\]]*)\]/g, "[$1]");
   return new RegExp(`^${re}$`).test(path);
 }
 
@@ -60,7 +65,8 @@ function protectedChanges(worktree: string): string[] {
     const [status, ...paths] = line.split("\t");
     if (status.startsWith("A")) continue;
     const old = paths[0]; // for renames and copies, the original path
-    if ((CONFIG.protected_paths as string[]).some((pattern) => fnmatch(old, pattern))) hits.push(`${status[0]} ${old}`);
+    if ((CONFIG.protected_paths as string[]).some((pattern) => fnmatch(old, pattern)))
+      hits.push(`${status[0]} ${old}`);
   }
   return hits;
 }
@@ -68,7 +74,11 @@ function protectedChanges(worktree: string): string[] {
 function runChecks(worktree: string): { code: number; log: string; seconds: number } {
   const start = Date.now();
   const res = spawnSync("bash", [CHECKS], { cwd: worktree, encoding: "utf8", maxBuffer: 1 << 30 });
-  return { code: res.status ?? 1, log: (res.stdout ?? "") + (res.stderr ?? ""), seconds: Math.trunc((Date.now() - start) / 1000) };
+  return {
+    code: res.status ?? 1,
+    log: (res.stdout ?? "") + (res.stderr ?? ""),
+    seconds: Math.trunc((Date.now() - start) / 1000),
+  };
 }
 
 function loadJob(jobId: string): { round: number; worktree: string } {
@@ -95,12 +105,16 @@ function gate(jobId: string, merge: boolean): never {
     `Protected paths: ${protectedPaths.length ? "changed: " + protectedPaths.join(", ") : "none changed"}`,
     `Commit ${commit.slice(0, 7)}${merge ? `, synced with the latest ${CONFIG.base_branch} before merging` : ""}`,
   ];
-  writeFileSync(join(roundDir, `${name}.md`),
-    `GATE: ${verdict}\nCOMMIT: ${commit}\n\n## Summary\n${summary.map((s) => `- ${s}`).join("\n")}\n\n`
-    + `## Protected paths\n${protectedPaths.length ? protectedPaths.map((p) => `- ${p}`).join("\n") : "None changed."}`
-    + `\n\n## checks.sh\nExit ${code} in ${seconds}s. Last ${TAIL} lines of ${name}.log:\n\n\`\`\`\n${tail}\n\`\`\`\n`);
-  console.log(`GATE: ${verdict} (${jobId} round ${job.round}, checks.sh exit ${code} in ${seconds}s`
-    + `${protectedPaths.length ? `, protected paths changed: ${protectedPaths.join(", ")}` : ""})`);
+  writeFileSync(
+    join(roundDir, `${name}.md`),
+    `GATE: ${verdict}\nCOMMIT: ${commit}\n\n## Summary\n${summary.map((s) => `- ${s}`).join("\n")}\n\n` +
+      `## Protected paths\n${protectedPaths.length ? protectedPaths.map((p) => `- ${p}`).join("\n") : "None changed."}` +
+      `\n\n## checks.sh\nExit ${code} in ${seconds}s. Last ${TAIL} lines of ${name}.log:\n\n\`\`\`\n${tail}\n\`\`\`\n`,
+  );
+  console.log(
+    `GATE: ${verdict} (${jobId} round ${job.round}, checks.sh exit ${code} in ${seconds}s` +
+      `${protectedPaths.length ? `, protected paths changed: ${protectedPaths.join(", ")}` : ""})`,
+  );
   process.exit(verdict === "PASS" ? 0 : 1);
 }
 

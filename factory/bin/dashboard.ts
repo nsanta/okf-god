@@ -15,7 +15,7 @@
 
 import { createServer } from "node:http";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { dirname, extname, join, relative, resolve } from "node:path";
+import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const FACTORY = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -59,7 +59,9 @@ function markdownFiles(dir: string, prefix = ""): string[] {
 /** Folders with a job.json, sorted; `_runs` and anything else without one is not a job. */
 function jobIds(): string[] {
   if (!existsSync(JOBS)) return [];
-  return readdirSync(JOBS).sort().filter((name) => !name.startsWith("_") && existsSync(join(JOBS, name, "job.json")));
+  return readdirSync(JOBS)
+    .sort()
+    .filter((name) => !name.startsWith("_") && existsSync(join(JOBS, name, "job.json")));
 }
 
 /** The run summaries in jobs/_runs/, newest first. */
@@ -75,7 +77,11 @@ function runSummaries(): string[] {
 
 function json(res: import("node:http").ServerResponse, body: unknown): void {
   const text = JSON.stringify(body);
-  res.writeHead(200, { "Content-Type": TYPES[".json"], "Content-Length": Buffer.byteLength(text), "Cache-Control": "no-store" });
+  res.writeHead(200, {
+    "Content-Type": TYPES[".json"],
+    "Content-Length": Buffer.byteLength(text),
+    "Cache-Control": "no-store",
+  });
   res.end(text);
 }
 
@@ -85,17 +91,27 @@ function notFound(res: import("node:http").ServerResponse, what: string): void {
 }
 
 /** A file's bytes, with its type; the method's HEAD leaves the body out. */
-function sendFile(req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse, target: string): void {
+function sendFile(
+  req: import("node:http").IncomingMessage,
+  res: import("node:http").ServerResponse,
+  target: string,
+): void {
   if (!existsSync(target) || !statSync(target).isFile()) {
     notFound(res, "such file");
     return;
   }
   const body = readFileSync(target);
-  res.writeHead(200, { "Content-Type": TYPES[extname(target)] ?? "application/octet-stream", "Content-Length": body.length });
+  res.writeHead(200, {
+    "Content-Type": TYPES[extname(target)] ?? "application/octet-stream",
+    "Content-Length": body.length,
+  });
   res.end(req.method === "HEAD" ? undefined : body);
 }
 
-function serve(req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse): void {
+function serve(
+  req: import("node:http").IncomingMessage,
+  res: import("node:http").ServerResponse,
+): void {
   if (req.method !== "GET" && req.method !== "HEAD") {
     res.writeHead(405, { Allow: "GET, HEAD" });
     res.end();
@@ -118,7 +134,13 @@ function serve(req: import("node:http").IncomingMessage, res: import("node:http"
   }
   // The bundle's entry at /, and as a fixed fallback for the app's own routes (/job/<id>, and
   // /runs/<id> when phase 2 adds it): the request path is never resolved into a file.
-  if (pathname === "/" || pathname === "/job" || pathname.startsWith("/job/") || pathname === "/runs" || pathname.startsWith("/runs/")) {
+  if (
+    pathname === "/" ||
+    pathname === "/job" ||
+    pathname.startsWith("/job/") ||
+    pathname === "/runs" ||
+    pathname.startsWith("/runs/")
+  ) {
     return sendFile(req, res, BUNDLE);
   }
   // The bundle's assets, at /assets/ as its index.html names them (root-relative on the site):

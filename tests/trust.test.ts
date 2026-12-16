@@ -33,7 +33,9 @@ describe("deriveTrustTier (OKF §5.3)", () => {
 
   it("treats a scheme OKF does not define as non-human (v0.3 §7)", () => {
     // Only `human:` gives the human-reviewed tier; any other scheme is accepted and non-human.
-    expect(deriveTrustTier([{ by: "ci:github", at: "2026-06-26T02:00:00Z" }])).toBe("machine-confirmed");
+    expect(deriveTrustTier([{ by: "ci:github", at: "2026-06-26T02:00:00Z" }])).toBe(
+      "machine-confirmed",
+    );
     expect(deriveTrustTier([{ by: "Human:ahormati", at: "2026-06-26T02:00:00Z" }])).toBe(
       "machine-confirmed",
     );
@@ -84,9 +86,9 @@ describe("deriveTrustTier currency (OKF v0.3 §5.3)", () => {
   });
 
   it("treats the boundary as current (at equal to generated.at)", () => {
-    expect(
-      deriveTrustTier([{ by: "human:amy", at: "2026-06-22T00:00:00Z" }], generatedAt),
-    ).toBe("human-reviewed");
+    expect(deriveTrustTier([{ by: "human:amy", at: "2026-06-22T00:00:00Z" }], generatedAt)).toBe(
+      "human-reviewed",
+    );
   });
 
   it("reads date-only values as the start of that day in UTC", () => {

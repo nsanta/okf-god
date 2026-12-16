@@ -176,15 +176,15 @@ function blank(line: string): string {
 
 // Reference definition: `[label]: destination "title"` on its own line.
 const REFERENCE_DEFINITION =
-  /^ {0,3}\[((?:\\.|[^\\\[\]])+)\]:[ \t]*(<[^<>]*>|(?:\\.|[^\s()\\]|\([^)]*\))+)(?:[ \t]+(?:"([^"\n]*)"|'([^'\n]*)'|\(([^)\n]*)\)))?[ \t]*$/;
+  /^ {0,3}\[((?:\\.|[^\\[\]])+)\]:[ \t]*(<[^<>]*>|(?:\\.|[^\s()\\]|\([^)]*\))+)(?:[ \t]+(?:"([^"\n]*)"|'([^'\n]*)'|\(([^)\n]*)\)))?[ \t]*$/;
 
 // Inline link: `[text](destination "title")`; the leading `!` marks an image.
 const INLINE_LINK =
-  /(!?)\[((?:\\.|[^\\\[\]])*)\]\([ \t]*(<[^<>]*>|(?:\\.|[^\s()\\]|\([^)]*\))*)(?:[ \t]+(?:"([^"\n]*)"|'([^'\n]*)'|\(([^)\n]*)\)))?[ \t]*\)/g;
+  /(!?)\[((?:\\.|[^\\[\]])*)\]\([ \t]*(<[^<>]*>|(?:\\.|[^\s()\\]|\([^)]*\))*)(?:[ \t]+(?:"([^"\n]*)"|'([^'\n]*)'|\(([^)\n]*)\)))?[ \t]*\)/g;
 
 // Reference link: `[text][label]` (full), `[text][]` (collapsed), `[text]` (shortcut).
 // The whole `[label]` part is optional; only a defined label makes a link.
-const REFERENCE_LINK = /(!?)\[((?:\\.|[^\\\[\]])+)\](?:\[((?:\\.|[^\\\[\]])*)\])?/g;
+const REFERENCE_LINK = /(!?)\[((?:\\.|[^\\[\]])+)\](?:\[((?:\\.|[^\\[\]])*)\])?/g;
 
 interface ReferenceDefinition {
   target: string;
@@ -328,10 +328,7 @@ const HTML_ANCHOR_TAG = /<a\b([^>]*)>/gi;
  * order, with its `rel` tokens and line. `<link>`/`<meta>` are never anchors.
  * `startLine` is the body's first line in its source file (default 1).
  */
-export function extractHtmlLinkOccurrences(
-  body: string,
-  startLine = 1,
-): HtmlLinkOccurrence[] {
+export function extractHtmlLinkOccurrences(body: string, startLine = 1): HtmlLinkOccurrence[] {
   if (typeof body !== "string" || body.length === 0) return [];
   const lineOf = lineCounter(body);
   const occurrences: HtmlLinkOccurrence[] = [];
@@ -482,9 +479,7 @@ export function parseLinkTitle(
         const props = parsed as Record<string, unknown>;
         const type = props["type"];
         const kind =
-          typeof type === "string" && type.trim().length > 0
-            ? normalizePredicate(type)
-            : undefined;
+          typeof type === "string" && type.trim().length > 0 ? normalizePredicate(type) : undefined;
         return { kind, props };
       }
     } catch {
@@ -601,7 +596,7 @@ export function extractRelations(
 function readRelationEntry(
   entry: unknown,
   field: string,
-  vocabulary: Vocabulary,
+  _vocabulary: Vocabulary,
 ): RelationSeed | undefined {
   if (typeof entry === "string") {
     const text = entry.trim();
@@ -609,7 +604,7 @@ function readRelationEntry(
       try {
         const parsed: unknown = JSON.parse(text);
         if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-          return readRelationMapping(parsed as Record<string, unknown>, field, vocabulary);
+          return readRelationMapping(parsed as Record<string, unknown>, field);
         }
       } catch {
         // not JSON: an untyped target below
@@ -618,13 +613,12 @@ function readRelationEntry(
     return pathValue(text) ? { field, target: text } : undefined;
   }
   if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return undefined;
-  return readRelationMapping(entry as Record<string, unknown>, field, vocabulary);
+  return readRelationMapping(entry as Record<string, unknown>, field);
 }
 
 function readRelationMapping(
   record: Record<string, unknown>,
   field: string,
-  vocabulary: Vocabulary,
 ): RelationSeed | undefined {
   const rawTarget = record["target"];
   if (typeof rawTarget !== "string") return undefined;
@@ -1063,7 +1057,11 @@ export class LinkGraph {
       const pair = `${sourceId}->${targetId}->${kind ?? ""}`;
       if (drawnPairs.has(pair)) continue;
       drawnPairs.add(pair);
-      lines.push(kind ? `    ${sourceId} -- ${mermaidLabel(kind)} --> ${targetId}` : `    ${sourceId} --> ${targetId}`);
+      lines.push(
+        kind
+          ? `    ${sourceId} -- ${mermaidLabel(kind)} --> ${targetId}`
+          : `    ${sourceId} --> ${targetId}`,
+      );
       drawn += 1;
     }
     if (drawn === 0) lines.push("    %% no edges within selected nodes");

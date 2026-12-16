@@ -69,7 +69,9 @@ describe("parseSections: nesting and ranges", () => {
   it("counts the characters of the section's lines joined with newlines", () => {
     const sections = parseSections(NESTED);
     for (const section of sections) {
-      const slice = NESTED.split("\n").slice(section.firstLine - 1, section.lastLine).join("\n");
+      const slice = NESTED.split("\n")
+        .slice(section.firstLine - 1, section.lastLine)
+        .join("\n");
       expect(section.chars).toBe(slice.length);
     }
     expect(byLabel(sections, "Guide > Usage > Options").chars).toBe("### Options\n- a\n- b".length);
@@ -78,7 +80,9 @@ describe("parseSections: nesting and ranges", () => {
 
 describe("parseSections: preamble and heading-less text", () => {
   it("makes the non-blank lines before the first heading a level-0 preamble with an empty path", () => {
-    const sections = parseSections(["Intro line one.", "Intro line two.", "", "# Heading", "Body."].join("\n"));
+    const sections = parseSections(
+      ["Intro line one.", "Intro line two.", "", "# Heading", "Body."].join("\n"),
+    );
     expect(sections).toHaveLength(2);
     const preamble = sections[0]!;
     expect(preamble.labelPath).toEqual([]);
@@ -109,7 +113,9 @@ describe("parseSections: preamble and heading-less text", () => {
 describe("parseSections: ordinals", () => {
   it("appends #2 to a same-text sibling and lets children carry the ordinal", () => {
     const sections = parseSections(
-      ["# Guide", "## Usage", "### Options", "# Other", "## Usage", "## Usage", "### Options"].join("\n"),
+      ["# Guide", "## Usage", "### Options", "# Other", "## Usage", "## Usage", "### Options"].join(
+        "\n",
+      ),
     );
     expect(labels(sections)).toEqual([
       "Guide",
@@ -126,13 +132,32 @@ describe("parseSections: ordinals", () => {
     const sections = parseSections(
       ["# A", "## Usage", "## Usage", "## Usage", "# B", "## Usage"].join("\n"),
     );
-    expect(labels(sections)).toEqual(["A", "A > Usage", "A > Usage#2", "A > Usage#3", "B", "B > Usage"]);
+    expect(labels(sections)).toEqual([
+      "A",
+      "A > Usage",
+      "A > Usage#2",
+      "A > Usage#3",
+      "B",
+      "B > Usage",
+    ]);
   });
 });
 
 describe("parseSections: ATX headings only", () => {
   it("treats setext underlines, seven hashes and an indented hash as prose", () => {
-    const text = ["Title", "===", "", "Title two", "---", "", "####### Seven", "", "    # four spaces", "", "# Real"].join("\n");
+    const text = [
+      "Title",
+      "===",
+      "",
+      "Title two",
+      "---",
+      "",
+      "####### Seven",
+      "",
+      "    # four spaces",
+      "",
+      "# Real",
+    ].join("\n");
     const sections = parseSections(text);
     expect(labels(sections)).toEqual(["(preamble)", "Real"]);
     expect(byLabel(sections, "Real").firstLine).toBe(11);
@@ -145,7 +170,16 @@ describe("parseSections: ATX headings only", () => {
   });
 
   it("ignores a hash line inside a backtick or a tilde fence, and an unclosed fence runs to the end", () => {
-    const fenced = ["```", "# not a heading", "```", "~~~", "# also not a heading", "~~~", "# Real heading", "Body."].join("\n");
+    const fenced = [
+      "```",
+      "# not a heading",
+      "```",
+      "~~~",
+      "# also not a heading",
+      "~~~",
+      "# Real heading",
+      "Body.",
+    ].join("\n");
     const sections = parseSections(fenced);
     expect(labels(sections)).toEqual(["(preamble)", "Real heading"]);
     expect(sections[0]!.lastLine).toBe(6);
@@ -179,12 +213,22 @@ describe("parseSections: heading text and lead", () => {
 
   it("collapses and trims heading text, so trailing whitespace cannot change a label or its ordinal", () => {
     const spaced = parseSections("## See  the   guide \t\n## See <b>the</b>  guide\n## ** **\n");
-    expect(spaced.map((section) => section.label)).toEqual(["See the guide", "See the guide#2", "(untitled)"]);
+    expect(spaced.map((section) => section.label)).toEqual([
+      "See the guide",
+      "See the guide#2",
+      "(untitled)",
+    ]);
     // Two `## Usage ` lines that differ only by invisible whitespace are one text: same ordinal, both reachable.
     const usage = parseSections("## Usage \nFirst.\n## Usage \t\nSecond.\n");
     expect(usage.map((section) => section.label)).toEqual(["Usage", "Usage#2"]);
-    expect(findSection(usage, "Usage")).toMatchObject({ status: "found", section: { firstLine: 1 } });
-    expect(findSection(usage, "Usage#2")).toMatchObject({ status: "found", section: { firstLine: 3 } });
+    expect(findSection(usage, "Usage")).toMatchObject({
+      status: "found",
+      section: { firstLine: 1 },
+    });
+    expect(findSection(usage, "Usage#2")).toMatchObject({
+      status: "found",
+      section: { firstLine: 3 },
+    });
   });
 
   it("takes the lead from the first prose line of the section's own text, cut after the first sentence", () => {
@@ -196,7 +240,16 @@ describe("parseSections: heading text and lead", () => {
 
   it("drops list and blockquote markers, skips table rows and reads the lead from the original line", () => {
     const sections = parseSections(
-      ["## A", "| col | col |", "|---|---|", "> - Quoted `item` here. More.", "## B", "1. Step one. Step two.", "## C", "| only a table |"].join("\n"),
+      [
+        "## A",
+        "| col | col |",
+        "|---|---|",
+        "> - Quoted `item` here. More.",
+        "## B",
+        "1. Step one. Step two.",
+        "## C",
+        "| only a table |",
+      ].join("\n"),
     );
     expect(byLabel(sections, "A").lead).toBe("Quoted item here.");
     expect(byLabel(sections, "B").lead).toBe("Step one.");
@@ -229,7 +282,12 @@ describe("parseSections: line offsets", () => {
     // The slice is cut from the text the index carries, whatever its first line.
     expect(sliceSection({ text, firstLine: 8, sections }, sections[0]!)).toBe("# Heading\nBody.");
     const shifted = "x\n" + text;
-    expect(sliceSection({ text: shifted, firstLine: 1, sections: parseSections(shifted) }, parseSections(shifted)[1]!)).toBe("# Heading\nBody.");
+    expect(
+      sliceSection(
+        { text: shifted, firstLine: 1, sections: parseSections(shifted) },
+        parseSections(shifted)[1]!,
+      ),
+    ).toBe("# Heading\nBody.");
   });
 });
 
@@ -255,7 +313,15 @@ describe("htmlSections", () => {
 
   it("opens a flat level-1 section at each heading line, down to the last non-blank line before the next", () => {
     const sections = htmlSections(TEXT, HEADINGS);
-    expect(sections.map((section) => [section.label, section.level, section.firstLine, section.lastLine, section.lead])).toEqual([
+    expect(
+      sections.map((section) => [
+        section.label,
+        section.level,
+        section.firstLine,
+        section.lastLine,
+        section.lead,
+      ]),
+    ).toEqual([
       ["Page title", 1, 1, 3, "Intro prose."],
       ["Setup", 1, 5, 7, "Setup prose."],
       ["Usage", 1, 9, 11, "Usage prose."],
@@ -272,15 +338,25 @@ describe("htmlSections", () => {
     expect(labels(sections)).toEqual(["(preamble)", "Setup"]);
     expect(sections[1]!.firstLine).toBe(5);
     // A third `Usage` finds no later line: skipped too (the text before line 9 is a preamble).
-    expect(htmlSections(TEXT, ["Usage", "Usage", "Usage"]).map((section) => section.label)).toEqual(["(preamble)", "Usage", "Usage#2"]);
+    expect(htmlSections(TEXT, ["Usage", "Usage", "Usage"]).map((section) => section.label)).toEqual(
+      ["(preamble)", "Usage", "Usage#2"],
+    );
     expect(htmlSections("", [])).toEqual([]);
-    expect(htmlSections(TEXT.replace("Setup\n", "  Setup  \n"), HEADINGS).map((section) => section.firstLine)).toEqual([1, 5, 9, 13]);
+    expect(
+      htmlSections(TEXT.replace("Setup\n", "  Setup  \n"), HEADINGS).map(
+        (section) => section.firstLine,
+      ),
+    ).toEqual([1, 5, 9, 13]);
   });
 
   it("makes the lines before the first heading line a preamble", () => {
     const sections = htmlSections(TEXT, ["Setup", "Usage"]);
     expect(labels(sections)).toEqual(["(preamble)", "Setup", "Usage"]);
-    expect([sections[0]!.firstLine, sections[0]!.lastLine, sections[0]!.lead]).toEqual([1, 3, "Page title"]);
+    expect([sections[0]!.firstLine, sections[0]!.lastLine, sections[0]!.lead]).toEqual([
+      1,
+      3,
+      "Page title",
+    ]);
   });
 });
 
@@ -289,27 +365,50 @@ describe("findSection", () => {
     "Page title\n\nIntro prose.\n\nSetup\n\nSetup prose.\n\nUsage\n\nUsage prose.\n\nUsage\n\nMore usage.",
     ["Page title", "Setup", "Usage", "Usage"],
   );
-  const NESTED = parseSections(["## Usage", "### Options", "- a", "## Usage", "### Options", "- b", "## Install"].join("\n"));
+  const NESTED = parseSections(
+    ["## Usage", "### Options", "- a", "## Usage", "### Options", "- b", "## Install"].join("\n"),
+  );
 
   it("finds a label first, so the first of two same-text headings stays reachable", () => {
-    expect(findSection(FLAT, "Usage")).toMatchObject({ status: "found", section: { label: "Usage", firstLine: 9 } });
-    expect(findSection(FLAT, "Usage#2")).toMatchObject({ status: "found", section: { label: "Usage#2", firstLine: 13 } });
-    expect(findSection(FLAT, " Page title ")).toMatchObject({ status: "found", section: { label: "Page title" } });
+    expect(findSection(FLAT, "Usage")).toMatchObject({
+      status: "found",
+      section: { label: "Usage", firstLine: 9 },
+    });
+    expect(findSection(FLAT, "Usage#2")).toMatchObject({
+      status: "found",
+      section: { label: "Usage#2", firstLine: 13 },
+    });
+    expect(findSection(FLAT, " Page title ")).toMatchObject({
+      status: "found",
+      section: { label: "Page title" },
+    });
     expect(findSection(NESTED, "(preamble)")).toEqual({ status: "unknown" });
   });
 
   it("reports a text that is no label and matches several sections as ambiguous, naming the candidates", () => {
     expect(findSection(NESTED, "Options")).toEqual({
       status: "ambiguous",
-      candidates: [expect.objectContaining({ label: "Usage > Options" }), expect.objectContaining({ label: "Usage#2 > Options" })],
+      candidates: [
+        expect.objectContaining({ label: "Usage > Options" }),
+        expect.objectContaining({ label: "Usage#2 > Options" }),
+      ],
     });
-    expect(findSection(NESTED, "Usage#2 > Options")).toMatchObject({ status: "found", section: { label: "Usage#2 > Options" } });
-    expect(findSection(NESTED, "Install")).toMatchObject({ status: "found", section: { label: "Install" } });
+    expect(findSection(NESTED, "Usage#2 > Options")).toMatchObject({
+      status: "found",
+      section: { label: "Usage#2 > Options" },
+    });
+    expect(findSection(NESTED, "Install")).toMatchObject({
+      status: "found",
+      section: { label: "Install" },
+    });
   });
 
   it("is exact and case-sensitive, and unknown for a miss or a non-string query", () => {
     expect(findSection(NESTED, "install")).toEqual({ status: "unknown" });
-    expect(findSection(NESTED, "Usage ")).toMatchObject({ status: "found", section: { label: "Usage" } });
+    expect(findSection(NESTED, "Usage ")).toMatchObject({
+      status: "found",
+      section: { label: "Usage" },
+    });
     expect(findSection(NESTED, "")).toEqual({ status: "unknown" });
     expect(findSection(NESTED, undefined)).toEqual({ status: "unknown" });
   });
@@ -447,7 +546,10 @@ describe("skeletonLines", () => {
         .filter((line) => line.text.startsWith("#"))
         .map((line) => line.line),
     ).toEqual(headings.map((section) => section.firstLine));
-    expect(headings.map((section) => lines[section.firstLine - 1])).toEqual(["# Guide", "## Install"]);
+    expect(headings.map((section) => lines[section.firstLine - 1])).toEqual([
+      "# Guide",
+      "## Install",
+    ]);
     // A backtick fence whose info text has a backtick opens nothing, as in `maskCode`: the `#` after it is a heading.
     const odd = of("```a`b\n# real heading\n```\nnot a paragraph");
     expect(odd.sections.map((section) => section.label)).toEqual(["(preamble)", "real heading"]);
@@ -459,7 +561,8 @@ describe("skeletonLines", () => {
   });
 
   it("numbers its lines from the index's first line, so a body after a frontmatter block keeps its file lines", () => {
-    const body = "Before any heading.\n\n## Usage\nUse it *gently*. See [runbook](./runbook.md).\n\n### Options\n- first option\n- second option\n";
+    const body =
+      "Before any heading.\n\n## Usage\nUse it *gently*. See [runbook](./runbook.md).\n\n### Options\n- first option\n- second option\n";
     const index = of(body, 4);
     expect(shape(skeletonLines(index))).toEqual([
       [4, "Before any heading."],
@@ -488,7 +591,11 @@ describe("skeletonLines", () => {
       "- looks like an item", // 14 a list is unmarked in readable text
       "| not a table |", // 15
     ].join("\n");
-    const index: SectionIndex = { text, firstLine: 1, sections: htmlSections(text, ["Page title", "Setup"]) };
+    const index: SectionIndex = {
+      text,
+      firstLine: 1,
+      sections: htmlSections(text, ["Page title", "Setup"]),
+    };
     expect(shape(skeletonLines(index, { html: true }))).toEqual([
       [1, "Page title"],
       [3, "Intro prose."],

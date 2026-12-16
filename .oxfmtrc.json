@@ -1,3 +1,13 @@
 {
-  "ignorePatterns": ["**/*.md", "package.json", "package-lock.json"]
+  "ignorePatterns": [
+    "**/*.md",
+    "**/*.json",
+    "**/*.html",
+    "**/*.css",
+    "**/*.js",
+    "**/*.woff2",
+    "**/*.log",
+    "**/*.yml",
+    "**/*.sh"
+  ]
 }

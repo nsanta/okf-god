@@ -99,8 +99,7 @@ const SPEC_PREDICATES: readonly PredicateDef[] = [
   },
   {
     name: "computation",
-    description:
-      "The target holds the sanctioned computation of an Attested Computation (§10).",
+    description: "The target holds the sanctioned computation of an Attested Computation (§10).",
     source: "okf-v0.3",
   },
   {
@@ -111,8 +110,7 @@ const SPEC_PREDICATES: readonly PredicateDef[] = [
   },
   {
     name: "attester",
-    description:
-      "The target inspects a receipt and returns a verdict (attester.resource, §10.2).",
+    description: "The target inspects a receipt and returns a verdict (attester.resource, §10.2).",
     source: "okf-v0.3",
   },
 ];

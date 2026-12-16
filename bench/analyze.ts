@@ -89,7 +89,8 @@ function binomial(n: number, k: number): number {
   return result;
 }
 
-const pct = (okf: number, std: number): number | null => (std === 0 ? null : ((okf - std) / std) * 100);
+const pct = (okf: number, std: number): number | null =>
+  std === 0 ? null : ((okf - std) / std) * 100;
 
 /** Pair the arms task by task over the records of one run directory. */
 export function analyze(records: readonly RunRecord[]): PairedReport {
@@ -116,7 +117,10 @@ export function analyze(records: readonly RunRecord[]): PairedReport {
       stdBilled: median(std.map((r) => r.billedTokens ?? r.totalTokens)),
       okfWallMs: median(okf.map((r) => r.wallMs)),
       stdWallMs: median(std.map((r) => r.wallMs)),
-      tokensDeltaPct: pct(median(okf.map((r) => r.totalTokens)), median(std.map((r) => r.totalTokens))),
+      tokensDeltaPct: pct(
+        median(okf.map((r) => r.totalTokens)),
+        median(std.map((r) => r.totalTokens)),
+      ),
       billedDeltaPct: pct(
         median(okf.map((r) => r.billedTokens ?? r.totalTokens)),
         median(std.map((r) => r.billedTokens ?? r.totalTokens)),
@@ -129,7 +133,9 @@ export function analyze(records: readonly RunRecord[]): PairedReport {
     };
     tasks.push(row);
   }
-  tasks.sort((a, b) => (a.suite === b.suite ? a.taskId.localeCompare(b.taskId) : a.suite.localeCompare(b.suite)));
+  tasks.sort((a, b) =>
+    a.suite === b.suite ? a.taskId.localeCompare(b.taskId) : a.suite.localeCompare(b.suite),
+  );
 
   const tokens = tasks.map((t) => t.tokensDeltaPct).filter((v): v is number => v !== null);
   const billed = tasks.map((t) => t.billedDeltaPct).filter((v): v is number => v !== null);
@@ -175,7 +181,9 @@ export function renderPaired(report: PairedReport): string {
     `- Correct: okf-god ${report.okfCorrectTotal}/${report.runsTotal / 2} runs, standard ${report.stdCorrectTotal}/${report.runsTotal / 2} runs.`,
   );
   lines.push("");
-  lines.push("| Task | Suite | Total tok (Δ%) | Billed tok (Δ%) | Wall (Δ%) | Correct | okf calls |");
+  lines.push(
+    "| Task | Suite | Total tok (Δ%) | Billed tok (Δ%) | Wall (Δ%) | Correct | okf calls |",
+  );
   lines.push("| --- | --- | ---: | ---: | ---: | ---: | ---: |");
   for (const t of report.tasks) {
     lines.push(
@@ -219,7 +227,8 @@ function readRecords(dir: string): RunRecord[] {
     .map((line) => JSON.parse(line) as RunRecord);
 }
 
-const isMain = process.argv[1] !== undefined && import.meta.url.endsWith(process.argv[1].replace(/^.*\//, ""));
+const isMain =
+  process.argv[1] !== undefined && import.meta.url.endsWith(process.argv[1].replace(/^.*\//, ""));
 if (isMain) {
   const args = process.argv.slice(2).filter((arg) => !arg.startsWith("--"));
   const json = process.argv.includes("--json");

@@ -123,7 +123,11 @@ export function resolveCap(view: ReadView | "find", maxChars: unknown, maxTokens
     isBound(maxChars) ? Math.floor(maxChars) : undefined,
     isBound(maxTokens) ? Math.floor(maxTokens * 4) : undefined,
   ].filter((cap): cap is number => cap !== undefined);
-  return caps.length > 0 ? Math.min(...caps) : view === "find" ? FIND_MAX_CHARS : VIEW_MAX_CHARS[view];
+  return caps.length > 0
+    ? Math.min(...caps)
+    : view === "find"
+      ? FIND_MAX_CHARS
+      : VIEW_MAX_CHARS[view];
 }
 
 /**
@@ -236,19 +240,38 @@ function indexEntry(path: string, raw: string): EntryIndex {
     const meta = parseHtmlMeta(raw);
     const headings = extractHtmlHeadings(meta.ok ? meta.body : "");
     // As in the full view: the reader returns no frontmatter block for .html, so the summary reads none.
-    return { text, firstLine: 1, sections: htmlSections(text, headings), data: {}, rawChars: raw.length };
+    return {
+      text,
+      firstLine: 1,
+      sections: htmlSections(text, headings),
+      data: {},
+      rawChars: raw.length,
+    };
   }
   // Markdown: the parsed block's body, numbered where it starts in the file
   // (the lines before it, plus one); a block that does not parse leaves the
   // whole file from line 1.
   const parsed = parseFrontmatter(raw);
-  if (!parsed.ok) return { text: raw, firstLine: 1, sections: parseSections(raw, 1), data: {}, rawChars: raw.length };
+  if (!parsed.ok)
+    return {
+      text: raw,
+      firstLine: 1,
+      sections: parseSections(raw, 1),
+      data: {},
+      rawChars: raw.length,
+    };
   const head = raw.length - parsed.body.length;
   let firstLine = 1;
   for (let i = 0; i < head; i++) {
     if (raw.charCodeAt(i) === 10) firstLine += 1;
   }
-  return { text: parsed.body, firstLine, sections: parseSections(parsed.body, firstLine), data: parsed.data, rawChars: raw.length };
+  return {
+    text: parsed.body,
+    firstLine,
+    sections: parseSections(parsed.body, firstLine),
+    data: parsed.data,
+    rawChars: raw.length,
+  };
 }
 
 /** Tags whose boundaries become newlines in readable text (block-level + br). */

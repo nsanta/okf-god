@@ -253,7 +253,9 @@ describe("buildPiArgs", () => {
       expect(warm.filter((a) => a === "-p")).toHaveLength(2);
     }
     // The default regime keeps today's argv byte for byte.
-    expect(buildPiArgs("standard", "PROMPT", argOpts, false)).toEqual(buildPiArgs("standard", "PROMPT", argOpts));
+    expect(buildPiArgs("standard", "PROMPT", argOpts, false)).toEqual(
+      buildPiArgs("standard", "PROMPT", argOpts),
+    );
     expect(buildPiArgs("okf-god", "PROMPT", argOpts, true)).toContain("--no-session");
   });
 });
@@ -343,7 +345,10 @@ describe("csv rendering", () => {
   });
 
   it("runRecordToCsvRow emits the new fields: null → empty, tools as quoted JSON, warm as true/false", () => {
-    const tools = { okf_read: { calls: 1, chars: 400, tokens: 100 }, read: { calls: 1, chars: 80, tokens: 20 } };
+    const tools = {
+      okf_read: { calls: 1, chars: 400, tokens: 100 },
+      read: { calls: 1, chars: 80, tokens: 20 },
+    };
     const row = splitCsvLine(
       runRecordToCsvRow(
         rec({
@@ -360,8 +365,20 @@ describe("csv rendering", () => {
       ),
     );
     expect(row).toHaveLength(33);
-    expect(row.slice(24)).toEqual(["120", "50", String(5 / 12), "2", "2", JSON.stringify(tools), "true", "0", "0"]);
-    expect(row[29]).toBe('{"okf_read":{"calls":1,"chars":400,"tokens":100},"read":{"calls":1,"chars":80,"tokens":20}}');
+    expect(row.slice(24)).toEqual([
+      "120",
+      "50",
+      String(5 / 12),
+      "2",
+      "2",
+      JSON.stringify(tools),
+      "true",
+      "0",
+      "0",
+    ]);
+    expect(row[29]).toBe(
+      '{"okf_read":{"calls":1,"chars":400,"tokens":100},"read":{"calls":1,"chars":80,"tokens":20}}',
+    );
     // A comma inside a tool name keeps the row's width: the JSON is quoted.
     const quoted = splitCsvLine(
       runRecordToCsvRow(
@@ -374,7 +391,17 @@ describe("csv rendering", () => {
     );
     expect(quoted).toHaveLength(33);
     expect(quoted[29]).toBe('{"a,b":{"calls":1,"chars":8,"tokens":2}}');
-    expect(quoted.slice(24)).toEqual(["0", "", "", "0", "0", '{"a,b":{"calls":1,"chars":8,"tokens":2}}', "false", "0", "0"]);
+    expect(quoted.slice(24)).toEqual([
+      "0",
+      "",
+      "",
+      "0",
+      "0",
+      '{"a,b":{"calls":1,"chars":8,"tokens":2}}',
+      "false",
+      "0",
+      "0",
+    ]);
   });
 
   /** Minimal CSV field splitter honoring double-quote escaping (test-only). */
@@ -593,7 +620,9 @@ describe("renderSummary", () => {
     const lines = md.split("\n");
     expect(lines[6]).toBe("- Runs recorded: 4 (raw data: `raw.jsonl` / `raw.csv` here)");
     expect(lines[7]).toBe("- Regime: cache-cold");
-    expect(lines[8]).toBe("- Prompt: plain — both arms get the same prompt scaffolding, so the okf-god arm must decide to use the tool");
+    expect(lines[8]).toBe(
+      "- Prompt: plain — both arms get the same prompt scaffolding, so the okf-god arm must decide to use the tool",
+    );
     expect(md).not.toContain("cache-warm");
     expect(lines.find((l) => l.startsWith("| Arm |"))).toBe(
       "| Arm | Suite | Runs | Completed | Timed out | Accuracy | Input tok | Output tok | CacheRead tok | Billed tok | Total tok | Wall ms (mean) | Content tok | Needed tok | Efficiency | Calls/run | Okf/run |",
@@ -605,7 +634,9 @@ describe("renderSummary", () => {
     expect(md).toContain("| 100 ± 0 | 50 ± 0 | 0.500 ± 0.000 | 2.00 ± 0.00 |");
     expect(md).toContain("| 60 ± 0 | 50 ± 0 | 0.833 ± 0.000 | 1.00 ± 0.00 |");
     // Delta: okf-god − standard, — when a cell has no value.
-    expect(md).toContain("| fact-qa | +0.000 | +0 | +0 | +0 | +0 | +0 | +0 | -40 | +0 | +0.333 | -1.00 | +0.00 |");
+    expect(md).toContain(
+      "| fact-qa | +0.000 | +0 | +0 | +0 | +0 | +0 | +0 | -40 | +0 | +0.333 | -1.00 | +0.00 |",
+    );
   });
 
   it("names the cache-warm regime in the header and replaces the cold note with the warm one", () => {
@@ -635,7 +666,9 @@ describe("renderSummary", () => {
       // Both per-arm rows: content 0, needed —, efficiency —, calls 0.
       expect(md.match(/\| 0 ± 0 \| — \| — \| 0\.00 ± 0\.00 \|/g)).toHaveLength(2);
       // Delta row: content and calls are numbers, needed and efficiency —.
-      expect(md).toContain("| fact-qa | +0.000 | +0 | +0 | +0 | +0 | +0 | +0 | +0 | — | — | +0.00 | +0.00 |");
+      expect(md).toContain(
+        "| fact-qa | +0.000 | +0 | +0 | +0 | +0 | +0 | +0 | +0 | — | — | +0.00 | +0.00 |",
+      );
     }
   });
 
@@ -647,7 +680,7 @@ describe("renderSummary", () => {
         "- `Content tok`, `Needed tok` and `Efficiency` are chars/4 estimates, not the provider's tokenizer.",
       );
       expect(md).toContain(
-        "- `Efficiency` is `—` when an invocation returned no document read (a `read` result, an `okf` result whose call had `operation: \"read\"`, ",
+        '- `Efficiency` is `—` when an invocation returned no document read (a `read` result, an `okf` result whose call had `operation: "read"`, ',
       );
       // Neither regime claims that `—` means the arm read no document content.
       expect(md).not.toContain("returned no document content");
@@ -664,7 +697,9 @@ describe("renderSummary", () => {
         "so an efficiency below 1 does not by itself mean the arm read more than the gold section.",
       );
       expect(md).toContain("okf-god's tool declarations are part of the treatment");
-      expect(md).toContain("- Small N — treat numbers as indicative, not statistically conclusive.");
+      expect(md).toContain(
+        "- Small N — treat numbers as indicative, not statistically conclusive.",
+      );
     }
     // The cold regime keeps today's note unchanged.
     expect(renderSummary(info, rows)).toContain("- `--no-session` keeps both arms cache-cold.");
@@ -758,7 +793,13 @@ describe("neededTokensByTask", () => {
         {
           id: "fact-qa-a",
           suite: "fact-qa",
-          gold: { file: "docs/a.md", headingPath: ["A", "Facts"], startLine: 3, endLine: 5, chars: 811 },
+          gold: {
+            file: "docs/a.md",
+            headingPath: ["A", "Facts"],
+            startLine: 3,
+            endLine: 5,
+            chars: 811,
+          },
         },
         { id: "negative-control-x", suite: "negative-control", gold: null },
         { id: "fact-qa-b", suite: "fact-qa", gold: "docs/b.md" }, // not an object
@@ -776,7 +817,15 @@ describe("neededTokensByTask", () => {
   });
 
   it("returns an empty lookup for a missing value or a foreign shape, nothing for an unknown id", () => {
-    for (const foreign of [undefined, null, "manifest", [], { tasks: "x" }, { tasks: [null, "x", []] }, {}]) {
+    for (const foreign of [
+      undefined,
+      null,
+      "manifest",
+      [],
+      { tasks: "x" },
+      { tasks: [null, "x", []] },
+      {},
+    ]) {
       expect(neededTokensByTask(foreign)).toEqual(new Map());
     }
     const lookup = neededTokensByTask({ tasks: [{ id: "a", gold: { chars: 8 } }] });
@@ -797,9 +846,15 @@ describe("readingEfficiency", () => {
 
 describe("warm-regime wall clock", () => {
   it("wallMsOf runs from the first agent_settled to close only under --warm, and only when one was seen", () => {
-    expect(wallMsOf({ startedAt: 1000, endedAt: 5000, firstSettledAt: 3000, warm: true })).toBe(2000);
-    expect(wallMsOf({ startedAt: 1000, endedAt: 5000, firstSettledAt: 3000, warm: false })).toBe(4000);
-    expect(wallMsOf({ startedAt: 1000, endedAt: 5000, firstSettledAt: null, warm: true })).toBe(4000);
+    expect(wallMsOf({ startedAt: 1000, endedAt: 5000, firstSettledAt: 3000, warm: true })).toBe(
+      2000,
+    );
+    expect(wallMsOf({ startedAt: 1000, endedAt: 5000, firstSettledAt: 3000, warm: false })).toBe(
+      4000,
+    );
+    expect(wallMsOf({ startedAt: 1000, endedAt: 5000, firstSettledAt: null, warm: true })).toBe(
+      4000,
+    );
   });
 
   it("createSettledWatcher times the first complete agent_settled even when its bytes arrive in two chunks", () => {

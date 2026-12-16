@@ -99,7 +99,8 @@ function holders(): number[] {
 /** What systemd-inhibit did when it ended: `exited <code>` or `was killed by signal <n>`,
  * then the first line of its stderr. */
 function ended(code: number | null, signal: NodeJS.Signals | null, stderr: string): string {
-  const what = signal !== null ? `was killed by signal ${constants.signals[signal]}` : `exited ${code}`;
+  const what =
+    signal !== null ? `was killed by signal ${constants.signals[signal]}` : `exited ${code}`;
   const first = stderr.split("\n")[0]?.trim();
   return `systemd-inhibit ${what}${first ? `: ${first}` : ""}`;
 }
@@ -138,11 +139,15 @@ function hold(ids: string[]): void {
   let confirmed = false; // ran past the grace period: the lock is held
   let stopping = false; // a signal ended it: the holder's own doing, so it exits 0
   let stderr = "";
-  const inhibit = spawn("systemd-inhibit",
+  const inhibit = spawn(
+    "systemd-inhibit",
     ["--what=sleep", "--who=pi-factory", `--why=${ids.join(" ")}`, "sleep", "infinity"],
-    { stdio: ["ignore", "ignore", "pipe"] });
+    { stdio: ["ignore", "ignore", "pipe"] },
+  );
   inhibit.stderr?.setEncoding("utf8");
-  inhibit.stderr?.on("data", (chunk: string) => { stderr = (stderr + chunk).slice(0, 4096); });
+  inhibit.stderr?.on("data", (chunk: string) => {
+    stderr = (stderr + chunk).slice(0, 4096);
+  });
   const tell = (report: Record<string, number | string>): void => {
     try {
       writeSync(3, `${JSON.stringify(report)}\n`);
@@ -152,7 +157,12 @@ function hold(ids: string[]): void {
     }
   };
   inhibit.on("error", (e: NodeJS.ErrnoException) => {
-    tell({ notHolding: e.code === "ENOENT" ? "systemd-inhibit is not on the PATH" : `systemd-inhibit could not start: ${e.message}` });
+    tell({
+      notHolding:
+        e.code === "ENOENT"
+          ? "systemd-inhibit is not on the PATH"
+          : `systemd-inhibit could not start: ${e.message}`,
+    });
     process.exit(1);
   });
   inhibit.on("exit", (code, signal) => {
@@ -184,7 +194,10 @@ function hold(ids: string[]): void {
 
 /** The start call: spawn the holder, repeat what it says in one line, exit 0 whatever that was. */
 function start(ids: string[]): void {
-  const holder = spawn(process.execPath, [SELF, HOLD, ...ids], { detached: true, stdio: ["ignore", "ignore", "ignore", "pipe"] });
+  const holder = spawn(process.execPath, [SELF, HOLD, ...ids], {
+    detached: true,
+    stdio: ["ignore", "ignore", "ignore", "pipe"],
+  });
   const channel = holder.stdio[3] as Readable | null; // the pipe the holder reports on
   let text = ""; // the holder's line
   let notHolding: string | null = null; // a reason of the starter's own
@@ -221,7 +234,9 @@ function start(ids: string[]): void {
         /* already gone */
       }
     }
-    console.log(`awake: not holding sleep: ${notHolding ?? report?.notHolding ?? "the holder ended before it could confirm the lock"}`);
+    console.log(
+      `awake: not holding sleep: ${notHolding ?? report?.notHolding ?? "the holder ended before it could confirm the lock"}`,
+    );
   }
   holder.on("error", (e) => {
     notHolding = `the holder could not start: ${e.message}`;

@@ -81,7 +81,8 @@ export function searchEntries(
     const metadata = scoreEntry(entry, tokens);
     const best = bestSection(opts.sections?.get(entry), tokens);
     const score = metadata + best.score;
-    if (score > 0) matches.push(best.section ? { entry, score, section: best.section } : { entry, score });
+    if (score > 0)
+      matches.push(best.section ? { entry, score, section: best.section } : { entry, score });
   }
 
   matches.sort((a, b) => b.score - a.score);
@@ -124,7 +125,8 @@ function scoreSection(section: Section, tokens: string[]): number {
   const leadTokens = tokenize(section.lead);
   let score = 0;
   for (const token of tokens) {
-    if (headingTokens.some((candidate) => candidate.startsWith(token))) score += WEIGHTS.sectionHeading;
+    if (headingTokens.some((candidate) => candidate.startsWith(token)))
+      score += WEIGHTS.sectionHeading;
     if (leadTokens.some((candidate) => candidate.startsWith(token))) score += WEIGHTS.sectionLead;
   }
   return score;

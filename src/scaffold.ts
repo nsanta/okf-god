@@ -143,7 +143,10 @@ function majorityType(entries: readonly CatalogEntry[]): string | undefined {
   let best: string | undefined;
   let bestCount = 0;
   for (const [type, count] of counts) {
-    if (count > bestCount || (count === bestCount && best !== undefined && type.localeCompare(best) < 0)) {
+    if (
+      count > bestCount ||
+      (count === bestCount && best !== undefined && type.localeCompare(best) < 0)
+    ) {
       best = type;
       bestCount = count;
     }
@@ -192,7 +195,8 @@ export function siblingEdgesOf(
   const edges: SiblingEdge[] = [];
   for (const sibling of sameTypeSiblings(entries, proposal)) {
     for (const edge of graph.outgoing(sibling.path)) {
-      if (edge.kind && edge.entry) edges.push({ sibling, predicate: edge.kind, target: edge.entry });
+      if (edge.kind && edge.entry)
+        edges.push({ sibling, predicate: edge.kind, target: edge.entry });
     }
   }
   return edges;
@@ -224,7 +228,8 @@ export function proposeScaffold(
     }
   } else {
     const bySize = [...docRoots].sort(
-      (a, b) => entries.filter((e) => e.root === b).length - entries.filter((e) => e.root === a).length,
+      (a, b) =>
+        entries.filter((e) => e.root === b).length - entries.filter((e) => e.root === a).length,
     );
     root = bySize[0];
     if (!root) return { error: "No doc root is configured; pass root explicitly." };
@@ -250,10 +255,14 @@ export function proposeScaffold(
     return { error: `The title "${request.title}" yields no file name; pass name explicitly.` };
   }
   if (/[\\/]/.test(name) || name.startsWith(".") || /^[A-Za-z]:/.test(name)) {
-    return { error: `Name "${name}" must be a single file name without directories or a leading dot.` };
+    return {
+      error: `Name "${name}" must be a single file name without directories or a leading dot.`,
+    };
   }
   if (isReserved(name)) {
-    return { error: `"${name}" is a reserved OKF file name (index, log) at any level of a bundle.` };
+    return {
+      error: `"${name}" is a reserved OKF file name (index, log) at any level of a bundle.`,
+    };
   }
 
   const siblings = inScope(entries, root, section);
@@ -375,14 +384,22 @@ export function renderScaffold(
   if (proposal.format === "md") {
     const kind = skeletonKind(proposal.type);
     const description = request.description?.trim();
-    const frontmatter = ["---", `type: ${yamlScalar(proposal.type)}`, `title: ${yamlString(proposal.title)}`];
+    const frontmatter = [
+      "---",
+      `type: ${yamlScalar(proposal.type)}`,
+      `title: ${yamlString(proposal.title)}`,
+    ];
     if (description) frontmatter.push(`description: ${yamlString(description)}`);
     else if (kind !== "generic") frontmatter.push('description: ""');
     if (kind === "edge-type") frontmatter.push("from: []", "to: []");
     if (request.tags && request.tags.length > 0) {
       frontmatter.push(`tags: [${request.tags.map((tag) => yamlScalar(tag.trim())).join(", ")}]`);
     }
-    frontmatter.push("status: draft", `generated: { by: ${yamlString(actor)}, at: ${yamlString(at)} }`, "---");
+    frontmatter.push(
+      "status: draft",
+      `generated: { by: ${yamlString(actor)}, at: ${yamlString(at)} }`,
+      "---",
+    );
     const related = links.map(
       (link) =>
         `- [${link.entry.title ?? link.entry.name}](${link.href}${link.predicate ? ` "{type: ${linkTitleScalar(link.predicate)}}"` : ""})${linkSuffix(link.entry)}`,
@@ -394,7 +411,9 @@ export function renderScaffold(
       "",
       ...BODY_PLACEHOLDER,
       "",
-      ...(kind === "edge-type" ? ["## Allowed from / to / inverse", "", ...EDGE_TYPE_GUIDE, ""] : []),
+      ...(kind === "edge-type"
+        ? ["## Allowed from / to / inverse", "", ...EDGE_TYPE_GUIDE, ""]
+        : []),
       ...(kind === "class" ? ["## Synonyms (tags)", "", ...CLASS_GUIDE, ""] : []),
       "## Related",
       "",
@@ -564,12 +583,18 @@ const UNSUGGESTED: ReadonlySet<string> = new Set(["superseded_by", "supersedes"]
 export function allowedPredicates(vocabulary: Vocabulary, type: string): PredicateDef[] {
   const all = [...vocabulary.predicates.values()];
   const declared = all.filter((predicate) => predicate.source === "declared");
-  const builtIn = all.filter((predicate) => predicate.source !== "declared" && !UNSUGGESTED.has(predicate.name));
+  const builtIn = all.filter(
+    (predicate) => predicate.source !== "declared" && !UNSUGGESTED.has(predicate.name),
+  );
   return [
-    ...declared.filter((predicate) => (predicate.from?.length ?? 0) > 0 && mayEmit(predicate, type)),
+    ...declared.filter(
+      (predicate) => (predicate.from?.length ?? 0) > 0 && mayEmit(predicate, type),
+    ),
     ...declared.filter((predicate) => !predicate.from?.length),
     ...builtIn.filter((predicate) => predicate.name === "related_to"),
-    ...builtIn.filter((predicate) => predicate.source === "okf-god" && predicate.name !== "related_to"),
+    ...builtIn.filter(
+      (predicate) => predicate.source === "okf-god" && predicate.name !== "related_to",
+    ),
     ...builtIn.filter((predicate) => predicate.source === "okf-v0.3"),
   ];
 }
@@ -628,16 +653,26 @@ export function suggestLinks(
     .map((group) => {
       // The allowed predicate the most siblings use to reach the target; ties go to the earlier allowed.
       const predicate = allowed.reduce((best, candidate) =>
-        (group.uses.get(candidate.name)?.size ?? 0) > (group.uses.get(best.name)?.size ?? 0) ? candidate : best,
+        (group.uses.get(candidate.name)?.size ?? 0) > (group.uses.get(best.name)?.size ?? 0)
+          ? candidate
+          : best,
       );
-      const link: SuggestedLink = { predicate: predicate.name, target: group.target, siblings: group.siblings.size };
+      const link: SuggestedLink = {
+        predicate: predicate.name,
+        target: group.target,
+        siblings: group.siblings.size,
+      };
       const hit = hits.get(group.target.path);
       if (hit) link.score = hit.score;
       return link;
     });
   const searchHits = [...hits.values()]
     .filter((hit) => !reached.has(hit.entry.path))
-    .map((hit): SuggestedLink => ({ predicate: allowed[0]!.name, target: hit.entry, score: hit.score }));
+    .map((hit): SuggestedLink => ({
+      predicate: allowed[0]!.name,
+      target: hit.entry,
+      score: hit.score,
+    }));
   return {
     declared: allowed.filter((predicate) => predicate.source === "declared"),
     links: [...siblingTargets, ...searchHits].slice(0, suggest),
@@ -648,7 +683,9 @@ export function suggestLinks(
 export function suggestionLine(index: number, link: SuggestedLink): string {
   const tail = [
     link.score !== undefined ? `score ${link.score.toFixed(1)}` : undefined,
-    link.siblings !== undefined ? `${link.siblings} sibling${link.siblings === 1 ? "" : "s"}` : undefined,
+    link.siblings !== undefined
+      ? `${link.siblings} sibling${link.siblings === 1 ? "" : "s"}`
+      : undefined,
   ]
     .filter((part): part is string => part !== undefined)
     .join(" · ");

@@ -4,7 +4,15 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import type { CatalogEntry } from "../src/catalog.ts";
 import { parseFrontmatter } from "../src/frontmatter.ts";
-import { limitText, cutLines, cutSection, readResource, resolveCap, SectionIndexCache, VIEW_MAX_CHARS } from "../src/reader.ts";
+import {
+  limitText,
+  cutLines,
+  cutSection,
+  readResource,
+  resolveCap,
+  SectionIndexCache,
+  VIEW_MAX_CHARS,
+} from "../src/reader.ts";
 import { parseSections, sliceSection } from "../src/sections.ts";
 
 const DIR = mkdtempSync(join(tmpdir(), "okf-reader-"));
@@ -153,7 +161,13 @@ describe("limitText (the full view's cut)", () => {
 
 describe("resolveCap (one cap in characters per okf_read call)", () => {
   it("defaults to the view's cap: 6000 for auto, 12000 for section, 20000 for the others", () => {
-    expect(VIEW_MAX_CHARS).toEqual({ auto: 6000, full: 20000, outline: 20000, skeleton: 20000, section: 12000 });
+    expect(VIEW_MAX_CHARS).toEqual({
+      auto: 6000,
+      full: 20000,
+      outline: 20000,
+      skeleton: 20000,
+      section: 12000,
+    });
     expect(resolveCap("auto", undefined, undefined)).toBe(6000);
     expect(resolveCap("section", undefined, undefined)).toBe(12000);
     for (const view of ["full", "outline", "skeleton"] as const) {
@@ -198,18 +212,27 @@ describe("cutLines (the line cut of outline, skeleton and auto)", () => {
 
 describe("cutSection (the section view's cut)", () => {
   const SLICE = "### Options\n- first option\n- second option";
-  const sectionAt = (firstLine: number) => parseSections(`## Usage\nUse it.\n${SLICE}`, firstLine - 2)[1]!;
+  const sectionAt = (firstLine: number) =>
+    parseSections(`## Usage\nUse it.\n${SLICE}`, firstLine - 2)[1]!;
 
   it("returns a slice that fits the cap whole, uncut", () => {
-    expect(cutSection(SLICE, sectionAt(9), 42)).toEqual({ text: SLICE, truncated: false, totalChars: 42 });
-    expect(cutSection(SLICE, sectionAt(9), 12000)).toEqual({ text: SLICE, truncated: false, totalChars: 42 });
+    expect(cutSection(SLICE, sectionAt(9), 42)).toEqual({
+      text: SLICE,
+      truncated: false,
+      totalChars: 42,
+    });
+    expect(cutSection(SLICE, sectionAt(9), 12000)).toEqual({
+      text: SLICE,
+      truncated: false,
+      totalChars: 42,
+    });
   });
 
   it("cuts a head of the cap and ends with a tail naming what is left, after the section's last line the head reaches", () => {
     const cut = cutSection(SLICE, sectionAt(9), 10);
     expect(cut.text).toBe(
       `### Option\n\n[... 32 of 42 characters of this section are left after L9. ` +
-      `Call again with a larger maxTokens or maxChars, or with view: "full".]\n`,
+        `Call again with a larger maxTokens or maxChars, or with view: "full".]\n`,
     );
     expect(cut.truncated).toBe(true);
     expect(cut.totalChars).toBe(42);
@@ -219,13 +242,25 @@ describe("cutSection (the section view's cut)", () => {
     expect(cutSection(SLICE, sectionAt(9), 12).text).toContain("are left after L10. ");
     expect(cutSection(SLICE, sectionAt(9), 26).text).toContain("are left after L10. ");
     expect(cutSection(SLICE, sectionAt(9), 27).text).toContain("are left after L11. ");
-    expect(cutSection(SLICE, sectionAt(9), 41).text).toMatch(/^### Options\n- first option\n- second optio\n\n\[\.\.\. 1 of 42 characters of this section are left after L11\. /);
+    expect(cutSection(SLICE, sectionAt(9), 41).text).toMatch(
+      /^### Options\n- first option\n- second optio\n\n\[\.\.\. 1 of 42 characters of this section are left after L11\. /,
+    );
   });
 });
 
 describe("SectionIndexCache (lazy per-entry section index)", () => {
-  const GUIDE = ["---", "type: Reference", "---", "Before any heading.", "", "## Usage", "Use it gently. Next.", ""].join("\n");
-  const labels = (index: { sections: Array<{ label: string }> }): string[] => index.sections.map((section) => section.label);
+  const GUIDE = [
+    "---",
+    "type: Reference",
+    "---",
+    "Before any heading.",
+    "",
+    "## Usage",
+    "Use it gently. Next.",
+    "",
+  ].join("\n");
+  const labels = (index: { sections: Array<{ label: string }> }): string[] =>
+    index.sections.map((section) => section.label);
 
   it("indexes a markdown file from the body after the block, with the body's first line numbered in the file", async () => {
     const entry = entryAt("guide.md");
@@ -235,7 +270,10 @@ describe("SectionIndexCache (lazy per-entry section index)", () => {
     expect(index.text.startsWith("Before any heading.")).toBe(true);
     expect(labels(index)).toEqual(["(preamble)", "Usage"]);
     // No section touches the block's lines: the preamble is line 4, Usage runs 6–7.
-    expect(index.sections.map((section) => [section.firstLine, section.lastLine])).toEqual([[4, 4], [6, 7]]);
+    expect(index.sections.map((section) => [section.firstLine, section.lastLine])).toEqual([
+      [4, 4],
+      [6, 7],
+    ]);
     expect(index.sections[0]!.lead).toBe("Before any heading.");
     expect(sliceSection(index, index.sections[1]!)).toBe("## Usage\nUse it gently. Next.");
     // The one read also supplies the frontmatter the full view summarizes, and the
@@ -260,7 +298,11 @@ describe("SectionIndexCache (lazy per-entry section index)", () => {
     const first = await cache.get(entry);
     expect(await cache.get(entry)).toBe(first);
 
-    writeFileSync(entry.path, "---\ntype: Reference\n---\n## Changed\nOnly heading now, and a longer body.\n", "utf8");
+    writeFileSync(
+      entry.path,
+      "---\ntype: Reference\n---\n## Changed\nOnly heading now, and a longer body.\n",
+      "utf8",
+    );
     const rebuilt = await cache.get(entry);
     expect(rebuilt).not.toBe(first);
     expect(labels(rebuilt)).toEqual(["Changed"]);
@@ -283,7 +325,7 @@ describe("SectionIndexCache (lazy per-entry section index)", () => {
     writeFileSync(
       entry.path,
       [
-        "<!doctype html><html><head><meta name=\"okf:type\" content=\"Reference\"></head><body>",
+        '<!doctype html><html><head><meta name="okf:type" content="Reference"></head><body>',
         "<h1>Page title</h1><p>Intro prose.</p>",
         "<h2>Usage</h2><p>Usage prose.</p>",
         "<h2>Usage</h2><p>More usage.</p>",
@@ -295,7 +337,11 @@ describe("SectionIndexCache (lazy per-entry section index)", () => {
     const index = await cache.get(entry);
     expect(index.firstLine).toBe(1);
     expect(labels(index)).toEqual(["Page title", "Usage", "Usage#2"]);
-    expect(index.sections.map((section) => [section.firstLine, section.lastLine])).toEqual([[1, 3], [5, 7], [9, 11]]);
+    expect(index.sections.map((section) => [section.firstLine, section.lastLine])).toEqual([
+      [1, 3],
+      [5, 7],
+      [9, 11],
+    ]);
     expect(sliceSection(index, index.sections[2]!)).toBe("Usage\n\nMore usage.");
     // No frontmatter for an .html entry, as in the full view, whose reader returns no block
     // for them; the ledger's counterfactual is the raw markup's length.

@@ -177,7 +177,8 @@ describe("scanCatalog", () => {
     expect(byPath.get(join(FIXTURES, "docs/length.md"))?.rawChars).toBe(content.length);
     expect(byPath.get(join(FIXTURES, "docs/length.html"))?.rawChars).toBe(markup.length);
     expect(
-      buildEntry("doc", join(FIXTURES, "docs/length.md"), join(FIXTURES, "docs"), undefined, {}).rawChars,
+      buildEntry("doc", join(FIXTURES, "docs/length.md"), join(FIXTURES, "docs"), undefined, {})
+        .rawChars,
     ).toBeUndefined();
   });
 

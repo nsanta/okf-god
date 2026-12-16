@@ -227,6 +227,7 @@ describe("generateFixture with --docs", () => {
         const smallShape = analyze(readFileSync(join(small.dir, concept.file), "utf8"));
 
         // chars: the JS string length of the whole file, frontmatter included.
+        // oxlint-disable-next-line eslint/no-control-regex -- ASCII check
         expect(raw, `${label}: ASCII`).toMatch(/^[\x00-\x7F]*$/);
         expect(Buffer.byteLength(raw, "utf8"), `${label}: bytes = chars`).toBe(raw.length);
         expect(raw.length, `${label}: chars`).toBeGreaterThanOrEqual(6_000);
@@ -318,7 +319,9 @@ describe("generateFixture with --docs", () => {
         const text = body(shape);
         const smallBody = body(smallShape);
         expect(links(text).sort(), `${label}: links`).toEqual(links(smallBody).sort());
-        const pointerLines = smallBody.split("\n").filter((line) => /\]\(\.\/[^)]+\.md\)\.$/.test(line));
+        const pointerLines = smallBody
+          .split("\n")
+          .filter((line) => /\]\(\.\/[^)]+\.md\)\.$/.test(line));
         for (const pointer of pointerLines) {
           expect(text, `${label}: pointer sentence`).toContain(`\n${pointer}\n`);
         }

@@ -29,7 +29,8 @@ const BASE_FIXTURES: Record<string, string> = {
     "---\ntype: Playbook\ntitle: Runbook\ndescription: Operational runbook.\ntags: [ops]\nstatus: stable\nverified: { by: human:amy, at: 2026-01-01T00:00:00Z }\n---\nRunbook body.\n",
   "docs/guides/nested.md":
     "---\ntype: Guide\ntitle: Nested Guide\ndescription: Nested guide inside a docs subfolder.\ntags: [guide]\n---\nNested body.\n",
-  "agents/reviewer.md": "---\nname: reviewer\ndescription: Reviews changes.\ntags: [quality]\n---\n",
+  "agents/reviewer.md":
+    "---\nname: reviewer\ndescription: Reviews changes.\ntags: [quality]\n---\n",
 };
 const OKF_JSON = JSON.stringify({
   skills: ["skills"],
@@ -110,7 +111,18 @@ const firstLine = (result: any): string => result.content[0].text.split("\n")[0]
 describe("okf-god wiring", () => {
   it("registers tools, commands, and lifecycle handlers lazily (no scans in the factory body)", async () => {
     const { tools, commands, handlers } = await setup();
-    for (const name of ["okf", "okf_search", "okf_read", "okf_links", "okf_list", "okf_map", "okf_query", "okf_schema", "okf_scaffold", "okf_check"]) {
+    for (const name of [
+      "okf",
+      "okf_search",
+      "okf_read",
+      "okf_links",
+      "okf_list",
+      "okf_map",
+      "okf_query",
+      "okf_schema",
+      "okf_scaffold",
+      "okf_check",
+    ]) {
       expect(tools.get(name)?.parameters).toBeDefined();
       expect(tools.get(name)?.label).toBeTypeOf("string");
     }
@@ -155,7 +167,10 @@ describe("okf-god wiring", () => {
   const OMITTED = "Call okf_map with a larger maxTokens for more.";
   const mapWith =
     (tools: Map<string, any>) =>
-    async (params: Record<string, unknown>, ctx: Record<string, unknown> = mockCtx()): Promise<any> =>
+    async (
+      params: Record<string, unknown>,
+      ctx: Record<string, unknown> = mockCtx(),
+    ): Promise<any> =>
       tools.get("okf_map").execute("id", params, undefined, undefined, ctx);
 
   it("okf_map lists every concept by degree, then trust, under one budget, then the outline of the entries with sections", async () => {
@@ -182,7 +197,12 @@ describe("okf-god wiring", () => {
     expect(result.details).toEqual({ concepts: 4, shown: 4, omitted: 0, truncated: false });
     expect(estimateTokens(text.length)).toBeLessThanOrEqual(1500);
     // Every shown entry's index, reviewer's included: its empty body has no sections, so no block.
-    expect(requested.mock.calls.map(([entry]) => entry.name)).toEqual(["runbook", "deploy", "reviewer", "nested"]);
+    expect(requested.mock.calls.map(([entry]) => entry.name)).toEqual([
+      "runbook",
+      "deploy",
+      "reviewer",
+      "nested",
+    ]);
     // No usage event, no session entry, no widget call: the map must not lift its own ranking.
     expect(appended).toHaveLength(0);
     expect(ctx.ui.setWidget).not.toHaveBeenCalled();
@@ -218,15 +238,24 @@ describe("okf-god wiring", () => {
     const requested = vi.spyOn(SectionIndexCache.prototype, "get");
     const budgeted = async (params: Record<string, unknown>): Promise<any> => {
       const result = await map(params);
-      const maxTokens = typeof params.maxTokens === "number" && params.maxTokens > 0 ? params.maxTokens : 1500;
-      expect(estimateTokens(result.content[0].text.length), JSON.stringify(params)).toBeLessThanOrEqual(maxTokens);
+      const maxTokens =
+        typeof params.maxTokens === "number" && params.maxTokens > 0 ? params.maxTokens : 1500;
+      expect(
+        estimateTokens(result.content[0].text.length),
+        JSON.stringify(params),
+      ).toBeLessThanOrEqual(maxTokens);
       return result;
     };
     const full = await budgeted({});
     requested.mockClear(); // the default map read the four shown entries; what follows is counted from zero
     const small = await budgeted({ maxTokens: 47 });
     expect(small.content[0].text).toBe(
-      ["OKF map — 4 concepts, 1 shown (budget 47 tokens):", RUNBOOK_LINE, "", `truncated: 3 of 4 concepts omitted. ${OMITTED}`].join("\n"),
+      [
+        "OKF map — 4 concepts, 1 shown (budget 47 tokens):",
+        RUNBOOK_LINE,
+        "",
+        `truncated: 3 of 4 concepts omitted. ${OMITTED}`,
+      ].join("\n"),
     );
     expect(small.details).toEqual({ concepts: 4, shown: 1, omitted: 3, truncated: true });
     expect(requested).not.toHaveBeenCalled();
@@ -258,11 +287,18 @@ describe("okf-god wiring", () => {
   it("okf_map ranks by degree 0 for every entry, with a warning, when the graph build fails", async () => {
     const { tools } = await setup();
     const ctx = mockCtx();
-    const broken = vi.spyOn(LinkGraph.prototype, "rebuild").mockRejectedValue(new Error("graph unavailable"));
+    const broken = vi
+      .spyOn(LinkGraph.prototype, "rebuild")
+      .mockRejectedValue(new Error("graph unavailable"));
     try {
       const result = await mapWith(tools)({}, ctx);
       // No degree for anyone: runbook keeps the lead on trust, the rest follow on kind.
-      expect(result.content[0].text.split("\n").slice(1, 5)).toEqual([RUNBOOK_LINE, REVIEWER_LINE, NESTED_LINE, DEPLOY_LINE]);
+      expect(result.content[0].text.split("\n").slice(1, 5)).toEqual([
+        RUNBOOK_LINE,
+        REVIEWER_LINE,
+        NESTED_LINE,
+        DEPLOY_LINE,
+      ]);
       expect(result.details).toEqual({ concepts: 4, shown: 4, omitted: 0, truncated: false });
       expect(ctx.ui.notify).toHaveBeenCalledWith("okf-god: graph unavailable", "warning");
     } finally {
@@ -277,7 +313,10 @@ describe("okf-god wiring", () => {
     const empty = mkdtempSync(join(tmpdir(), "okf-wiring-empty-"));
     mkdirSync(join(empty, ".pi"));
     writeFileSync(join(empty, ".pi/okf.json"), OKF_JSON, "utf8");
-    mock.handlers.get("session_start")![0]({ type: "session_start", reason: "startup" }, mockCtx({ cwd: empty }));
+    mock.handlers.get("session_start")![0](
+      { type: "session_start", reason: "startup" },
+      mockCtx({ cwd: empty }),
+    );
     const result = await mock.tools
       .get("okf_map")
       .execute("id", {}, undefined, undefined, mockCtx({ cwd: empty }));
@@ -289,8 +328,12 @@ describe("okf-god wiring", () => {
   it("okf_map's description says what its lines print: the usage tail only for a concept this session used", async () => {
     const { tools } = await setup();
     const description: string = tools.get("okf_map").description;
-    expect(description).toContain("`kind/name · status · trust`, an okf { operation: \"read\" } path");
-    expect(description).toContain("` · used N time[s] this session` only for a concept this session used");
+    expect(description).toContain(
+      '`kind/name · status · trust`, an okf { operation: "read" } path',
+    );
+    expect(description).toContain(
+      "` · used N time[s] this session` only for a concept this session used",
+    );
     // The old sentence, `trust · used N times this session`, promised the tail on every line.
     expect(description).not.toContain("used N times this session");
   });
@@ -324,7 +367,13 @@ describe("okf-god wiring", () => {
     const { tools } = await setup();
     const result = await tools
       .get("okf_read")
-      .execute("id", { name: "runbook", view: "full", maxChars: 10 }, undefined, undefined, mockCtx());
+      .execute(
+        "id",
+        { name: "runbook", view: "full", maxChars: 10 },
+        undefined,
+        undefined,
+        mockCtx(),
+      );
     expect(result.details.truncated).toBe(true);
     const text = result.content[0].text as string;
     expect(text).toContain(join(CWD, "docs/runbook.md"));
@@ -440,7 +489,9 @@ describe("okf-god wiring", () => {
       },
       ctx,
     );
-    await waitForRecorded(() => appended.some((entry) => (entry.data as any)?.source === "skill_read"));
+    await waitForRecorded(() =>
+      appended.some((entry) => (entry.data as any)?.source === "skill_read"),
+    );
     toolResult(
       {
         type: "tool_result",
@@ -470,7 +521,9 @@ describe("okf-god wiring", () => {
       },
       ctx,
     );
-    await waitForRecorded(() => appended.some((entry) => (entry.data as any)?.source === "agent_spawn"));
+    await waitForRecorded(() =>
+      appended.some((entry) => (entry.data as any)?.source === "agent_spawn"),
+    );
     const event = appended
       .map((entry) => entry.data)
       .find((data: any) => data?.source === "agent_spawn");
@@ -495,7 +548,9 @@ describe("okf-god wiring", () => {
       },
       ctx,
     );
-    await waitForRecorded(() => appended.some((entry) => (entry.data as any)?.source === "bash_read"));
+    await waitForRecorded(() =>
+      appended.some((entry) => (entry.data as any)?.source === "bash_read"),
+    );
     toolResult(
       {
         type: "tool_result",
@@ -560,7 +615,9 @@ describe("okf-god wiring", () => {
       },
       ctx,
     );
-    await waitForRecorded(() => appended.some((entry) => (entry.data as any)?.source === "doc_read"));
+    await waitForRecorded(() =>
+      appended.some((entry) => (entry.data as any)?.source === "doc_read"),
+    );
     toolResult(
       {
         type: "tool_result",
@@ -734,7 +791,10 @@ describe("okf-god wiring", () => {
     });
     const mock = mockPi();
     okfGodExtension(mock.pi as any);
-    mock.handlers.get("session_start")![0]({ type: "session_start", reason: "startup" }, mockCtx({ cwd: fresh }));
+    mock.handlers.get("session_start")![0](
+      { type: "session_start", reason: "startup" },
+      mockCtx({ cwd: fresh }),
+    );
     const ctx = mockCtx({ cwd: fresh });
     const header = async (name: string): Promise<string[]> => {
       const result = await mock.tools
@@ -811,7 +871,9 @@ describe("okf-god wiring", () => {
     );
     const { tools } = await setup();
     const read = (params: Record<string, unknown>) =>
-      tools.get("okf_read").execute("id", { name: "sourced", ...params }, undefined, undefined, mockCtx());
+      tools
+        .get("okf_read")
+        .execute("id", { name: "sourced", ...params }, undefined, undefined, mockCtx());
 
     const off = await read({ links: false });
     const on = await read({});
@@ -924,9 +986,7 @@ describe("okf-god wiring", () => {
       .execute("id", { from: "runbook", via: "supersedes" }, undefined, undefined, mockCtx());
     expect(none.content[0].text).toMatch(/No concepts reachable/);
 
-    const missing = await tools
-      .get("okf_query")
-      .execute("id", {}, undefined, undefined, mockCtx());
+    const missing = await tools.get("okf_query").execute("id", {}, undefined, undefined, mockCtx());
     expect(missing.details.error).toMatch(/from .* or impact/);
 
     const half = await tools
@@ -968,10 +1028,7 @@ describe("okf-god wiring", () => {
     const ctx = mockCtx();
 
     await commands.get("okf-types")!.handler("", ctx);
-    expect(ctx.ui.notify).toHaveBeenCalledWith(
-      expect.stringContaining("Predicates:"),
-      "info",
-    );
+    expect(ctx.ui.notify).toHaveBeenCalledWith(expect.stringContaining("Predicates:"), "info");
 
     await commands.get("okf-graph")!.handler("--mermaid", ctx);
     const mermaid = ctx.ui.notify.mock.calls[1][0] as string;
@@ -990,7 +1047,7 @@ describe("okf-god wiring", () => {
     );
     write(
       "docs/pipeline.md",
-      "---\ntype: Playbook\nfeeds_into: [/guides/nested.md]\n---\nFeeds [the guide](/guides/nested.md \"feeds-into: hourly\").\n",
+      '---\ntype: Playbook\nfeeds_into: [/guides/nested.md]\n---\nFeeds [the guide](/guides/nested.md "feeds-into: hourly").\n',
     );
     write("docs/violating.md", "---\ntype: Guide\nfeeds_into: [/guides/nested.md]\n---\n");
     const { tools, commands } = await setup();
@@ -1034,17 +1091,27 @@ describe("okf-god wiring", () => {
     const fresh = freshWorkspace(); // deploy (no type) links runbook (Playbook) with a plain link
     const mock = mockPi();
     okfGodExtension(mock.pi as any);
-    mock.handlers.get("session_start")![0]({ type: "session_start", reason: "startup" }, mockCtx({ cwd: fresh }));
+    mock.handlers.get("session_start")![0](
+      { type: "session_start", reason: "startup" },
+      mockCtx({ cwd: fresh }),
+    );
     const doctor = mock.commands.get("okf-doctor");
-    expect(doctor.getArgumentCompletions("unty")).toEqual([{ value: "untyped-pairs", label: "untyped-pairs" }]);
+    expect(doctor.getArgumentCompletions("unty")).toEqual([
+      { value: "untyped-pairs", label: "untyped-pairs" },
+    ]);
     expect(doctor.getArgumentCompletions("nope")).toBeNull();
 
     const whole = mockCtx({ cwd: fresh });
     await doctor.handler("", whole);
     const text = whole.ui.notify.mock.calls[0][0] as string;
-    expect(whole.ui.notify).toHaveBeenCalledWith(expect.stringContaining("Untyped pairs (1 pair, 1 link)"), "warning");
+    expect(whole.ui.notify).toHaveBeenCalledWith(
+      expect.stringContaining("Untyped pairs (1 pair, 1 link)"),
+      "warning",
+    );
     expect(text).toContain("OKF doctor — 4 concepts, 1 edge");
-    expect(text).toContain("(unknown) → Playbook (1) · skill/deploy → doc/runbook — declare an Edge Type for this pair, or type the links");
+    expect(text).toContain(
+      "(unknown) → Playbook (1) · skill/deploy → doc/runbook — declare an Edge Type for this pair, or type the links",
+    );
     expect(text).toContain("Missing types (0, docs only)"); // every section's count line, at 0 too
     // Not boundText's note: no okf_* tool holds doctor data.
     expect(text).not.toContain("okf_* tools");
@@ -1053,8 +1120,20 @@ describe("okf-god wiring", () => {
     await doctor.handler(" untyped-pairs ", one);
     const section = one.ui.notify.mock.calls[0][0] as string;
     expect(one.ui.notify).toHaveBeenCalledWith(expect.stringContaining("Untyped pairs"), "warning");
-    expect(section).toContain("skill/deploy → doc/runbook — declare an Edge Type for this pair, or type the links");
-    for (const title of ["Missing types", "Undescribed schema concepts", "Unused predicates", "Undeclared predicates in use", "Direction violations", "Declaration problems", "Orphans", "Broken links", "Stale concepts"]) {
+    expect(section).toContain(
+      "skill/deploy → doc/runbook — declare an Edge Type for this pair, or type the links",
+    );
+    for (const title of [
+      "Missing types",
+      "Undescribed schema concepts",
+      "Unused predicates",
+      "Undeclared predicates in use",
+      "Direction violations",
+      "Declaration problems",
+      "Orphans",
+      "Broken links",
+      "Stale concepts",
+    ]) {
       expect(section).not.toContain(title);
     }
 
@@ -1065,7 +1144,7 @@ describe("okf-god wiring", () => {
     const bad = mockCtx({ cwd: fresh });
     await doctor.handler("nope", bad);
     expect(bad.ui.notify).toHaveBeenCalledWith(
-      "Unknown doctor section \"nope\". Known: untyped-pairs, missing-types, undescribed, unused-predicates, undeclared-observed, direction-violations, declaration-problems, orphans, broken-links, stale.",
+      'Unknown doctor section "nope". Known: untyped-pairs, missing-types, undescribed, unused-predicates, undeclared-observed, direction-violations, declaration-problems, orphans, broken-links, stale.',
       "warning",
     );
     expect(bad.ui.notify).toHaveBeenCalledTimes(1);
@@ -1096,10 +1175,7 @@ describe("okf-god wiring", () => {
 
     const ctx4 = mockCtx();
     await commands.get("okf-sync")!.handler("", ctx4);
-    expect(ctx4.ui.notify).toHaveBeenCalledWith(
-      expect.stringMatching(/graph\.backend/),
-      "warning",
-    );
+    expect(ctx4.ui.notify).toHaveBeenCalledWith(expect.stringMatching(/graph\.backend/), "warning");
   });
 
   it("/okf-sync projects the graph to a configured ArcadeDB server", async () => {
@@ -1118,7 +1194,8 @@ describe("okf-god wiring", () => {
       return {
         ok: true,
         status: 200,
-        text: async () => JSON.stringify(url.includes("/exists/") ? { result: true } : { result: "ok" }),
+        text: async () =>
+          JSON.stringify(url.includes("/exists/") ? { result: true } : { result: "ok" }),
       } as unknown as Response;
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -1145,15 +1222,20 @@ describe("okf-god wiring", () => {
 
   it("okf_scaffold proposes a skeleton from the live bundle and writes it only when asked, never over", async () => {
     const { tools } = await setup();
-    const dry = await tools
-      .get("okf_scaffold")
-      .execute(
-        "id",
-        { title: "Rollback runbook", type: "Playbook", section: "guides", description: "How to roll back.", links: ["runbook"], actor: "pi/test" },
-        undefined,
-        undefined,
-        mockCtx(),
-      );
+    const dry = await tools.get("okf_scaffold").execute(
+      "id",
+      {
+        title: "Rollback runbook",
+        type: "Playbook",
+        section: "guides",
+        description: "How to roll back.",
+        links: ["runbook"],
+        actor: "pi/test",
+      },
+      undefined,
+      undefined,
+      mockCtx(),
+    );
     const text = dry.content[0].text as string;
     expect(dry.details.written).toBe(false);
     expect(dry.details.path).toBe(join(CWD, "docs/guides/rollback-runbook.md"));
@@ -1164,32 +1246,56 @@ describe("okf-god wiring", () => {
     expect(text).not.toContain("verified");
     expect(existsSync(join(CWD, "docs/guides/rollback-runbook.md"))).toBe(false);
 
-    const written = await tools
-      .get("okf_scaffold")
-      .execute("id", { title: "Rollback runbook", type: "Playbook", section: "guides", write: true, actor: "pi/test" }, undefined, undefined, mockCtx());
+    const written = await tools.get("okf_scaffold").execute(
+      "id",
+      {
+        title: "Rollback runbook",
+        type: "Playbook",
+        section: "guides",
+        write: true,
+        actor: "pi/test",
+      },
+      undefined,
+      undefined,
+      mockCtx(),
+    );
     expect(written.details.written).toBe(true);
     expect(existsSync(join(CWD, "docs/guides/rollback-runbook.md"))).toBe(true);
     // The catalog was invalidated, so the next call reads the new concept as it will be: draft, unverified.
-    const read = await tools.get("okf_read").execute("id", { name: "rollback-runbook" }, undefined, undefined, mockCtx());
+    const read = await tools
+      .get("okf_read")
+      .execute("id", { name: "rollback-runbook" }, undefined, undefined, mockCtx());
     expect(read.content[0].text).toContain("status: draft");
     expect(read.content[0].text).toContain("trust: unverified");
 
     const again = await tools
       .get("okf_scaffold")
-      .execute("id", { title: "Rollback runbook", section: "guides", write: true }, undefined, undefined, mockCtx());
+      .execute(
+        "id",
+        { title: "Rollback runbook", section: "guides", write: true },
+        undefined,
+        undefined,
+        mockCtx(),
+      );
     expect(again.details.written).toBe(false);
     expect(again.details.error).toMatch(/already exists/);
   });
 
   it("okf_scaffold suggests alternatives on a collision and names the model in generated.by by default", async () => {
     const { tools } = await setup();
-    const clash = await tools.get("okf_scaffold").execute("id", { title: "Runbook" }, undefined, undefined, mockCtx());
+    const clash = await tools
+      .get("okf_scaffold")
+      .execute("id", { title: "Runbook" }, undefined, undefined, mockCtx());
     expect(clash.details.error).toMatch(/runbook/);
     expect(clash.details.suggestions.length).toBeGreaterThan(0);
-    const proposed = await tools.get("okf_scaffold").execute("id", { title: "Fresh notes" }, undefined, undefined, mockCtx());
+    const proposed = await tools
+      .get("okf_scaffold")
+      .execute("id", { title: "Fresh notes" }, undefined, undefined, mockCtx());
     expect(proposed.content[0].text).toMatch(/generated: \{ by: "pi\/unknown", at: "\d{4}-/);
     // The type follows the section's neighbours; the proposal says which and why.
-    expect(proposed.content[0].text).toMatch(/type: \w+ \((section-majority|root-majority|default)\)/);
+    expect(proposed.content[0].text).toMatch(
+      /type: \w+ \((section-majority|root-majority|default)\)/,
+    );
   });
 
   /** An `Edge Type` schema concept declaring `predicate`, leaving the given OKF types. */
@@ -1209,20 +1315,36 @@ describe("okf-god wiring", () => {
   function sessionIn(dir: string) {
     const mock = mockPi();
     okfGodExtension(mock.pi as any);
-    mock.handlers.get("session_start")![0]({ type: "session_start", reason: "startup" }, mockCtx({ cwd: dir }));
+    mock.handlers.get("session_start")![0](
+      { type: "session_start", reason: "startup" },
+      mockCtx({ cwd: dir }),
+    );
     return { ...mock, ctx: mockCtx({ cwd: dir }) };
   }
 
   it("okf_scaffold refuses a link whose predicate the declared vocabulary forbids for the type: an error result, nothing written, no graph", async () => {
     const dir = freshWorkspace({ "docs/scheduled-by.md": edgeType("scheduled_by", ["Job"]) });
     const { tools, ctx } = sessionIn(dir);
-    const rebuild = vi.spyOn(LinkGraph.prototype, "rebuild").mockRejectedValue(new Error("no graph before a refusal"));
+    const rebuild = vi
+      .spyOn(LinkGraph.prototype, "rebuild")
+      .mockRejectedValue(new Error("no graph before a refusal"));
     try {
-      const refused = await tools
-        .get("okf_scaffold")
-        .execute("id", { title: "Nightly load", type: "Service", section: "guides", links: [{ target: "runbook", predicate: "scheduled_by" }], write: true }, undefined, undefined, ctx);
+      const refused = await tools.get("okf_scaffold").execute(
+        "id",
+        {
+          title: "Nightly load",
+          type: "Service",
+          section: "guides",
+          links: [{ target: "runbook", predicate: "scheduled_by" }],
+          write: true,
+        },
+        undefined,
+        undefined,
+        ctx,
+      );
       expect(refused.details).toEqual({
-        error: 'Refusing to scaffold: links entry "runbook" names predicate "scheduled_by", which leaves only concepts of type Job; this concept is a Service.',
+        error:
+          'Refusing to scaffold: links entry "runbook" names predicate "scheduled_by", which leaves only concepts of type Job; this concept is a Service.',
         written: false,
       });
       expect(refused.content[0].text).toBe(refused.details.error);
@@ -1235,12 +1357,27 @@ describe("okf-god wiring", () => {
     }
     // An entry that resolves to nothing is listed, never refused: its predicate is not evaluated,
     // and anything but a string target is spelled as JSON.
-    const ghost = await tools
-      .get("okf_scaffold")
-      .execute("id", { title: "Nightly load", type: "Service", section: "guides", links: [{ target: "ghost", predicate: "scheduled_by" }, { target: 42 }, { predicate: "depends_on" }] }, undefined, undefined, ctx);
+    const ghost = await tools.get("okf_scaffold").execute(
+      "id",
+      {
+        title: "Nightly load",
+        type: "Service",
+        section: "guides",
+        links: [
+          { target: "ghost", predicate: "scheduled_by" },
+          { target: 42 },
+          { predicate: "depends_on" },
+        ],
+      },
+      undefined,
+      undefined,
+      ctx,
+    );
     expect(ghost.details.unresolvedLinks).toEqual(["ghost", "42", "undefined"]);
     expect(ghost.details.written).toBe(false);
-    expect(ghost.content[0].text).toContain("not linked (not in the catalog): ghost, 42, undefined");
+    expect(ghost.content[0].text).toContain(
+      "not linked (not in the catalog): ghost, 42, undefined",
+    );
     expect(ghost.content[0].text).not.toContain("Refusing");
     expect(ghost.content[0].text).toContain("status: draft");
   });
@@ -1248,44 +1385,103 @@ describe("okf-god wiring", () => {
   it("okf_scaffold renders a predicated link as a PGM title, warns once for a predicate nothing declares, and passes a known or declared one without a note", async () => {
     const dir = freshWorkspace({ "docs/scheduled-by.md": edgeType("scheduled_by", ["Job"]) });
     const { tools, ctx } = sessionIn(dir);
-    const unknown = await tools
-      .get("okf_scaffold")
-      .execute("id", { title: "Nightly load", type: "Service", section: "guides", links: [{ target: "runbook", predicate: "feeds_into" }], suggest: 0 }, undefined, undefined, ctx);
+    const unknown = await tools.get("okf_scaffold").execute(
+      "id",
+      {
+        title: "Nightly load",
+        type: "Service",
+        section: "guides",
+        links: [{ target: "runbook", predicate: "feeds_into" }],
+        suggest: 0,
+      },
+      undefined,
+      undefined,
+      ctx,
+    );
     const text = unknown.content[0].text as string;
     expect(text).toContain('[Runbook](../runbook.md "{type: feeds_into}") — Operational runbook.');
-    expect(unknown.details.warnings).toEqual(['links entry "runbook" names predicate "feeds_into", which nothing declares; linked as feeds_into.']);
+    expect(unknown.details.warnings).toEqual([
+      'links entry "runbook" names predicate "feeds_into", which nothing declares; linked as feeds_into.',
+    ]);
     expect(text).toContain(`note: ${unknown.details.warnings[0]}`);
-    const written = await tools
-      .get("okf_scaffold")
-      .execute("id", { title: "Nightly load", type: "Service", section: "guides", links: [{ target: "runbook", predicate: "feeds_into" }], write: true, suggest: 0 }, undefined, undefined, ctx);
+    const written = await tools.get("okf_scaffold").execute(
+      "id",
+      {
+        title: "Nightly load",
+        type: "Service",
+        section: "guides",
+        links: [{ target: "runbook", predicate: "feeds_into" }],
+        write: true,
+        suggest: 0,
+      },
+      undefined,
+      undefined,
+      ctx,
+    );
     expect(written.details.written).toBe(true);
-    expect(written.content[0].text).toContain("note: links entry \"runbook\" names predicate \"feeds_into\", which nothing declares; linked as feeds_into.");
+    expect(written.content[0].text).toContain(
+      'note: links entry "runbook" names predicate "feeds_into", which nothing declares; linked as feeds_into.',
+    );
     const file = readFileSync(join(dir, "docs/guides/nightly-load.md"), "utf8");
     expect(file).toContain('[Runbook](../runbook.md "{type: feeds_into}") — Operational runbook.');
     expect(file).not.toContain("note:");
 
     // A known predicate, an alias included, passes without a note.
-    const known = await tools
-      .get("okf_scaffold")
-      .execute("id", { title: "Morning load", type: "Service", section: "guides", links: [{ target: "runbook", predicate: "dependsOn" }], suggest: 0 }, undefined, undefined, ctx);
+    const known = await tools.get("okf_scaffold").execute(
+      "id",
+      {
+        title: "Morning load",
+        type: "Service",
+        section: "guides",
+        links: [{ target: "runbook", predicate: "dependsOn" }],
+        suggest: 0,
+      },
+      undefined,
+      undefined,
+      ctx,
+    );
     expect(known.details.warnings).toEqual([]);
-    expect(known.content[0].text).toContain('[Runbook](../runbook.md "{type: depends_on}") — Operational runbook.');
+    expect(known.content[0].text).toContain(
+      '[Runbook](../runbook.md "{type: depends_on}") — Operational runbook.',
+    );
 
     // A declared predicate whose from includes the type is accepted the same way.
-    const declared = freshWorkspace({ "docs/feeds-into.md": edgeType("feeds_into", ["Service", "Job"]) });
+    const declared = freshWorkspace({
+      "docs/feeds-into.md": edgeType("feeds_into", ["Service", "Job"]),
+    });
     const feeds = sessionIn(declared);
-    const allowed = await feeds.tools
-      .get("okf_scaffold")
-      .execute("id", { title: "Nightly load", type: "Service", section: "guides", links: [{ target: "runbook", predicate: "feeds_into" }], suggest: 0 }, undefined, undefined, feeds.ctx);
+    const allowed = await feeds.tools.get("okf_scaffold").execute(
+      "id",
+      {
+        title: "Nightly load",
+        type: "Service",
+        section: "guides",
+        links: [{ target: "runbook", predicate: "feeds_into" }],
+        suggest: 0,
+      },
+      undefined,
+      undefined,
+      feeds.ctx,
+    );
     expect(allowed.details.warnings).toEqual([]);
-    expect(allowed.content[0].text).toContain('[Runbook](../runbook.md "{type: feeds_into}") — Operational runbook.');
+    expect(allowed.content[0].text).toContain(
+      '[Runbook](../runbook.md "{type: feeds_into}") — Operational runbook.',
+    );
     rmSync(declared, { recursive: true, force: true });
   });
 
   it("okf_scaffold prints suggested typed links after the header, before the skeleton or the Wrote line, and writes none of them", async () => {
     const dir = freshWorkspace();
     const { tools, ctx } = sessionIn(dir);
-    const dry = await tools.get("okf_scaffold").execute("id", { title: "Rollback runbook", type: "Playbook", section: "guides" }, undefined, undefined, ctx);
+    const dry = await tools
+      .get("okf_scaffold")
+      .execute(
+        "id",
+        { title: "Rollback runbook", type: "Playbook", section: "guides" },
+        undefined,
+        undefined,
+        ctx,
+      );
     const lines = (dry.content[0].text as string).split("\n");
     expect(lines.slice(0, 6)).toEqual([
       `Proposed Markdown concept at ${join(dir, "docs/guides/rollback-runbook.md")}`,
@@ -1297,10 +1493,23 @@ describe("okf-god wiring", () => {
     ]);
     expect(lines.slice(6, 8)).toEqual(["", "---"]);
     expect(lines).toContain("status: draft");
-    expect(dry.details.suggestedLinks).toEqual([{ predicate: "related_to", target: "doc/runbook", path: join(dir, "docs/runbook.md"), score: 2.5 }]);
+    expect(dry.details.suggestedLinks).toEqual([
+      {
+        predicate: "related_to",
+        target: "doc/runbook",
+        path: join(dir, "docs/runbook.md"),
+        score: 2.5,
+      },
+    ]);
     const written = await tools
       .get("okf_scaffold")
-      .execute("id", { title: "Rollback runbook", type: "Playbook", section: "guides", write: true }, undefined, undefined, ctx);
+      .execute(
+        "id",
+        { title: "Rollback runbook", type: "Playbook", section: "guides", write: true },
+        undefined,
+        undefined,
+        ctx,
+      );
     const wrote = (written.content[0].text as string).split("\n");
     expect(wrote).toEqual([
       `Proposed Markdown concept at ${join(dir, "docs/guides/rollback-runbook.md")}`,
@@ -1323,10 +1532,18 @@ describe("okf-god wiring", () => {
     // One Playbook beside the draft carries a typed link to the runbook; the other scores higher on name and tags.
     const dir = freshWorkspace({
       "docs/guides/deploy-runbook.md":
-        "---\ntype: Playbook\ntitle: Deploy runbook\ndescription: Deploys the service.\ntags: [runbook]\n---\nSee [Runbook](../runbook.md \"{type: related_to}\").\n",
+        '---\ntype: Playbook\ntitle: Deploy runbook\ndescription: Deploys the service.\ntags: [runbook]\n---\nSee [Runbook](../runbook.md "{type: related_to}").\n',
     });
     const { tools, ctx } = sessionIn(dir);
-    const result = await tools.get("okf_scaffold").execute("id", { title: "Rollback runbook", type: "Playbook", section: "guides" }, undefined, undefined, ctx);
+    const result = await tools
+      .get("okf_scaffold")
+      .execute(
+        "id",
+        { title: "Rollback runbook", type: "Playbook", section: "guides" },
+        undefined,
+        undefined,
+        ctx,
+      );
     const lines = (result.content[0].text as string).split("\n");
     expect(lines.slice(3, 7)).toEqual([
       "",
@@ -1336,8 +1553,19 @@ describe("okf-god wiring", () => {
     ]);
     expect(lines.slice(7, 9)).toEqual(["", "---"]);
     expect(result.details.suggestedLinks).toEqual([
-      { predicate: "related_to", target: "doc/runbook", path: join(dir, "docs/runbook.md"), score: 2.5, siblings: 1 },
-      { predicate: "related_to", target: "doc/deploy-runbook", path: join(dir, "docs/guides/deploy-runbook.md"), score: 5.5 },
+      {
+        predicate: "related_to",
+        target: "doc/runbook",
+        path: join(dir, "docs/runbook.md"),
+        score: 2.5,
+        siblings: 1,
+      },
+      {
+        predicate: "related_to",
+        target: "doc/deploy-runbook",
+        path: join(dir, "docs/guides/deploy-runbook.md"),
+        score: 5.5,
+      },
     ]);
     rmSync(dir, { recursive: true, force: true });
   });
@@ -1347,7 +1575,15 @@ describe("okf-god wiring", () => {
     const { tools, ctx } = sessionIn(dir);
     const rebuild = vi.spyOn(LinkGraph.prototype, "rebuild");
     try {
-      const off = await tools.get("okf_scaffold").execute("id", { title: "Rollback runbook", type: "Playbook", section: "guides", suggest: 0 }, undefined, undefined, ctx);
+      const off = await tools
+        .get("okf_scaffold")
+        .execute(
+          "id",
+          { title: "Rollback runbook", type: "Playbook", section: "guides", suggest: 0 },
+          undefined,
+          undefined,
+          ctx,
+        );
       // Today's dry run: the skeleton follows the header's last line directly, with no blank line.
       const lines = (off.content[0].text as string).split("\n");
       expect(lines.slice(0, 4)).toEqual([
@@ -1359,9 +1595,19 @@ describe("okf-god wiring", () => {
       expect(off.content[0].text).not.toContain("Suggested links");
       expect(off.details).not.toHaveProperty("suggestedLinks");
       // A write with suggest: 0 is today's text too: the header's blank line, then the Wrote line.
-      const written = await tools
-        .get("okf_scaffold")
-        .execute("id", { title: "Rollback runbook", type: "Playbook", section: "guides", write: true, suggest: 0 }, undefined, undefined, ctx);
+      const written = await tools.get("okf_scaffold").execute(
+        "id",
+        {
+          title: "Rollback runbook",
+          type: "Playbook",
+          section: "guides",
+          write: true,
+          suggest: 0,
+        },
+        undefined,
+        undefined,
+        ctx,
+      );
       expect(written.content[0].text.split("\n")).toEqual([
         `Proposed Markdown concept at ${join(dir, "docs/guides/rollback-runbook.md")}`,
         "type: Playbook (explicit) · section: guides · format: md",
@@ -1370,19 +1616,34 @@ describe("okf-god wiring", () => {
       ]);
       expect(written.details).not.toHaveProperty("suggestedLinks");
       // A collision keeps its error, its free names and its text.
-      const clash = await tools.get("okf_scaffold").execute("id", { title: "Runbook" }, undefined, undefined, ctx);
+      const clash = await tools
+        .get("okf_scaffold")
+        .execute("id", { title: "Runbook" }, undefined, undefined, ctx);
       expect(clash.details.error).toMatch(/^A concept named "runbook" already exists/);
       expect(clash.details.suggestions.length).toBeGreaterThan(0);
-      expect(clash.content[0].text).toBe(`${clash.details.error}\nSuggestions: ${clash.details.suggestions.join(", ")}`);
+      expect(clash.content[0].text).toBe(
+        `${clash.details.error}\nSuggestions: ${clash.details.suggestions.join(", ")}`,
+      );
       expect(clash.details).not.toHaveProperty("suggestedLinks");
       // A file created after the scan: the write refuses with that line alone, as before.
       const kept = "---\ntype: Playbook\n---\nKept as written.\n";
       writeFileSync(join(dir, "docs/guides/other-runbook.md"), kept);
       const exists = await tools
         .get("okf_scaffold")
-        .execute("id", { title: "Other runbook", type: "Playbook", section: "guides", write: true }, undefined, undefined, ctx);
-      expect(exists.content[0].text).toBe(`Refusing to write ${join(dir, "docs/guides/other-runbook.md")}: it already exists. okf-god never overwrites a concept.`);
-      expect(exists.details).toMatchObject({ written: false, error: expect.stringContaining("Refusing to write") });
+        .execute(
+          "id",
+          { title: "Other runbook", type: "Playbook", section: "guides", write: true },
+          undefined,
+          undefined,
+          ctx,
+        );
+      expect(exists.content[0].text).toBe(
+        `Refusing to write ${join(dir, "docs/guides/other-runbook.md")}: it already exists. okf-god never overwrites a concept.`,
+      );
+      expect(exists.details).toMatchObject({
+        written: false,
+        error: expect.stringContaining("Refusing to write"),
+      });
       expect(exists.details).not.toHaveProperty("suggestedLinks");
       expect(readFileSync(join(dir, "docs/guides/other-runbook.md"), "utf8")).toBe(kept);
       expect(rebuild).not.toHaveBeenCalled();
@@ -1395,10 +1656,20 @@ describe("okf-god wiring", () => {
   it("okf_scaffold skips the suggestions with one note when the link graph cannot be built, and still writes", async () => {
     const dir = freshWorkspace();
     const { tools, ctx } = sessionIn(dir);
-    const broken = vi.spyOn(LinkGraph.prototype, "rebuild").mockRejectedValue(new Error("graph unavailable"));
+    const broken = vi
+      .spyOn(LinkGraph.prototype, "rebuild")
+      .mockRejectedValue(new Error("graph unavailable"));
     const note = "suggestions skipped: the link graph could not be built (graph unavailable).";
     try {
-      const dry = await tools.get("okf_scaffold").execute("id", { title: "Rollback runbook", type: "Playbook", section: "guides" }, undefined, undefined, ctx);
+      const dry = await tools
+        .get("okf_scaffold")
+        .execute(
+          "id",
+          { title: "Rollback runbook", type: "Playbook", section: "guides" },
+          undefined,
+          undefined,
+          ctx,
+        );
       // No block, so the skeleton follows the header directly, as with suggest: 0.
       const lines = (dry.content[0].text as string).split("\n");
       expect(lines.slice(0, 5)).toEqual([
@@ -1413,7 +1684,13 @@ describe("okf-god wiring", () => {
       expect(dry.details).toMatchObject({ written: false, warnings: [note], suggestedLinks: [] });
       const written = await tools
         .get("okf_scaffold")
-        .execute("id", { title: "Rollback runbook", type: "Playbook", section: "guides", write: true }, undefined, undefined, ctx);
+        .execute(
+          "id",
+          { title: "Rollback runbook", type: "Playbook", section: "guides", write: true },
+          undefined,
+          undefined,
+          ctx,
+        );
       expect(written.details.written).toBe(true);
       expect(written.content[0].text).toContain(`note: ${note}`);
       expect(written.content[0].text).not.toContain("Suggested links");
@@ -1427,7 +1704,10 @@ describe("okf-god wiring", () => {
   it("okf_scaffold declares suggest as an optional integer and links as a string or { target, predicate? }", async () => {
     const { tools } = await setup();
     const parameters = tools.get("okf_scaffold").parameters;
-    expect(parameters.properties.suggest).toEqual({ type: "integer", description: "Typed links to suggest (default 5; 0 for none)" });
+    expect(parameters.properties.suggest).toEqual({
+      type: "integer",
+      description: "Typed links to suggest (default 5; 0 for none)",
+    });
     expect(parameters.required).not.toContain("suggest");
     expect(parameters.required).toEqual(["title"]);
     const [string, object] = parameters.properties.links.items.anyOf;
@@ -1435,16 +1715,30 @@ describe("okf-god wiring", () => {
     expect(object.type).toBe("object");
     expect(object.required).toEqual(["target"]);
     expect(Object.keys(object.properties)).toEqual(["target", "predicate"]);
-    expect(object.properties).toEqual({ target: { type: "string" }, predicate: { type: "string" } });
-    expect(parameters.properties.links).toMatchObject({ type: "array", description: "Links under Related: a name or path, or { target, predicate }" });
+    expect(object.properties).toEqual({
+      target: { type: "string" },
+      predicate: { type: "string" },
+    });
+    expect(parameters.properties.links).toMatchObject({
+      type: "array",
+      description: "Links under Related: a name or path, or { target, predicate }",
+    });
   });
 
   it("okf_check reports a draft's findings and /okf-check prints them", async () => {
-    write("docs/draft.md", "---\ntype: Guide\ngenerated: { at: 2026-11-01T00:00:00Z }\n---\nSee [ghost](./ghost.md).\n");
-    write("docs/fine.md", "---\ntype: Guide\ndescription: Fine.\ngenerated: { by: pi/test, at: 2026-11-01T00:00:00Z }\n---\nSee [runbook](./runbook.md).\n");
+    write(
+      "docs/draft.md",
+      "---\ntype: Guide\ngenerated: { at: 2026-11-01T00:00:00Z }\n---\nSee [ghost](./ghost.md).\n",
+    );
+    write(
+      "docs/fine.md",
+      "---\ntype: Guide\ndescription: Fine.\ngenerated: { by: pi/test, at: 2026-11-01T00:00:00Z }\n---\nSee [runbook](./runbook.md).\n",
+    );
     const { tools, commands } = await setup();
 
-    const result = await tools.get("okf_check").execute("id", { path: join(CWD, "docs/draft.md") }, undefined, undefined, mockCtx());
+    const result = await tools
+      .get("okf_check")
+      .execute("id", { path: join(CWD, "docs/draft.md") }, undefined, undefined, mockCtx());
     const text = result.content[0].text as string;
     expect(text).toContain("generated-by-missing");
     expect(text).toContain("link-broken");
@@ -1454,7 +1748,9 @@ describe("okf-god wiring", () => {
     await commands.get("okf-check")!.handler("docs/draft.md", ctx);
     expect(ctx.ui.notify).toHaveBeenCalledWith(expect.stringContaining("link-broken"), "warning");
 
-    const ok = await tools.get("okf_check").execute("id", { path: join(CWD, "docs/fine.md") }, undefined, undefined, mockCtx());
+    const ok = await tools
+      .get("okf_check")
+      .execute("id", { path: join(CWD, "docs/fine.md") }, undefined, undefined, mockCtx());
     expect(ok.content[0].text).toMatch(/^OK: no findings/);
     const clean = mockCtx();
     await commands.get("okf-check")!.handler("docs/fine.md", clean);
@@ -1512,13 +1808,17 @@ describe("okf-god wiring", () => {
     "</html>",
   ].join("\n");
   // The lines after the header's blank line: what an outline prints, or the lines after `Outline:` on a miss.
-  const afterBlank = (text: string): string[] => text.split("\n").slice(text.split("\n").indexOf("") + 1);
+  const afterBlank = (text: string): string[] =>
+    text.split("\n").slice(text.split("\n").indexOf("") + 1);
   // The header's own lines, up to its blank line.
-  const linesOfHeader = (text: string): string[] => text.split("\n").slice(0, text.split("\n").indexOf(""));
+  const linesOfHeader = (text: string): string[] =>
+    text.split("\n").slice(0, text.split("\n").indexOf(""));
   const readWith =
     (tools: Map<string, any>) =>
     async (params: Record<string, unknown>): Promise<any> =>
-      tools.get("okf_read").execute("id", { name: "usage-guide", ...params }, undefined, undefined, mockCtx());
+      tools
+        .get("okf_read")
+        .execute("id", { name: "usage-guide", ...params }, undefined, undefined, mockCtx());
 
   it("okf_read view=outline prints the header and one line per section, and no body text", async () => {
     write("docs/usage-guide.md", USAGE_GUIDE);
@@ -1559,7 +1859,9 @@ describe("okf-god wiring", () => {
       "Usage > Options · L9-11\n\n### Options\n- first option\n- second option",
     );
     const second = await read({ view: "section", section: "Usage#2 > Options" });
-    expect(second.content[0].text).toBe("Usage#2 > Options · L16-17\n\n### Options\n- third option");
+    expect(second.content[0].text).toBe(
+      "Usage#2 > Options · L16-17\n\n### Options\n- third option",
+    );
     const preamble = await read({ view: "section", section: "(preamble)" });
     expect(preamble.content[0].text).toBe("(preamble) · L4-4\n\nBefore any heading.");
     for (const result of [options, second, preamble]) {
@@ -1591,7 +1893,12 @@ describe("okf-god wiring", () => {
     expect(text).toContain("### Options\n- first option\n- second option");
     expect(text).not.toContain("## Usage\nSecond usage text");
     expect(found.details.results).toEqual([
-      { kind: "doc", name: "usage-guide", path: join(CWD, "docs/usage-guide.md"), section: "Usage > Options" },
+      {
+        kind: "doc",
+        name: "usage-guide",
+        path: join(CWD, "docs/usage-guide.md"),
+        section: "Usage > Options",
+      },
     ]);
     expect(found.details.truncated).toBe(false);
     // A find is a read of one section: it books the text against the whole file, once.
@@ -1607,7 +1914,13 @@ describe("okf-god wiring", () => {
   it('okf { operation: "find" } returns one section per document, at most three, and says when it cut one', async () => {
     // One long section per document, so a small budget must cut the slice.
     const longSection = (n: number): string =>
-      ["---", "type: Reference", "---", `## Sizing option ${n}`, ...Array.from({ length: 40 }, (_, i) => `- sizing note ${n}.${i} about the option`)].join("\n");
+      [
+        "---",
+        "type: Reference",
+        "---",
+        `## Sizing option ${n}`,
+        ...Array.from({ length: 40 }, (_, i) => `- sizing note ${n}.${i} about the option`),
+      ].join("\n");
     write("docs/a-guide.md", longSection(1));
     write("docs/b-guide.md", longSection(2));
     write("docs/c-guide.md", longSection(3));
@@ -1617,25 +1930,34 @@ describe("okf-god wiring", () => {
     const wide = await call({ operation: "find", query: "sizing option" }, mockCtx());
     expect(wide.details.results).toHaveLength(3); // four documents match; three are returned
     // The four guides plus the base fixtures' usage-guide-style docs match; the count is the search's.
-    expect(wide.content[0].text.split("\n")[0]).toMatch(/^OKF find "sizing option" — 3 sections of \d+ matches?:$/);
+    expect(wide.content[0].text.split("\n")[0]).toMatch(
+      /^OKF find "sizing option" — 3 sections of \d+ matches?:$/,
+    );
     // 40 tokens = 160 characters, cut to the 400-character floor per item: whole lines only, marked.
-    const tiny = await call({ operation: "find", query: "sizing option", maxTokens: 40 }, mockCtx());
+    const tiny = await call(
+      { operation: "find", query: "sizing option", maxTokens: 40 },
+      mockCtx(),
+    );
     expect(tiny.details.truncated).toBe(true);
     expect(tiny.content[0].text).toContain("characters of this section are left after L");
   });
 
-  it('okf_read picks the section that answers a `query`, and names the outline when none does', async () => {
+  it("okf_read picks the section that answers a `query`, and names the outline when none does", async () => {
     write("docs/usage-guide.md", USAGE_GUIDE);
     const { tools, appended } = await setup();
     const read = readWith(tools);
 
     const picked = await read({ path: "docs/usage-guide.md", query: "third option" });
-    expect(picked.content[0].text).toBe("Usage#2 > Options · L16-17\n\n### Options\n- third option");
+    expect(picked.content[0].text).toBe(
+      "Usage#2 > Options · L16-17\n\n### Options\n- third option",
+    );
     expect(picked.details.error).toBeUndefined();
     expect(appended).toHaveLength(1);
 
     const miss = await read({ path: "docs/usage-guide.md", query: "zzz-nothing" });
-    expect(miss.details.error).toMatch(/^No section of docs\/usage-guide\.md matches "zzz-nothing"\. Outline:$/);
+    expect(miss.details.error).toMatch(
+      /^No section of docs\/usage-guide\.md matches "zzz-nothing"\. Outline:$/,
+    );
     expect(miss.content[0].text.split("\n").slice(2)).toEqual(OUTLINE_LINES);
     // A miss books nothing, as any section miss does.
     expect(appended).toHaveLength(1);
@@ -1648,7 +1970,9 @@ describe("okf-god wiring", () => {
 
     const unknown = await read({ section: "Install" });
     expect(unknown.details.error).toBe('Section "Install" not found in doc/usage-guide.');
-    expect(unknown.content[0].text).toBe([unknown.details.error, "Outline:", ...OUTLINE_LINES].join("\n"));
+    expect(unknown.content[0].text).toBe(
+      [unknown.details.error, "Outline:", ...OUTLINE_LINES].join("\n"),
+    );
 
     const ambiguous = await read({ section: "Options" });
     expect(ambiguous.details.error).toBe(
@@ -1716,7 +2040,9 @@ describe("okf-god wiring", () => {
   });
 
   it("okf_read caps an outline at 100 section lines and reports the dropped sections as truncated", async () => {
-    const parts = Array.from({ length: 105 }, (_, i) => `## Part ${i + 1}\nText ${i + 1}.`).join("\n\n");
+    const parts = Array.from({ length: 105 }, (_, i) => `## Part ${i + 1}\nText ${i + 1}.`).join(
+      "\n\n",
+    );
     write("docs/many-parts.md", `---\ntype: Reference\n---\n${parts}\n`);
     const { tools } = await setup();
     const result = await tools
@@ -1730,7 +2056,9 @@ describe("okf-god wiring", () => {
     expect(result.details.truncated).toBe(true);
 
     // One dropped section reads in the singular; the rewrite is seen without a reload.
-    const oneOver = Array.from({ length: 101 }, (_, i) => `## Part ${i + 1}\nText ${i + 1}.`).join("\n\n");
+    const oneOver = Array.from({ length: 101 }, (_, i) => `## Part ${i + 1}\nText ${i + 1}.`).join(
+      "\n\n",
+    );
     write("docs/many-parts.md", `---\ntype: Reference\n---\n${oneOver}\n`);
     const single = await tools
       .get("okf_read")
@@ -1746,7 +2074,9 @@ describe("okf-god wiring", () => {
     const read = readWith(tools);
     const outline = await read({ view: "outline" });
     const section = await read({ section: "Usage" });
-    expect(section.content[0].text).toBe("Usage · L6-11\n\n## Usage\nUse it *gently*. See [runbook](./runbook.md).\n\n### Options\n- first option\n- second option");
+    expect(section.content[0].text).toBe(
+      "Usage · L6-11\n\n## Usage\nUse it *gently*. See [runbook](./runbook.md).\n\n### Options\n- first option\n- second option",
+    );
     for (const result of [outline, section]) {
       expect(Object.keys(result.details).sort()).toEqual(["kind", "name", "path", "truncated"]);
     }
@@ -1791,7 +2121,9 @@ describe("okf-god wiring", () => {
 
     // An explicit auto is the same call; a section without view still means the section view.
     expect((await readWith(tools)({ view: "auto" })).content[0].text).toBe(text);
-    expect((await readWith(tools)({ section: "Usage#2" })).content[0].text).toContain("Usage#2 · L13-17");
+    expect((await readWith(tools)({ section: "Usage#2" })).content[0].text).toContain(
+      "Usage#2 · L13-17",
+    );
   });
 
   it("okf_read auto cut inside a section keeps whole lines and says where the section's text stopped", async () => {
@@ -1802,7 +2134,9 @@ describe("okf-god wiring", () => {
     const text = result.content[0].text as string;
     // L4-6 fit ("Before any heading.", a blank line, "## Usage"); L7's 45 characters do not.
     expect(afterBlank(text).slice(5, 9)).toEqual(["", "Before any heading.", "", "## Usage"]);
-    expect(text).toContain(`[... ${USAGE_GUIDE.split("\n").slice(6).join("\n").length} characters left out after L6. ${REPORT_HEAD}`);
+    expect(text).toContain(
+      `[... ${USAGE_GUIDE.split("\n").slice(6).join("\n").length} characters left out after L6. ${REPORT_HEAD}`,
+    );
     expect(text).toContain("Usage · L6-11 · 98 chars · shown to L6\n"); // the section the cut falls in
     expect(text).toContain("Usage > Options · L9-11 · 42 chars\n"); // the nested one, no text shown
     expect(text).toContain("Usage#2 · L13-17 · 76 chars\nUsage#2 > Options · L16-17 · 26 chars\n");
@@ -1826,14 +2160,23 @@ describe("okf-god wiring", () => {
   it("okf_read auto on a one-heading document keeps everything and prints no report; the outline's cap still marks it truncated", async () => {
     // An H2's section runs to the next H2: with 101 headings the opening text is the first
     // part alone, and the report is bounded like the outline.
-    const parts = Array.from({ length: 101 }, (_, i) => `## Part ${i + 1}\nText ${i + 1}.`).join("\n\n");
+    const parts = Array.from({ length: 101 }, (_, i) => `## Part ${i + 1}\nText ${i + 1}.`).join(
+      "\n\n",
+    );
     write("docs/many-parts.md", `---\ntype: Reference\n---\n${parts}\n`);
     write("docs/one-heading.md", "---\ntype: Reference\n---\n# Only\nShort body that fits.\n");
     const { tools } = await setup();
     const read = async (params: Record<string, unknown>) =>
-      tools.get("okf_read").execute("id", { name: "one-heading", ...params }, undefined, undefined, mockCtx());
+      tools
+        .get("okf_read")
+        .execute("id", { name: "one-heading", ...params }, undefined, undefined, mockCtx());
     const result = await read({});
-    expect(afterBlank(result.content[0].text)).toEqual(["Only · L4-5 · 28 chars · Short body that fits.", "", "# Only", "Short body that fits."]);
+    expect(afterBlank(result.content[0].text)).toEqual([
+      "Only · L4-5 · 28 chars · Short body that fits.",
+      "",
+      "# Only",
+      "Short body that fits.",
+    ]);
     expect(result.details.truncated).toBe(false);
     expect(result.content[0].text).not.toContain("left out");
 
@@ -1844,7 +2187,11 @@ describe("okf-god wiring", () => {
     // 101 outline lines, a blank, the first part's two lines, a blank, the report's first line, 100 sections, the closing line.
     expect(lines).toHaveLength(207);
     expect(lines.slice(0, 100)).toEqual(
-      Array.from({ length: 100 }, (_, i) => `Part ${i + 1} · L${3 * i + 4}-${3 * i + 5} · ${`## Part ${i + 1}\nText ${i + 1}.`.length} chars · Text ${i + 1}.`),
+      Array.from(
+        { length: 100 },
+        (_, i) =>
+          `Part ${i + 1} · L${3 * i + 4}-${3 * i + 5} · ${`## Part ${i + 1}\nText ${i + 1}.`.length} chars · Text ${i + 1}.`,
+      ),
     );
     expect(lines.slice(100, 107)).toEqual([
       "… and 1 more section",
@@ -1852,7 +2199,9 @@ describe("okf-god wiring", () => {
       "## Part 1",
       "Text 1.",
       "",
-      expect.stringMatching(/^\[\.\.\. \d+ characters left out after L5\. Each line below is a section left out; /),
+      expect.stringMatching(
+        /^\[\.\.\. \d+ characters left out after L5\. Each line below is a section left out; /,
+      ),
       "Part 2 · L7-8 · 17 chars",
     ]);
     expect(lines.slice(205)).toEqual(["Part 101 · L304-305 · 21 chars", WHOLE_FILE]);
@@ -1862,7 +2211,9 @@ describe("okf-god wiring", () => {
   it("okf_read auto on a document without a heading is the full view, byte for byte; a cut gets the short report, never the path", async () => {
     const { tools } = await setup();
     const read = (params: Record<string, unknown>) =>
-      tools.get("okf_read").execute("id", { name: "runbook", ...params }, undefined, undefined, mockCtx());
+      tools
+        .get("okf_read")
+        .execute("id", { name: "runbook", ...params }, undefined, undefined, mockCtx());
     const auto = await read({});
     const full = await read({ view: "full" });
     expect(auto.content[0].text).toBe(full.content[0].text);
@@ -1877,9 +2228,11 @@ describe("okf-god wiring", () => {
     const beforeBody = readFileSync(path, "utf8").split("\n").indexOf("Runbook body.");
     const cut = await read({ maxChars: 10 });
     const text = cut.content[0].text as string;
-    expect(text.endsWith(
-      `[... 14 characters left out after L${beforeBody}. Call again with a larger maxTokens or maxChars, or with view: "full".]`,
-    )).toBe(true);
+    expect(
+      text.endsWith(
+        `[... 14 characters left out after L${beforeBody}. Call again with a larger maxTokens or maxChars, or with view: "full".]`,
+      ),
+    ).toBe(true);
     expect(text).not.toContain(path);
     expect(text).not.toContain("Runbook body.");
     expect(text).toContain("Links:");
@@ -1887,7 +2240,11 @@ describe("okf-god wiring", () => {
 
     // The full view keeps today's marker, byte for byte.
     const marked = await read({ view: "full", maxChars: 10 });
-    expect(marked.content[0].text.endsWith(`Runbook bo\n\n[... truncated 4 of 14 characters. The full file is at ${path} — read it from there for the rest.]\n`)).toBe(true);
+    expect(
+      marked.content[0].text.endsWith(
+        `Runbook bo\n\n[... truncated 4 of 14 characters. The full file is at ${path} — read it from there for the rest.]\n`,
+      ),
+    ).toBe(true);
   });
 
   it("okf_read auto on an OKF-HTML page prints its outline, its first section and the report", async () => {
@@ -1920,7 +2277,16 @@ describe("okf-god wiring", () => {
     const skeleton = await tools
       .get("okf_read")
       .execute("id", { name: "setup-page", view: "skeleton" }, undefined, undefined, mockCtx());
-    expect(afterBlank(skeleton.content[0].text)).toEqual(["Page title", "Intro prose.", "Setup", "Setup prose.", "Usage", "Usage prose.", "Usage", "More usage."]);
+    expect(afterBlank(skeleton.content[0].text)).toEqual([
+      "Page title",
+      "Intro prose.",
+      "Setup",
+      "Setup prose.",
+      "Usage",
+      "Usage prose.",
+      "Usage",
+      "More usage.",
+    ]);
     expect(skeleton.details.truncated).toBe(false);
   });
 
@@ -1930,7 +2296,13 @@ describe("okf-god wiring", () => {
     const read = readWith(tools);
     const result = await read({ view: "skeleton" });
     const text = result.content[0].text as string;
-    expect(linesOfHeader(text)).toEqual(["# usage-guide (doc)", expect.stringContaining("type: Reference"), expect.stringContaining("stale:"), "sources: 0", "Links: → runbook | ← none"]);
+    expect(linesOfHeader(text)).toEqual([
+      "# usage-guide (doc)",
+      expect.stringContaining("type: Reference"),
+      expect.stringContaining("stale:"),
+      "sources: 0",
+      "Links: → runbook | ← none",
+    ]);
     expect(afterBlank(text)).toEqual([
       "Before any heading.",
       "## Usage",
@@ -1942,7 +2314,12 @@ describe("okf-god wiring", () => {
       "### Options",
       "third option",
     ]);
-    expect(result.details).toEqual({ kind: "doc", name: "usage-guide", path: join(CWD, "docs/usage-guide.md"), truncated: false });
+    expect(result.details).toEqual({
+      kind: "doc",
+      name: "usage-guide",
+      path: join(CWD, "docs/usage-guide.md"),
+      truncated: false,
+    });
     const noLinks = await read({ view: "skeleton", links: false });
     expect(noLinks.content[0].text).toBe(text.replace(/^Links: .*\n/m, ""));
     expect(appended).toHaveLength(2);
@@ -1965,8 +2342,12 @@ describe("okf-god wiring", () => {
       const byChars = (await read({ ...params, maxChars: 60 })).content[0].text;
       expect(byTokens, label).toBe(byChars);
       // Both valid: the smaller wins, whichever parameter carries it.
-      expect((await read({ ...params, maxTokens: 15, maxChars: 80 })).content[0].text, label).toBe(byChars);
-      expect((await read({ ...params, maxTokens: 20, maxChars: 60 })).content[0].text, label).toBe(byChars);
+      expect((await read({ ...params, maxTokens: 15, maxChars: 80 })).content[0].text, label).toBe(
+        byChars,
+      );
+      expect((await read({ ...params, maxTokens: 20, maxChars: 60 })).content[0].text, label).toBe(
+        byChars,
+      );
       expect((await read({ ...params, maxTokens: 15, maxChars: 40 })).content[0].text, label).toBe(
         (await read({ ...params, maxChars: 40 })).content[0].text,
       );
@@ -1974,15 +2355,23 @@ describe("okf-god wiring", () => {
       const plain = (await read(params)).content[0].text;
       expect((await read({ ...params, maxTokens: 0 })).content[0].text, label).toBe(plain);
       expect((await read({ ...params, maxChars: -1 })).content[0].text, label).toBe(plain);
-      expect((await read({ ...params, maxTokens: 0, maxChars: -1 })).content[0].text, label).toBe(plain);
+      expect((await read({ ...params, maxTokens: 0, maxChars: -1 })).content[0].text, label).toBe(
+        plain,
+      );
     }
     // Each view cuts under its cap: the section slice ends with its tail, the others with a report.
-    expect((await read({ section: "Usage", maxTokens: 15 })).content[0].text).toMatch(/\[\.\.\. 38 of 98 characters of this section are left after L9\. /);
-    expect((await read({ view: "outline", maxTokens: 15 })).content[0].text).toContain("4 lines of the outline left out");
+    expect((await read({ section: "Usage", maxTokens: 15 })).content[0].text).toMatch(
+      /\[\.\.\. 38 of 98 characters of this section are left after L9\. /,
+    );
+    expect((await read({ view: "outline", maxTokens: 15 })).content[0].text).toContain(
+      "4 lines of the outline left out",
+    );
     expect((await read({ maxTokens: 15 })).content[0].text).toContain("left out after L6.");
     // A budget on the full view is its maxChars, mapped: 2 tokens are 8 characters of its body.
     expect((await read({ view: "full", maxTokens: 2 })).content[0].text).toMatch(
-      new RegExp(`^# usage-guide \\(doc\\)[\\s\\S]*\\n\\nBefore a\\n\\n\\[\\.\\.\\. truncated ${USAGE_BODY.length - 8} of ${USAGE_BODY.length} characters\\. The full file is at `),
+      new RegExp(
+        `^# usage-guide \\(doc\\)[\\s\\S]*\\n\\nBefore a\\n\\n\\[\\.\\.\\. truncated ${USAGE_BODY.length - 8} of ${USAGE_BODY.length} characters\\. The full file is at `,
+      ),
     );
   });
 
@@ -2042,7 +2431,13 @@ describe("okf-god wiring", () => {
       // The credit is spent, as after a full read: a second view of the file is usage without numbers.
       await readWith(tools)({ section: "Usage" });
       expect(appended).toHaveLength(2);
-      expect(appended[1]?.data).toEqual({ kind: "doc", name: "usage-guide", path, source: "okf_read", ts: expect.any(Number) });
+      expect(appended[1]?.data).toEqual({
+        kind: "doc",
+        name: "usage-guide",
+        path,
+        source: "okf_read",
+        ts: expect.any(Number),
+      });
     }
 
     // A section slice stands in for far less than its file: the saving the ledger is for.
@@ -2087,7 +2482,10 @@ describe("okf-god wiring", () => {
       expect(requested).toHaveBeenCalledTimes(4);
 
       // A rewrite is seen by the next view with no reload ({mtimeMs, size} fingerprint).
-      write("docs/usage-guide.md", "---\ntype: Reference\n---\n## Changed\nOnly one heading now, with more text.\n");
+      write(
+        "docs/usage-guide.md",
+        "---\ntype: Reference\n---\n## Changed\nOnly one heading now, with more text.\n",
+      );
       const afterRewrite = await read({ view: "outline" });
       expect(afterBlank(afterRewrite.content[0].text)).toEqual([
         "Changed · L4-5 · 48 chars · Only one heading now, with more text.",
@@ -2114,7 +2512,10 @@ describe("okf-god wiring", () => {
   it("okf_search declares an optional scope with a description, and an unknown scope is a plain error", async () => {
     const { tools } = await setup();
     const parameters = tools.get("okf_search").parameters;
-    expect(parameters.properties.scope.anyOf.map((option: any) => option.const)).toEqual(["frontmatter", "body"]);
+    expect(parameters.properties.scope.anyOf.map((option: any) => option.const)).toEqual([
+      "frontmatter",
+      "body",
+    ]);
     expect(parameters.properties.scope.description).toEqual(expect.stringMatching(/\S/));
     expect(parameters.required ?? []).not.toContain("scope");
 
@@ -2122,7 +2523,9 @@ describe("okf-god wiring", () => {
     const result = await tools
       .get("okf_search")
       .execute("id", { query: "usage", scope: "everything" }, undefined, undefined, ctx);
-    expect(result.details.error).toBe('Unknown scope "everything" for okf_search: use "frontmatter" or "body".');
+    expect(result.details.error).toBe(
+      'Unknown scope "everything" for okf_search: use "frontmatter" or "body".',
+    );
     expect(result.content[0].text).toBe(result.details.error);
     expect(result.content[0].text).not.toContain("okf_search failed");
     expect(ctx.ui.notify).not.toHaveBeenCalled();
@@ -2139,9 +2542,15 @@ describe("okf-god wiring", () => {
       expect(frontmatter.content[0].text).toBe(unset.content[0].text);
       expect(frontmatter.details).toEqual(unset.details);
       expect(firstLine(unset)).toMatch(/^OKF search "usage" — \d+ matches?:$/); // no scope note
-      expect(unset.content[0].text).toContain("1. doc/usage-guide · stable · unverified · score 2.5");
+      expect(unset.content[0].text).toContain(
+        "1. doc/usage-guide · stable · unverified · score 2.5",
+      );
       expect(unset.content[0].text).not.toContain(" › ");
-      expect(unset.details.results[0]).toEqual({ kind: "doc", name: "usage-guide", path: join(CWD, "docs/usage-guide.md") });
+      expect(unset.details.results[0]).toEqual({
+        kind: "doc",
+        name: "usage-guide",
+        path: join(CWD, "docs/usage-guide.md"),
+      });
       expect(requested).not.toHaveBeenCalled();
       expect(appended).toHaveLength(0); // a search records no usage
     } finally {
@@ -2155,7 +2564,9 @@ describe("okf-god wiring", () => {
     const search = searchWith(tools);
 
     // A word of a section's second sentence is beyond the body scope: a miss.
-    expect((await search({ query: "detail", scope: "body" })).content[0].text).toBe('No OKF resources match "detail".');
+    expect((await search({ query: "detail", scope: "body" })).content[0].text).toBe(
+      'No OKF resources match "detail".',
+    );
     // A word of a section's first sentence: found with the body scope only, under the second Options heading.
     const third = await search({ query: "third", scope: "body" });
     expect(third.content[0].text).toBe(
@@ -2164,13 +2575,21 @@ describe("okf-god wiring", () => {
     expect(third.details).toEqual({
       results: [{ kind: "doc", name: "usage-guide", path: join(CWD, "docs/usage-guide.md") }],
     });
-    expect((await search({ query: "third" })).content[0].text).toBe('No OKF resources match "third".');
+    expect((await search({ query: "third" })).content[0].text).toBe(
+      'No OKF resources match "third".',
+    );
 
     // The printed heading path is a `section` argument okf_read resolves to that very slice.
     const headingPath = third.content[0].text.split(" › ")[1].split(" · L")[0];
     const read = await tools
       .get("okf_read")
-      .execute("id", { name: "usage-guide", section: headingPath }, undefined, undefined, mockCtx());
+      .execute(
+        "id",
+        { name: "usage-guide", section: headingPath },
+        undefined,
+        undefined,
+        mockCtx(),
+      );
     expect(read.content[0].text).toBe("Usage#2 > Options · L16-17\n\n### Options\n- third option");
 
     // A word in the name and in a section: the second Usage heading scores 3 over the name's 2.5.
@@ -2181,7 +2600,9 @@ describe("okf-god wiring", () => {
 
     // The scope note follows the kind and current notes; only docs were read.
     const docs = await search({ query: "usage", scope: "body", kind: "doc", current: true });
-    expect(firstLine(docs)).toMatch(/^OKF search "usage" \(docs only\) \(current only\) \(scope: body\) — \d+ matches?:$/);
+    expect(firstLine(docs)).toMatch(
+      /^OKF search "usage" \(docs only\) \(current only\) \(scope: body\) — \d+ matches?:$/,
+    );
     expect(docs.content[0].text).toContain(" › Usage#2 · L13-17 · score 5.5");
     // No search recorded usage; the one section read above did.
     expect(appended).toHaveLength(1);
@@ -2197,7 +2618,9 @@ describe("okf-god wiring", () => {
       // Every entry okf_list returns was requested, once, and nothing else.
       const listed = await tools.get("okf_list").execute("id", {}, undefined, undefined, mockCtx());
       const paths = () => requested.mock.calls.map(([entry]) => entry.path);
-      expect([...paths()].sort()).toEqual(listed.details.entries.map((entry: any) => entry.path).sort());
+      expect([...paths()].sort()).toEqual(
+        listed.details.entries.map((entry: any) => entry.path).sort(),
+      );
       expect(new Set(paths()).size).toBe(requested.mock.calls.length);
 
       // A second identical search asks again for each entry, and every call resolves to the first search's index.
@@ -2209,7 +2632,10 @@ describe("okf-god wiring", () => {
       for (const [index, entry] of second.entries()) expect(entry).toBe(first[index]);
 
       // A rewrite between two searches is seen by the second, without a reload.
-      write("docs/usage-guide.md", "---\ntype: Reference\n---\n## Renamed\nA zephyr section now.\n");
+      write(
+        "docs/usage-guide.md",
+        "---\ntype: Reference\n---\n## Renamed\nA zephyr section now.\n",
+      );
       const afterRewrite = await search({ query: "zephyr", scope: "body" });
       expect(afterRewrite.content[0].text).toContain(" › Renamed · L4-5 · score 1.0");
     } finally {
@@ -2218,7 +2644,10 @@ describe("okf-god wiring", () => {
   });
 
   it("the body scope requests only the entries it ranks: kind and current filter the request and the result", async () => {
-    write("docs/legacy-notes.md", "---\ntype: Reference\nstatus: deprecated\n---\n## Legacy usage\nThe legacy usage notes of the old way.\n");
+    write(
+      "docs/legacy-notes.md",
+      "---\ntype: Reference\nstatus: deprecated\n---\n## Legacy usage\nThe legacy usage notes of the old way.\n",
+    );
     const { tools } = await setup();
     const search = searchWith(tools);
     const requested = vi.spyOn(SectionIndexCache.prototype, "get");
@@ -2238,7 +2667,9 @@ describe("okf-god wiring", () => {
       const all = await search({ query: "legacy", scope: "body" });
       expect(paths()).toContain(join(CWD, "docs/legacy-notes.md"));
       // Four frontmatter lines, so the body's heading is at line 5.
-    expect(all.content[0].text).toContain("doc/legacy-notes · deprecated · unverified › Legacy usage · L5-6 · score 5.5");
+      expect(all.content[0].text).toContain(
+        "doc/legacy-notes · deprecated · unverified › Legacy usage · L5-6 · score 5.5",
+      );
     } finally {
       requested.mockRestore();
     }
@@ -2262,16 +2693,25 @@ describe("okf-god wiring", () => {
     const { tools } = await setup();
     const search = searchWith(tools);
     const page = await search({ query: "more", scope: "body" });
-    expect(page.content[0].text).toContain("doc/setup-page · stable · unverified › Usage#2 · L13-15 · score 1.0");
-    expect((await search({ query: "more" })).content[0].text).toBe('No OKF resources match "more".');
+    expect(page.content[0].text).toContain(
+      "doc/setup-page · stable · unverified › Usage#2 · L13-15 · score 1.0",
+    );
+    expect((await search({ query: "more" })).content[0].text).toBe(
+      'No OKF resources match "more".',
+    );
   });
 
   it("a body search returns normally once a cataloged file is gone, without that entry and without okf_search failed", async () => {
-    write("docs/gone.md", "---\ntype: Reference\n---\n## Fading\nThe evanescent token lives here.\n");
+    write(
+      "docs/gone.md",
+      "---\ntype: Reference\n---\n## Fading\nThe evanescent token lives here.\n",
+    );
     const { tools } = await setup();
     const ctx = mockCtx();
     const search = () => searchWith(tools)({ query: "evanescent", scope: "body" });
-    expect((await search()).content[0].text).toContain("doc/gone · stable · unverified › Fading · L4-5 · score 1.0");
+    expect((await search()).content[0].text).toContain(
+      "doc/gone · stable · unverified › Fading · L4-5 · score 1.0",
+    );
 
     rmSync(join(CWD, "docs/gone.md"));
     const after = await search();
@@ -2337,14 +2777,20 @@ describe("okf-god wiring", () => {
     // to carry (59 and 58), and `kind` is declared once, not twice. The hidden declarations did
     // not change, so their pins stay as they were.
     const read = tools.get("okf_read");
-    const { view, section, maxTokens, ...before } = read.parameters.properties;
+    const {
+      view: _view,
+      section: _section,
+      maxTokens: _maxTokens,
+      ...before
+    } = read.parameters.properties;
     const grown = JSON.stringify(read.parameters.properties).length - JSON.stringify(before).length;
     expect(grown).toBe(653); // view (with its description) + section + maxTokens
     expect(size(read) - grown).toBe(611); // 549 + the maxChars and tool descriptions
     expect(size(read)).toBe(1264);
     const search = tools.get("okf_search");
-    const { scope, ...searchBefore } = search.parameters.properties;
-    const scopeCost = JSON.stringify(search.parameters.properties).length - JSON.stringify(searchBefore).length;
+    const { scope: _scope, ...searchBefore } = search.parameters.properties;
+    const scopeCost =
+      JSON.stringify(search.parameters.properties).length - JSON.stringify(searchBefore).length;
     expect(scopeCost).toBe(252);
     expect(size(search) - scopeCost).toBe(559);
     expect(size(tools.get("okf_list"))).toBe(340);
@@ -2366,7 +2812,9 @@ describe("okf-god wiring", () => {
     const path = join(CWD, "docs/runbook.md");
     const file = readFileSync(path, "utf8");
 
-    const first = await tools.get("okf_read").execute("id", { name: "runbook", view: "full" }, undefined, undefined, ctx);
+    const first = await tools
+      .get("okf_read")
+      .execute("id", { name: "runbook", view: "full" }, undefined, undefined, ctx);
     const text = first.content[0].text as string;
     expect(appended).toHaveLength(1);
     expect(appended[0]?.data).toEqual({
@@ -2384,10 +2832,18 @@ describe("okf-god wiring", () => {
     expect(ctx.ui.setWidget).toHaveBeenCalledTimes(1);
 
     // Same text, but the file's credit is spent: the entry carries no numbers.
-    const second = await tools.get("okf_read").execute("id", { name: "runbook", view: "full" }, undefined, undefined, ctx);
+    const second = await tools
+      .get("okf_read")
+      .execute("id", { name: "runbook", view: "full" }, undefined, undefined, ctx);
     expect(second.content[0].text).toBe(text);
     expect(appended).toHaveLength(2);
-    expect(appended[1]?.data).toEqual({ kind: "doc", name: "runbook", path, source: "okf_read", ts: expect.any(Number) });
+    expect(appended[1]?.data).toEqual({
+      kind: "doc",
+      name: "runbook",
+      path,
+      source: "okf_read",
+      ts: expect.any(Number),
+    });
     expect(ctx.ui.setWidget).toHaveBeenCalledTimes(2);
   });
 
@@ -2402,7 +2858,14 @@ describe("okf-god wiring", () => {
       ctx,
     );
     handlers.get("tool_result")![0](
-      { type: "tool_result", toolCallId: "read-ledger", toolName: "read", input: {}, content: [], isError: false },
+      {
+        type: "tool_result",
+        toolCallId: "read-ledger",
+        toolName: "read",
+        input: {},
+        content: [],
+        isError: false,
+      },
       ctx,
     );
     expect(appended).toHaveLength(1);
@@ -2426,7 +2889,9 @@ describe("okf-god wiring", () => {
 
     // With a UI the same line reaches the popup, before its close hint.
     const fakeTheme = { fg: (_token: string, text: string) => text };
-    const custom = vi.fn(async (factory: any) => factory(undefined, fakeTheme, undefined, () => {}));
+    const custom = vi.fn(async (factory: any) =>
+      factory(undefined, fakeTheme, undefined, () => {}),
+    );
     const withUi = mockCtx({ hasUI: true, ui: { notify: vi.fn(), setWidget: vi.fn(), custom } });
     await commands.get("okf-usage")!.handler("", withUi);
     expect(custom).toHaveBeenCalledTimes(1);
@@ -2453,26 +2918,48 @@ describe("okf-god wiring", () => {
       ctx,
     );
     toolResult(
-      { type: "tool_result", toolCallId: "bash-ledger", toolName: "bash", input: {}, content: [], isError: false },
+      {
+        type: "tool_result",
+        toolCallId: "bash-ledger",
+        toolName: "bash",
+        input: {},
+        content: [],
+        isError: false,
+      },
       ctx,
     );
     const booked = appended.map((entry) => entry.data as any);
     expect(booked.map((data) => data.name).sort()).toEqual(["ledger-second", "runbook"]);
     for (const data of booked) {
       const file = readFileSync(join(CWD, "docs", `${data.name}.md`), "utf8");
-      expect(data).toMatchObject({ source: "bash_read", tokensReturned: Math.floor(file.length / 4) });
+      expect(data).toMatchObject({
+        source: "bash_read",
+        tokensReturned: Math.floor(file.length / 4),
+      });
       expect(data.counterfactual).toBe(data.tokensReturned);
     }
     // One call, one widget refresh.
     expect(ctx.ui.setWidget).toHaveBeenCalledTimes(1);
 
     await toolCall(
-      { type: "tool_call", toolCallId: "read-err", toolName: "read", input: { path: join(CWD, "docs/runbook.md") } },
+      {
+        type: "tool_call",
+        toolCallId: "read-err",
+        toolName: "read",
+        input: { path: join(CWD, "docs/runbook.md") },
+      },
       ctx,
     );
     const before = appended.length;
     toolResult(
-      { type: "tool_result", toolCallId: "read-err", toolName: "read", input: {}, content: [], isError: true },
+      {
+        type: "tool_result",
+        toolCallId: "read-err",
+        toolName: "read",
+        input: {},
+        content: [],
+        isError: true,
+      },
       ctx,
     );
     expect(appended).toHaveLength(before);
@@ -2492,7 +2979,14 @@ describe("okf-god wiring", () => {
       mockCtx(),
     );
     handlers.get("tool_result")![0](
-      { type: "tool_result", toolCallId: "read-gone", toolName: "read", input: {}, content: [], isError: false },
+      {
+        type: "tool_result",
+        toolCallId: "read-gone",
+        toolName: "read",
+        input: {},
+        content: [],
+        isError: false,
+      },
       mockCtx(),
     );
     expect(appended).toHaveLength(1);
@@ -2518,14 +3012,20 @@ describe("okf-god wiring", () => {
       ["okf", { operation: "list" }],
     ];
     for (const [name, params] of calls) {
-      const result = await tools.get(name).execute("id", params, undefined, undefined, mockCtx({ hasUI: true }));
+      const result = await tools
+        .get(name)
+        .execute("id", params, undefined, undefined, mockCtx({ hasUI: true }));
       expect(JSON.stringify(result.details), name).not.toMatch(/tokensReturned|counterfactual/);
       expect(result.content[0].text, name).not.toMatch(/saved -?\d+ \/ \d+ tokens/);
     }
-    const read = await tools.get("okf_read").execute("id", { name: "runbook" }, undefined, undefined, mockCtx());
+    const read = await tools
+      .get("okf_read")
+      .execute("id", { name: "runbook" }, undefined, undefined, mockCtx());
     expect(Object.keys(read.details)).toEqual(["kind", "name", "path", "truncated"]);
     expect(read.content[0].text).not.toContain("tokens saved");
-    const merged = await tools.get("okf").execute("id", { operation: "read", name: "runbook" }, undefined, undefined, mockCtx());
+    const merged = await tools
+      .get("okf")
+      .execute("id", { operation: "read", name: "runbook" }, undefined, undefined, mockCtx());
     expect(Object.keys(merged.details)).toEqual(["kind", "name", "path", "truncated"]);
     expect(merged.content[0].text).not.toContain("tokens saved");
   });
@@ -2546,7 +3046,13 @@ describe("okf-god wiring", () => {
       {
         type: "custom",
         customType: "okf-god:usage",
-        data: { kind: "skill", name: "deploy", path: join(CWD, "skills/deploy/SKILL.md"), source: "skill_read", ts: 1 },
+        data: {
+          kind: "skill",
+          name: "deploy",
+          path: join(CWD, "skills/deploy/SKILL.md"),
+          source: "skill_read",
+          ts: 1,
+        },
       },
       { type: "custom", customType: "okf-god:usage", data: booked },
       // Malformed numbers: dropped, as any invalid payload.
@@ -2606,7 +3112,9 @@ describe("okf-god wiring", () => {
     );
     const ctx = mockCtx();
     await commands.get("okf-usage")!.handler("", ctx);
-    expect(ctx.ui.notify.mock.calls[0][0]).toBe("OKF usage — 0 skills · 1 docs · 0 agents\ndoc/runbook (doc_read)");
+    expect(ctx.ui.notify.mock.calls[0][0]).toBe(
+      "OKF usage — 0 skills · 1 docs · 0 agents\ndoc/runbook (doc_read)",
+    );
   });
 
   // --- okf_map with a multi-section entry on disk (after /okf-reload's 4 docs count) ---
@@ -2616,9 +3124,14 @@ describe("okf-god wiring", () => {
     const fresh = freshWorkspace({ "docs/usage-guide.md": USAGE_GUIDE });
     const mock = mockPi();
     okfGodExtension(mock.pi as any);
-    mock.handlers.get("session_start")![0]({ type: "session_start", reason: "startup" }, mockCtx({ cwd: fresh }));
+    mock.handlers.get("session_start")![0](
+      { type: "session_start", reason: "startup" },
+      mockCtx({ cwd: fresh }),
+    );
     const requested = vi.spyOn(SectionIndexCache.prototype, "get");
-    const result = await mock.tools.get("okf_map").execute("id", {}, undefined, undefined, mockCtx({ cwd: fresh }));
+    const result = await mock.tools
+      .get("okf_map")
+      .execute("id", {}, undefined, undefined, mockCtx({ cwd: fresh }));
     const text = result.content[0].text as string;
     const lines = text.split("\n");
     expect(lines).toEqual([
@@ -2641,14 +3154,28 @@ describe("okf-god wiring", () => {
     ]);
     expect(text).not.toContain("truncated");
     expect(result.details).toEqual({ concepts: 5, shown: 5, omitted: 0, truncated: false });
-    expect(requested.mock.calls.map(([entry]) => entry.name)).toEqual(["runbook", "usage-guide", "deploy", "reviewer", "nested"]);
+    expect(requested.mock.calls.map(([entry]) => entry.name)).toEqual([
+      "runbook",
+      "usage-guide",
+      "deploy",
+      "reviewer",
+      "nested",
+    ]);
     requested.mockRestore();
     // The same lines okf_read's outline view prints after its header.
     const read = await mock.tools
       .get("okf_read")
-      .execute("id", { name: "usage-guide", view: "outline" }, undefined, undefined, mockCtx({ cwd: fresh }));
+      .execute(
+        "id",
+        { name: "usage-guide", view: "outline" },
+        undefined,
+        undefined,
+        mockCtx({ cwd: fresh }),
+      );
     const at = lines.indexOf("  doc/usage-guide:");
-    expect(lines.slice(at + 1, at + 6)).toEqual(afterBlank(read.content[0].text).map((line) => `    ${line}`));
+    expect(lines.slice(at + 1, at + 6)).toEqual(
+      afterBlank(read.content[0].text).map((line) => `    ${line}`),
+    );
     rmSync(fresh, { recursive: true, force: true });
   });
 
@@ -2657,15 +3184,24 @@ describe("okf-god wiring", () => {
   const HIDDEN_TOOL = /okf_search|okf_read|okf_list/;
   /** Every string that names a hidden tool, and the `okf` form that replaces it in `okf`'s results. */
   const OKF_FORM: ReadonlyArray<readonly [string, string]> = [
-    ['ask for it with okf_read { section: "<label>" }', 'ask for it with okf { operation: "read", section: "<label>" }'],
-    ['For the whole document, call okf_read with view: "full".', 'For the whole document, call okf { operation: "read", view: "full" }.'],
+    [
+      'ask for it with okf_read { section: "<label>" }',
+      'ask for it with okf { operation: "read", section: "<label>" }',
+    ],
+    [
+      'For the whole document, call okf_read with view: "full".',
+      'For the whole document, call okf { operation: "read", view: "full" }.',
+    ],
     ["for okf_read:", 'for okf { operation: "read" }:'],
     ["for okf_search:", 'for okf { operation: "search" }:'],
     ["okf_read failed:", 'okf { operation: "read" } failed:'],
     ["okf_search failed:", 'okf { operation: "search" } failed:'],
     ["okf_list failed:", 'okf { operation: "list" } failed:'],
     ["Use okf_search to find resources", 'Use okf { operation: "search" } to find resources'],
-    ["Try okf_search to find resource names.", 'Try okf { operation: "search" } to find resource names.'],
+    [
+      "Try okf_search to find resource names.",
+      'Try okf { operation: "search" } to find resource names.',
+    ],
   ];
   /** A hidden tool's text or `details` as `okf` prints it: the strings that name a tool take the `okf` form, and nothing else moves. */
   function okfForm(value: unknown): unknown {
@@ -2680,14 +3216,17 @@ describe("okf-god wiring", () => {
   }
   const okfWith =
     (tools: Map<string, any>) =>
-    async (params: Record<string, unknown>, ctx: Record<string, unknown> = mockCtx()): Promise<any> =>
+    async (
+      params: Record<string, unknown>,
+      ctx: Record<string, unknown> = mockCtx(),
+    ): Promise<any> =>
       tools.get("okf").execute("id", params, undefined, undefined, ctx);
   /** The usage entries a session appended, without their timestamps. */
   const usageOf = (mock: ReturnType<typeof mockPi>): unknown[] =>
     mock.appended
       .filter((entry) => entry.customType === "okf-god:usage")
       .map((entry) => {
-        const { ts, ...data } = entry.data as Record<string, unknown>;
+        const { ts: _ts, ...data } = entry.data as Record<string, unknown>;
         return data;
       });
 
@@ -2707,30 +3246,42 @@ describe("okf-god wiring", () => {
     const after = await setup();
     const legacyCtx = mockCtx();
     const mergedCtx = mockCtx();
-    const legacy = await before.tools.get(hidden).execute("id", params, undefined, undefined, legacyCtx);
-    const merged = await after.tools.get("okf").execute("id", { operation, ...params }, undefined, undefined, mergedCtx);
+    const legacy = await before.tools
+      .get(hidden)
+      .execute("id", params, undefined, undefined, legacyCtx);
+    const merged = await after.tools
+      .get("okf")
+      .execute("id", { operation, ...params }, undefined, undefined, mergedCtx);
     const legacyText = legacy.content[0].text as string;
     const mergedText = merged.content[0].text as string;
     expect(mergedText, JSON.stringify(params)).toBe(okfForm(legacyText));
     expect(merged.details, JSON.stringify(params)).toEqual(okfForm(legacy.details));
-    expect(mergedCtx.ui.notify.mock.calls, JSON.stringify(params)).toEqual(legacyCtx.ui.notify.mock.calls);
+    expect(mergedCtx.ui.notify.mock.calls, JSON.stringify(params)).toEqual(
+      legacyCtx.ui.notify.mock.calls,
+    );
     // Where the call books usage, one event each: equal, `tokensReturned` being the `okf` text's characters ÷ 4.
     expect(usageOf(after), JSON.stringify(params)).toEqual(
       usageOf(before).map((data) => {
         const event = data as Record<string, unknown>;
-        return "tokensReturned" in event ? { ...event, tokensReturned: Math.floor(mergedText.length / 4) } : event;
+        return "tokensReturned" in event
+          ? { ...event, tokensReturned: Math.floor(mergedText.length / 4) }
+          : event;
       }),
     );
-    for (const [mock, text] of [[before, legacyText], [after, mergedText]] as const) {
+    for (const [mock, text] of [
+      [before, legacyText],
+      [after, mergedText],
+    ] as const) {
       for (const data of usageOf(mock)) {
         const event = data as Record<string, unknown>;
-        if ("tokensReturned" in event) expect(event.tokensReturned, JSON.stringify(params)).toBe(Math.floor(text.length / 4));
+        if ("tokensReturned" in event)
+          expect(event.tokensReturned, JSON.stringify(params)).toBe(Math.floor(text.length / 4));
       }
     }
     return { legacy, merged };
   }
 
-  it('okf declares operation first and required, then exactly the union of its four parameter sets, each optional', async () => {
+  it("okf declares operation first and required, then exactly the union of its four parameter sets, each optional", async () => {
     const { tools } = await setup();
     const { label, parameters } = tools.get("okf");
     expect(label).toBe("OKF");
@@ -2761,66 +3312,118 @@ describe("okf-god wiring", () => {
     expect(literals(properties.kind)).toEqual(literals(list.kind));
     expect(literals(properties.scope)).toEqual(literals(search.scope));
     expect(literals(properties.view)).toEqual(literals(read.view));
-    for (const name of ["query", "path", "name", "section"]) expect(properties[name].type).toBe("string");
+    for (const name of ["query", "path", "name", "section"])
+      expect(properties[name].type).toBe("string");
     for (const name of ["current", "links"]) expect(properties[name].type).toBe("boolean");
     for (const name of ["maxChars", "maxTokens"]) expect(properties[name].type).toBe("number");
     // One description, one snippet, one guideline line; the description leads with the reason to
     // prefer this tool over grep and whole-file reads, which is what adoption depends on.
-    expect(tools.get("okf").description).toEqual(expect.stringMatching(/instead of grep and whole-file reads/));
+    expect(tools.get("okf").description).toEqual(
+      expect.stringMatching(/instead of grep and whole-file reads/),
+    );
     expect(tools.get("okf").promptGuidelines).toHaveLength(1);
     expect(tools.get("okf").promptGuidelines[0]).toContain('operation: "find"');
   });
 
   it('okf { operation: "search" } is okf_search: the same text, details and warnings over the fixtures', async () => {
     write("docs/usage-guide.md", USAGE_GUIDE);
-    write("docs/deploy-guide.md", "---\ntype: Guide\ntitle: Deploy guide\ndescription: Deploys things the old way.\nstatus: deprecated\n---\nOld.\n");
+    write(
+      "docs/deploy-guide.md",
+      "---\ntype: Guide\ntitle: Deploy guide\ndescription: Deploys things the old way.\nstatus: deprecated\n---\nOld.\n",
+    );
     const ranked = await parity("okf_search", "search", { query: "deploy" });
-    expect(ranked.merged.details.results.map((result: any) => result.name)).toEqual(["deploy", "deploy-guide"]);
+    expect(ranked.merged.details.results.map((result: any) => result.name)).toEqual([
+      "deploy",
+      "deploy-guide",
+    ]);
     expect(ranked.merged.content[0].text).toContain("skill/deploy · stable");
     const byKind = await parity("okf_search", "search", { query: "deploy", kind: "skill" });
     expect(byKind.merged.details.results.map((result: any) => result.name)).toEqual(["deploy"]);
     const current = await parity("okf_search", "search", { query: "deploy", current: true });
     expect(current.merged.details.results.map((result: any) => result.name)).toEqual(["deploy"]);
     const body = await parity("okf_search", "search", { query: "third", scope: "body" });
-    expect(body.merged.content[0].text).toBe('OKF search "third" (scope: body) — 1 match:\n1. doc/usage-guide · stable · unverified › Usage#2 > Options · L16-17 · score 1.0');
+    expect(body.merged.content[0].text).toBe(
+      'OKF search "third" (scope: body) — 1 match:\n1. doc/usage-guide · stable · unverified › Usage#2 > Options · L16-17 · score 1.0',
+    );
     const miss = await parity("okf_search", "search", { query: "zzz-nothing" });
     expect(miss.merged.content[0].text).toBe('No OKF resources match "zzz-nothing".');
     expect(miss.merged.details).toEqual({ results: [] });
     const badScope = await parity("okf_search", "search", { query: "usage", scope: "everything" });
-    expect(badScope.merged.details.error).toBe('Unknown scope "everything" for okf { operation: "search" }: use "frontmatter" or "body".');
-    expect(badScope.legacy.details.error).toBe('Unknown scope "everything" for okf_search: use "frontmatter" or "body".');
+    expect(badScope.merged.details.error).toBe(
+      'Unknown scope "everything" for okf { operation: "search" }: use "frontmatter" or "body".',
+    );
+    expect(badScope.legacy.details.error).toBe(
+      'Unknown scope "everything" for okf_search: use "frontmatter" or "body".',
+    );
   }, 20000);
 
   it('okf { operation: "read" } is okf_read: the same text, details, usage and warnings over the fixtures', async () => {
     write("docs/usage-guide.md", USAGE_GUIDE);
     write("docs/setup-page.html", HTML_PAGE);
     const plain = await parity("okf_read", "read", { name: "runbook" });
-    expect(plain.merged.details).toEqual({ kind: "doc", name: "runbook", path: join(CWD, "docs/runbook.md"), truncated: false });
+    expect(plain.merged.details).toEqual({
+      kind: "doc",
+      name: "runbook",
+      path: join(CWD, "docs/runbook.md"),
+      truncated: false,
+    });
     expect(plain.merged.content[0].text).toContain("Runbook body.");
-    const marked = await parity("okf_read", "read", { name: "runbook", view: "full", maxChars: 10 });
+    const marked = await parity("okf_read", "read", {
+      name: "runbook",
+      view: "full",
+      maxChars: 10,
+    });
     expect(marked.merged.details.truncated).toBe(true);
-    expect(marked.merged.content[0].text).toContain(`The full file is at ${join(CWD, "docs/runbook.md")} — read it from there for the rest.`);
+    expect(marked.merged.content[0].text).toContain(
+      `The full file is at ${join(CWD, "docs/runbook.md")} — read it from there for the rest.`,
+    );
     const auto = await parity("okf_read", "read", { name: "usage-guide" });
     expect(auto.merged.details.truncated).toBe(true);
     expect(auto.merged.content[0].text).toContain("left out after L11.");
-    const outline = await parity("okf_read", "read", { name: "usage-guide", view: "outline", maxChars: 10 });
+    const outline = await parity("okf_read", "read", {
+      name: "usage-guide",
+      view: "outline",
+      maxChars: 10,
+    });
     expect(outline.merged.content[0].text).toContain("5 lines of the outline left out");
-    const skeleton = await parity("okf_read", "read", { name: "usage-guide", view: "skeleton", maxChars: 10 });
+    const skeleton = await parity("okf_read", "read", {
+      name: "usage-guide",
+      view: "skeleton",
+      maxChars: 10,
+    });
     expect(skeleton.merged.content[0].text).toContain("9 lines of the skeleton left out");
-    const slice = await parity("okf_read", "read", { name: "usage-guide", section: "Usage > Options" });
+    const slice = await parity("okf_read", "read", {
+      name: "usage-guide",
+      section: "Usage > Options",
+    });
     expect(slice.merged.details.truncated).toBe(false);
-    const cut = await parity("okf_read", "read", { name: "usage-guide", section: "Usage > Options", maxChars: 10 });
-    expect(cut.merged.content[0].text).toContain("[... 32 of 42 characters of this section are left after L9. ");
+    const cut = await parity("okf_read", "read", {
+      name: "usage-guide",
+      section: "Usage > Options",
+      maxChars: 10,
+    });
+    expect(cut.merged.content[0].text).toContain(
+      "[... 32 of 42 characters of this section are left after L9. ",
+    );
     const miss = await parity("okf_read", "read", { name: "usage-guide", section: "Install" });
     expect(miss.merged.details.error).toBe('Section "Install" not found in doc/usage-guide.');
     const badView = await parity("okf_read", "read", { name: "usage-guide", view: "summary" });
-    expect(badView.merged.details.error).toBe('Unknown view "summary" for okf { operation: "read" }: use "auto", "full", "outline", "skeleton" or "section".');
+    expect(badView.merged.details.error).toBe(
+      'Unknown view "summary" for okf { operation: "read" }: use "auto", "full", "outline", "skeleton" or "section".',
+    );
     const noName = await parity("okf_read", "read", { name: "ghost" });
-    expect(noName.merged.content[0].text).toBe('No catalog entry named "ghost". Try okf { operation: "search" } to find resource names.');
+    expect(noName.merged.content[0].text).toBe(
+      'No catalog entry named "ghost". Try okf { operation: "search" } to find resource names.',
+    );
     const noPath = await parity("okf_read", "read", { path: "nowhere/ghost" });
-    expect(noPath.merged.content[0].text).toMatch(/Use okf \{ operation: "search" \} to find resources, or pass a resource name\.$/);
+    expect(noPath.merged.content[0].text).toMatch(
+      /Use okf \{ operation: "search" \} to find resources, or pass a resource name\.$/,
+    );
     const nested = await parity("okf_read", "read", { path: "doc/guides/nested" });
-    expect(nested.merged.details).toMatchObject({ name: "nested", path: join(CWD, "docs/guides/nested.md") });
+    expect(nested.merged.details).toMatchObject({
+      name: "nested",
+      path: join(CWD, "docs/guides/nested.md"),
+    });
     const page = await parity("okf_read", "read", { name: "setup-page" });
     expect(page.merged.details.truncated).toBe(true);
     expect(page.merged.content[0].text).toContain("Page title · L1-3");
@@ -2833,7 +3436,10 @@ describe("okf-god wiring", () => {
     expect(all.merged.content[0].text).toMatch(/^OKF catalog — \d+ resources:/);
     expect(all.merged.details.count).toBeGreaterThan(4);
     const skills = await parity("okf_list", "list", { kind: "skill" });
-    expect(skills.merged.details).toEqual({ count: 1, entries: [{ kind: "skill", name: "deploy", path: join(CWD, "skills/deploy/SKILL.md") }] });
+    expect(skills.merged.details).toEqual({
+      count: 1,
+      entries: [{ kind: "skill", name: "deploy", path: join(CWD, "skills/deploy/SKILL.md") }],
+    });
   });
 
   it("a failure warns and returns the error result with the okf prefix, one per operation, as the hidden tools do", async () => {
@@ -2843,13 +3449,19 @@ describe("okf-god wiring", () => {
     });
     try {
       const read = await parity("okf_read", "read", { name: "runbook" });
-      expect(read.merged.content[0].text).toBe('okf { operation: "read" } failed: scan unavailable');
+      expect(read.merged.content[0].text).toBe(
+        'okf { operation: "read" } failed: scan unavailable',
+      );
       expect(read.merged.details).toEqual({ error: "Error: scan unavailable" });
       const search = await parity("okf_search", "search", { query: "runbook" });
-      expect(search.merged.content[0].text).toBe('okf { operation: "search" } failed: scan unavailable');
+      expect(search.merged.content[0].text).toBe(
+        'okf { operation: "search" } failed: scan unavailable',
+      );
       expect(search.merged.details).toEqual({ results: [] });
       const list = await parity("okf_list", "list", {});
-      expect(list.merged.content[0].text).toBe('okf { operation: "list" } failed: scan unavailable');
+      expect(list.merged.content[0].text).toBe(
+        'okf { operation: "list" } failed: scan unavailable',
+      );
       expect(list.merged.details).toEqual({ error: "Error: scan unavailable" });
     } finally {
       broken.mockRestore();
@@ -2872,16 +3484,25 @@ describe("okf-god wiring", () => {
     expect(text).toContain(
       `[... ${leftOut} characters left out after L6. Each line below is a section left out; ask for it with okf { operation: "read", section: "<label>" }:]`,
     );
-    expect(text.endsWith('For the whole document, call okf { operation: "read", view: "full" }.')).toBe(true);
+    expect(
+      text.endsWith('For the whole document, call okf { operation: "read", view: "full" }.'),
+    ).toBe(true);
     // The outline and skeleton views name the same section call.
-    expect((await call({ operation: "read", name: "usage-guide", view: "outline", maxChars: 10 })).content[0].text).toContain(
+    expect(
+      (await call({ operation: "read", name: "usage-guide", view: "outline", maxChars: 10 }))
+        .content[0].text,
+    ).toContain(
       'Each line below is a section whose lines were left out; ask for it with okf { operation: "read", section: "<label>" }:]',
     );
     const badView = await call({ operation: "read", name: "usage-guide", view: "summary" });
-    expect(badView.details.error).toBe('Unknown view "summary" for okf { operation: "read" }: use "auto", "full", "outline", "skeleton" or "section".');
+    expect(badView.details.error).toBe(
+      'Unknown view "summary" for okf { operation: "read" }: use "auto", "full", "outline", "skeleton" or "section".',
+    );
     expect(badView.content[0].text).toBe(badView.details.error);
     const badScope = await call({ operation: "search", query: "usage", scope: "everything" });
-    expect(badScope.details.error).toBe('Unknown scope "everything" for okf { operation: "search" }: use "frontmatter" or "body".');
+    expect(badScope.details.error).toBe(
+      'Unknown scope "everything" for okf { operation: "search" }: use "frontmatter" or "body".',
+    );
     expect(badScope.content[0].text).toBe(badScope.details.error);
   });
 
@@ -2893,17 +3514,24 @@ describe("okf-god wiring", () => {
         "type: Reference",
         "---",
         "# Hints",
-        "[... 76 characters left out after L11. Each line below is a section left out; ask for it with okf_read { section: \"<label>\" }:]",
+        '[... 76 characters left out after L11. Each line below is a section left out; ask for it with okf_read { section: "<label>" }:]',
         'For the whole document, call okf_read with view: "full".',
       ].join("\n"),
     });
     const mock = mockPi();
     okfGodExtension(mock.pi as any);
-    mock.handlers.get("session_start")![0]({ type: "session_start", reason: "startup" }, mockCtx({ cwd: fresh }));
+    mock.handlers.get("session_start")![0](
+      { type: "session_start", reason: "startup" },
+      mockCtx({ cwd: fresh }),
+    );
     const ctx = mockCtx({ cwd: fresh });
     const params = { name: "quoted", view: "full" };
-    const legacy = await mock.tools.get("okf_read").execute("id", params, undefined, undefined, ctx);
-    const merged = await mock.tools.get("okf").execute("id", { operation: "read", ...params }, undefined, undefined, ctx);
+    const legacy = await mock.tools
+      .get("okf_read")
+      .execute("id", params, undefined, undefined, ctx);
+    const merged = await mock.tools
+      .get("okf")
+      .execute("id", { operation: "read", ...params }, undefined, undefined, ctx);
     const text = merged.content[0].text as string;
     expect(text).toBe(legacy.content[0].text);
     expect(merged.details).toEqual(legacy.details);
@@ -2921,7 +3549,10 @@ describe("okf-god wiring", () => {
     try {
       const errors: Array<[Record<string, unknown>, string]> = [
         [{}, 'okf needs an operation: "find", "search", "read" or "list".'],
-        [{ operation: "publish" }, 'Unknown operation "publish" for okf: use "find", "search", "read" or "list".'],
+        [
+          { operation: "publish" },
+          'Unknown operation "publish" for okf: use "find", "search", "read" or "list".',
+        ],
         [{ operation: "search" }, 'okf { operation: "search" } needs a query.'],
         [{ operation: "find" }, 'okf { operation: "find" } needs a query.'],
       ];
@@ -2938,8 +3569,12 @@ describe("okf-god wiring", () => {
       expect(none.content[0].text).toBe("Provide either a resource path or a resource name.");
       expect(scanned).toHaveBeenCalled();
       // An empty or blank query keeps okf_search's answer.
-      expect((await call({ operation: "search", query: "" }, ctx)).content[0].text).toBe('No OKF resources match "".');
-      expect((await call({ operation: "search", query: "   " }, ctx)).content[0].text).toBe('No OKF resources match "   ".');
+      expect((await call({ operation: "search", query: "" }, ctx)).content[0].text).toBe(
+        'No OKF resources match "".',
+      );
+      expect((await call({ operation: "search", query: "   " }, ctx)).content[0].text).toBe(
+        'No OKF resources match "   ".',
+      );
       expect(appended).toHaveLength(0);
       expect(ctx.ui.notify).not.toHaveBeenCalled();
     } finally {
@@ -2952,13 +3587,45 @@ describe("okf-god wiring", () => {
     const { tools } = await setup();
     const call = okfWith(tools);
     const pairs: Array<[Record<string, unknown>, Record<string, unknown>]> = [
-      [{ operation: "read", name: "usage-guide", scope: "everything" }, { operation: "read", name: "usage-guide" }],
-      [{ operation: "read", name: "usage-guide", view: "outline", query: "" }, { operation: "read", name: "usage-guide", view: "outline" }],
-      [{ operation: "read", name: "usage-guide", section: "Usage", query: "deploy", kind: "skill", current: true }, { operation: "read", name: "usage-guide", section: "Usage" }],
-      [{ operation: "search", query: "usage", view: "summary", section: "Install" }, { operation: "search", query: "usage" }],
-      [{ operation: "search", query: "usage", scope: "body", path: "nowhere", name: "ghost", maxChars: 10 }, { operation: "search", query: "usage", scope: "body" }],
+      [
+        { operation: "read", name: "usage-guide", scope: "everything" },
+        { operation: "read", name: "usage-guide" },
+      ],
+      [
+        { operation: "read", name: "usage-guide", view: "outline", query: "" },
+        { operation: "read", name: "usage-guide", view: "outline" },
+      ],
+      [
+        {
+          operation: "read",
+          name: "usage-guide",
+          section: "Usage",
+          query: "deploy",
+          kind: "skill",
+          current: true,
+        },
+        { operation: "read", name: "usage-guide", section: "Usage" },
+      ],
+      [
+        { operation: "search", query: "usage", view: "summary", section: "Install" },
+        { operation: "search", query: "usage" },
+      ],
+      [
+        {
+          operation: "search",
+          query: "usage",
+          scope: "body",
+          path: "nowhere",
+          name: "ghost",
+          maxChars: 10,
+        },
+        { operation: "search", query: "usage", scope: "body" },
+      ],
       [{ operation: "list", view: "summary", section: "Install" }, { operation: "list" }],
-      [{ operation: "list", kind: "skill", query: "zzz-nothing", scope: "everything" }, { operation: "list", kind: "skill" }],
+      [
+        { operation: "list", kind: "skill", query: "zzz-nothing", scope: "everything" },
+        { operation: "list", kind: "skill" },
+      ],
     ];
     for (const [withForeign, plain] of pairs) {
       const a = await call(withForeign);
@@ -2990,11 +3657,23 @@ describe("okf-god wiring", () => {
     });
     // The native-activity hooks see an `okf` call like any other: no shape matches, so the read is booked once, by its handler.
     await handlers.get("tool_call")![0](
-      { type: "tool_call", toolCallId: "okf-read", toolName: "okf", input: { operation: "read", path } },
+      {
+        type: "tool_call",
+        toolCallId: "okf-read",
+        toolName: "okf",
+        input: { operation: "read", path },
+      },
       ctx,
     );
     handlers.get("tool_result")![0](
-      { type: "tool_result", toolCallId: "okf-read", toolName: "okf", input: {}, content: [], isError: false },
+      {
+        type: "tool_result",
+        toolCallId: "okf-read",
+        toolName: "okf",
+        input: {},
+        content: [],
+        isError: false,
+      },
       ctx,
     );
     expect(appended).toHaveLength(1);
@@ -3033,12 +3712,16 @@ describe("okf-god wiring", () => {
     }
     // The deferred tools send the model to the declared lookup, never to a hidden one.
     for (const params of [{ name: "nope" }, { path: "nowhere/nope" }]) {
-      const links = await tools.get("okf_links").execute("id", params, undefined, undefined, mockCtx());
+      const links = await tools
+        .get("okf_links")
+        .execute("id", params, undefined, undefined, mockCtx());
       expect(links.content[0].text).toMatch(/okf \{ operation: "search" \}/);
       expect(links.content[0].text).not.toMatch(HIDDEN_TOOL);
     }
     for (const params of [{ from: "nope" }, { to: "runbook", from: "nope" }, { impact: "nope" }]) {
-      const query = await tools.get("okf_query").execute("id", params, undefined, undefined, mockCtx());
+      const query = await tools
+        .get("okf_query")
+        .execute("id", params, undefined, undefined, mockCtx());
       expect(query.content[0].text).toMatch(/okf \{ operation: "search" \}/);
       expect(query.content[0].text).not.toMatch(HIDDEN_TOOL);
     }

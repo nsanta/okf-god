@@ -132,7 +132,8 @@ export function neighborhood(
         if (seen.has(step.entry.path)) continue;
         seen.add(step.entry.path);
         next.push(step.entry);
-        if (passes(step.entry, opts)) result.push({ entry: step.entry, depth: hop, edge: step.edge });
+        if (passes(step.entry, opts))
+          result.push({ entry: step.entry, depth: hop, edge: step.edge });
       }
     }
     frontier = next;
@@ -196,7 +197,10 @@ export function shortestPaths(
     }
     for (const predecessor of predecessors.get(node.path) ?? []) {
       if (distance.get(predecessor.entry.path) !== (distance.get(node.path) ?? 0) - 1) continue;
-      walk(predecessor.entry, { nodes: [node, ...tail.nodes], edges: [predecessor.edge, ...tail.edges] });
+      walk(predecessor.entry, {
+        nodes: [node, ...tail.nodes],
+        edges: [predecessor.edge, ...tail.edges],
+      });
     }
   };
   walk(to, { nodes: [], edges: [] });
@@ -244,7 +248,8 @@ export function treeAround(graph: LinkGraph, entry: CatalogEntry): TreeInfo {
     }
     if (other.startsWith(prefix)) {
       const rest = other.slice(prefix.length);
-      if (rest.length > 0) subsections.add(rest.includes("/") ? rest.slice(0, rest.indexOf("/")) : rest);
+      if (rest.length > 0)
+        subsections.add(rest.includes("/") ? rest.slice(0, rest.indexOf("/")) : rest);
     }
   }
   const slash = section.lastIndexOf("/");

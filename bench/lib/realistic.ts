@@ -42,7 +42,14 @@ export const REALISTIC_SUITES: readonly Suite[] = [
 
 const LOOKUP_PROMPT_TEMPLATE = `${WORKSPACE_INSTRUCTION} Question: {question} ${ANSWER_INSTRUCTION}`;
 
-export type RealisticFolder = "services" | "runbooks" | "playbooks" | "guides" | "decisions" | "reference" | "research";
+export type RealisticFolder =
+  | "services"
+  | "runbooks"
+  | "playbooks"
+  | "guides"
+  | "decisions"
+  | "reference"
+  | "research";
 
 export interface RealisticFile {
   folder: RealisticFolder;
@@ -69,7 +76,13 @@ export const REALISTIC_FILES: readonly RealisticFile[] = [
     ["identity", "Identity Service"],
     ["config-service", "Config Service"],
     ["data-pipeline", "Data Pipeline"],
-  ].map(([slug, title]) => ({ folder: "services" as const, slug: slug!, type: "Service", title: title!, status: "stable" as const })),
+  ].map(([slug, title]) => ({
+    folder: "services" as const,
+    slug: slug!,
+    type: "Service",
+    title: title!,
+    status: "stable" as const,
+  })),
   ...[
     ["webhook-backlog", "Webhook delivery backlog"],
     ["ledger-reconciliation-drift", "Ledger reconciliation drift"],
@@ -81,7 +94,13 @@ export const REALISTIC_FILES: readonly RealisticFile[] = [
     ["identity-token-outage", "Identity token issuance failures"],
     ["data-pipeline-lag", "Data pipeline lag over SLO"],
     ["payout-stuck-transfers", "Payout transfers stuck in processing"],
-  ].map(([slug, title]) => ({ folder: "runbooks" as const, slug: slug!, type: "Runbook", title: title!, status: "stable" as const })),
+  ].map(([slug, title]) => ({
+    folder: "runbooks" as const,
+    slug: slug!,
+    type: "Runbook",
+    title: title!,
+    status: "stable" as const,
+  })),
   ...[
     ["incident-review", "Incident review"],
     ["on-call-handoff", "On-call handoff"],
@@ -89,7 +108,13 @@ export const REALISTIC_FILES: readonly RealisticFile[] = [
     ["change-management", "Change management"],
     ["capacity-planning", "Capacity planning"],
     ["vendor-escalation", "Vendor escalation"],
-  ].map(([slug, title]) => ({ folder: "playbooks" as const, slug: slug!, type: "Playbook", title: title!, status: "stable" as const })),
+  ].map(([slug, title]) => ({
+    folder: "playbooks" as const,
+    slug: slug!,
+    type: "Playbook",
+    title: title!,
+    status: "stable" as const,
+  })),
   ...[
     ["handling-webhook-failures", "Handling webhook failures", "stable"],
     ["idempotent-payments", "Idempotent payments", "stable"],
@@ -99,7 +124,13 @@ export const REALISTIC_FILES: readonly RealisticFile[] = [
     ["errors-and-retries", "Errors and retries", "stable"],
     ["using-the-sandbox", "Using the sandbox", "stable"],
     ["paginating-list-endpoints", "Paginating list endpoints", "stable"],
-  ].map(([slug, title, status]) => ({ folder: "guides" as const, slug: slug!, type: "Guide", title: title!, status: status as "stable" | "deprecated" })),
+  ].map(([slug, title, status]) => ({
+    folder: "guides" as const,
+    slug: slug!,
+    type: "Guide",
+    title: title!,
+    status: status as "stable" | "deprecated",
+  })),
   ...[
     ["severity-levels", "Severity definitions", "stable"],
     ["api-rate-limits-v2", "API rate limits (v2)", "stable"],
@@ -111,7 +142,13 @@ export const REALISTIC_FILES: readonly RealisticFile[] = [
     ["multi-region-standby", "Multi-region standby", "stable"],
     ["deprecate-v1-api", "Deprecating the v1 API", "stable"],
     ["error-code-taxonomy", "Error code taxonomy", "stable"],
-  ].map(([slug, title, status]) => ({ folder: "decisions" as const, slug: slug!, type: "Decision", title: title!, status: status as "stable" | "deprecated" })),
+  ].map(([slug, title, status]) => ({
+    folder: "decisions" as const,
+    slug: slug!,
+    type: "Decision",
+    title: title!,
+    status: status as "stable" | "deprecated",
+  })),
   ...[
     ["payment-intent", "Payment Intent", "Class"],
     ["ledger-entry", "Ledger Entry", "Class"],
@@ -129,13 +166,25 @@ export const REALISTIC_FILES: readonly RealisticFile[] = [
     ["slo-definitions", "SLO definitions", "Reference"],
     ["regions-and-cells", "Regions and cells", "Reference"],
     ["api-changelog", "API changelog", "Reference"],
-  ].map(([slug, title, type]) => ({ folder: "reference" as const, slug: slug!, type: type!, title: title!, status: "stable" as const })),
+  ].map(([slug, title, type]) => ({
+    folder: "reference" as const,
+    slug: slug!,
+    type: type!,
+    title: title!,
+    status: "stable" as const,
+  })),
   ...[
     ["real-time-fraud-model-evaluation", "Real-time fraud model evaluation"],
     ["ledger-sharding-options", "Ledger sharding options"],
     ["webhook-delivery-guarantees-survey", "Webhook delivery guarantees survey"],
     ["payout-routing-optimization", "Payout routing optimization"],
-  ].map(([slug, title]) => ({ folder: "research" as const, slug: slug!, type: "Research", title: title!, status: "draft" as const })),
+  ].map(([slug, title]) => ({
+    folder: "research" as const,
+    slug: slug!,
+    type: "Research",
+    title: title!,
+    status: "draft" as const,
+  })),
 ];
 
 /** Fixture-relative path of a concept file, e.g. `docs/services/ledger.md`. */
@@ -166,7 +215,8 @@ export const REALISTIC_TASKS: readonly RealisticTaskDef[] = [
     question: "What is the maximum retry window of the Webhook Dispatcher, in hours?",
     gold: "24",
     goldFile: "docs/services/webhook-dispatcher.md",
-    goldSentence: "Retries continue for up to 24 hours with exponential backoff starting at 30 seconds.",
+    goldSentence:
+      "Retries continue for up to 24 hours with exponential backoff starting at 30 seconds.",
   },
   {
     id: "r-lookup-ledger-latency",
@@ -179,7 +229,8 @@ export const REALISTIC_TASKS: readonly RealisticTaskDef[] = [
   {
     id: "r-lookup-fraud-model",
     suite: "fact-qa",
-    question: "Which fraud scoring model version is currently in production? Answer with the model name.",
+    question:
+      "Which fraud scoring model version is currently in production? Answer with the model name.",
     gold: "fraud-score-v4.2",
     goldFile: "docs/services/fraud-scoring.md",
     goldSentence: "The model in production is fraud-score-v4.2, deployed on 2026-03-14.",
@@ -297,7 +348,8 @@ export const REALISTIC_TASKS: readonly RealisticTaskDef[] = [
       "A merchant endpoint has been failing since this morning. For how many hours will the platform keep attempting delivery before it gives up?",
     gold: "24",
     goldFile: "docs/services/webhook-dispatcher.md",
-    goldSentence: "Retries continue for up to 24 hours with exponential backoff starting at 30 seconds.",
+    goldSentence:
+      "Retries continue for up to 24 hours with exponential backoff starting at 30 seconds.",
   },
   {
     id: "r-hostile-dlq-retention",
@@ -398,7 +450,10 @@ export function realisticCounts(suites: readonly Suite[]): Record<Suite, number>
  * The realistic tasks of the selected suites, in table order, each suite capped
  * at `kPerSuite` so `--k` keeps its meaning.
  */
-export function buildRealisticTasks(suites: readonly Suite[], opts: { kPerSuite: number }): TaskSpec[] {
+export function buildRealisticTasks(
+  suites: readonly Suite[],
+  opts: { kPerSuite: number },
+): TaskSpec[] {
   const k = Math.max(0, Math.floor(opts.kPerSuite));
   const taken: Record<Suite, number> = {
     "fact-qa": 0,
@@ -438,7 +493,15 @@ export async function copyRealisticFixture(dest: string): Promise<void> {
 /** Count the concept files under `<dir>/docs/` (the reserved `index.md` excluded). */
 export async function countRealisticConcepts(dir: string): Promise<number> {
   let count = 0;
-  for (const folder of ["services", "runbooks", "playbooks", "guides", "decisions", "reference", "research"] as const) {
+  for (const folder of [
+    "services",
+    "runbooks",
+    "playbooks",
+    "guides",
+    "decisions",
+    "reference",
+    "research",
+  ] as const) {
     const entries = await readdir(join(dir, "docs", folder));
     count += entries.filter((name) => name.endsWith(".md")).length;
   }
